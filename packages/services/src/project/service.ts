@@ -1,0 +1,42 @@
+import type { Project } from "@vela/shared";
+import type { IProjectService } from "#src/project/contract.js";
+import type { ProjectRepository } from "#src/project-repository.js";
+
+/**
+ * ProjectService 实现。
+ *
+ * 对齐 ZCode：service 只做"契约 ↔ 仓储"的编排，不写 SQL、不做响应式推送。
+ * 写成 class 而不是闭包：`ProxyChannel.fromService` 通过属性枚举方法，
+ * 且依赖是显式构造参数。
+ */
+export class ProjectService implements IProjectService {
+  constructor(private readonly projects: ProjectRepository) {}
+
+  async list(): Promise<Project[]> {
+    return this.projects.list();
+  }
+
+  async add(input: { rootPath: string; name?: string }): Promise<Project> {
+    return this.projects.add({
+      rootPath: input.rootPath,
+      ...(input.name !== undefined ? { name: input.name } : {}),
+    });
+  }
+
+  async update(input: {
+    projectId: string;
+    name?: string;
+    pinned?: boolean;
+  }): Promise<Project> {
+    return this.projects.update(input.projectId, input);
+  }
+
+  async remove(input: { projectId: string }): Promise<{ ok: true }> {
+    this.projects.softDelete(input.projectId);
+    return { ok: true };
+  }
+
+  async open(input: { projectId: string }): Promise<Project> {
+    return this.projects.touchOpened(input.projectId);
+  }
+}

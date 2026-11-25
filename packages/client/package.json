@@ -1,0 +1,20 @@
+{
+  "name": "@vela/client",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "imports": {
+    "#src/*": "./src/*"
+  },
+  "dependencies": {
+    "@vela/rpc": "workspace:*",
+    "@vela/services": "workspace:*",
+    "@vela/shared": "workspace:*"
+  },
+  "peerDependencies": {
+    "react": "^19.0.0"
+  }
+}

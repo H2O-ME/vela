@@ -1,0 +1,17 @@
+{
+  "name": "@vela/provider",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@vela/agent-core": "workspace:*",
+    "@vela/shared": "workspace:*",
+    "@ai-sdk/anthropic": "3.0.81",
+    "@ai-sdk/openai-compatible": "2.0.60",
+    "ai": "6.0.193",
+    "zod": "4.6.7"
+  }
+}

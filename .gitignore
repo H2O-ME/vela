@@ -1,0 +1,33 @@
+node_modules/
+dist/
+out/
+release/
+*.log
+.DS_Store
+Thumbs.db
+*.tsbuildinfo
+.vite/
+.electron-vite/
+coverage/
+
+# AI Agent 运行痕迹与本地工具状态
+.mimosa/
+.cache/
+.tmp-probe/
+
+# 开发期文档：只保留在本地，不进入版本库
+AGENTS.md
+DESIGN.md
+CONTEXT.md
+architecture-policy.yaml
+docs/
+
+# 本地环境
+.env
+.env.local
+.env.*.local
+
+# 编辑器
+.idea/
+.vscode/*
+!.vscode/extensions.json

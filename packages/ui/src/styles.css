@@ -1,0 +1,183 @@
+@import "tailwindcss" source(".");
+
+/*
+ * Vela 设计系统。
+ *
+ * 视觉目标（对齐 ZCode DESIGN.md 的产品性格 + Linear / Zed 的克制风格）：
+ *   Quiet / Dense / Precise / Technical / Neutral / Fast / Professional
+ *
+ * 三条硬约束，改动前请先读：
+ * 1. 界面字号只能用 text-ui-*，禁止 text-sm / text-[13px]。
+ *    理由是字号必须跟随用户设置整体缩放；写死 px 会让"界面字号"设置失效。
+ * 2. 语义色只能用 --color-* token，禁止在组件里写 hex。
+ *    理由是浅色/深色两套主题必须同时成立，硬编码颜色必然在其中一套里失效。
+ * 3. 不使用渐变、玻璃拟态、装饰性动画。
+ *    理由是这类视觉会让界面显得"消费级"，与专业工具定位冲突。
+ */
+
+@theme {
+  --font-sans:
+    ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue",
+    "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", sans-serif;
+  /* CJK 回退必须显式列出：Windows 的 Consolas 不含中文字形，
+   * 只写 monospace 会让中文落到宋体，与西文等宽字体视觉重量严重不匹配。 */
+  --font-mono:
+    ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New",
+    "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", monospace;
+
+  /* 界面字号刻度：全部派生自 --ui-font-size，用户改一处即可整体缩放。 */
+  --text-ui-xl: calc(var(--ui-font-size) + 4px);
+  --text-ui-lg: calc(var(--ui-font-size) + 2px);
+  --text-ui-base: var(--ui-font-size);
+  --text-ui-caption: calc(var(--ui-font-size) - 1px);
+  --text-ui-sm: calc(var(--ui-font-size) - 2px);
+  --text-ui-xs: calc(var(--ui-font-size) - 4px);
+
+  --radius-panel: 10px;
+}
+
+:root {
+  --ui-font-size: 13px;
+
+  /* 浅色主题：以中性灰为骨架，强调色只用于焦点与状态，不做大面积填充。 */
+  --color-background: #f8f8f8;
+  --color-background-alt: #ececee;
+  --color-sidebar: #f0f0f0;
+  --color-panel: #ffffff;
+  --color-surface: rgba(13, 13, 13, 0.03);
+  --color-surface-hover: rgba(13, 13, 13, 0.055);
+  --color-surface-active: rgba(13, 13, 13, 0.085);
+  --color-border: rgba(13, 13, 13, 0.11);
+  --color-border-strong: rgba(13, 13, 13, 0.18);
+  --color-foreground: #171717;
+  --color-foreground-muted: rgba(23, 23, 23, 0.62);
+  --color-foreground-faint: rgba(23, 23, 23, 0.38);
+  --color-input: #ffffff;
+  --color-input-border: rgba(13, 13, 13, 0.14);
+  --color-input-border-focus: rgba(13, 13, 13, 0.34);
+  --color-user-bubble: rgba(13, 13, 13, 0.05);
+  --color-accent: #0d6efd;
+  --color-accent-surface: rgba(13, 110, 253, 0.09);
+  --color-success: #17864a;
+  --color-success-surface: rgba(23, 134, 74, 0.1);
+  --color-danger: #c0362c;
+  --color-danger-surface: rgba(192, 54, 44, 0.09);
+  --color-warning: #a16207;
+  --color-warning-surface: rgba(161, 98, 7, 0.1);
+  --color-overlay: rgba(13, 13, 13, 0.42);
+  --color-tooltip: #1f1f1f;
+  --color-tooltip-foreground: #fafafa;
+
+  --shadow-panel: 0 1px 2px rgba(13, 13, 13, 0.05);
+  --shadow-composer: 0 1px 3px rgba(13, 13, 13, 0.05), 0 8px 24px rgba(13, 13, 13, 0.05);
+  --shadow-menu: 0 4px 16px rgba(13, 13, 13, 0.12);
+
+  color-scheme: light;
+}
+
+.dark {
+  --color-background: #131313;
+  --color-background-alt: #1b1b1b;
+  --color-sidebar: #0e0e0e;
+  --color-panel: #191919;
+  --color-surface: rgba(255, 255, 255, 0.045);
+  --color-surface-hover: rgba(255, 255, 255, 0.075);
+  --color-surface-active: rgba(255, 255, 255, 0.11);
+  --color-border: rgba(255, 255, 255, 0.1);
+  --color-border-strong: rgba(255, 255, 255, 0.17);
+  --color-foreground: #ececec;
+  --color-foreground-muted: rgba(236, 236, 236, 0.6);
+  --color-foreground-faint: rgba(236, 236, 236, 0.34);
+  --color-input: #202020;
+  --color-input-border: rgba(255, 255, 255, 0.13);
+  --color-input-border-focus: rgba(255, 255, 255, 0.32);
+  --color-user-bubble: rgba(255, 255, 255, 0.07);
+  --color-accent: #6fa8ff;
+  --color-accent-surface: rgba(111, 168, 255, 0.14);
+  --color-success: #4ec97f;
+  --color-success-surface: rgba(78, 201, 127, 0.14);
+  --color-danger: #f37c72;
+  --color-danger-surface: rgba(243, 124, 114, 0.14);
+  --color-warning: #e0b341;
+  --color-warning-surface: rgba(224, 179, 65, 0.14);
+  --color-overlay: rgba(0, 0, 0, 0.6);
+  --color-tooltip: #f2f2f2;
+  --color-tooltip-foreground: #171717;
+
+  --shadow-panel: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --shadow-composer: 0 1px 3px rgba(0, 0, 0, 0.4), 0 8px 24px rgba(0, 0, 0, 0.35);
+  --shadow-menu: 0 6px 20px rgba(0, 0, 0, 0.5);
+
+  color-scheme: dark;
+}
+
+@layer base {
+  * {
+    border-color: var(--color-border);
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+
+  body {
+    margin: 0;
+    background: var(--color-background);
+    color: var(--color-foreground);
+    font-family: var(--font-sans);
+    font-size: var(--text-ui-base);
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+    /* 桌面应用不应出现文本选择光标漂移；需要选择的内容单独开启。 */
+    overflow: hidden;
+  }
+
+  /* 细滚动条：默认主题一致，且不抢占内容宽度。 */
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--color-border-strong) transparent;
+  }
+
+  *::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+
+  *::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  *::-webkit-scrollbar-thumb {
+    background-color: var(--color-border-strong);
+    border: 3px solid transparent;
+    background-clip: content-box;
+    border-radius: 9999px;
+  }
+
+  :focus-visible {
+    outline: 1.5px solid var(--color-accent);
+    outline-offset: 1px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+}
+
+@layer utilities {
+  /* 窗口拖动区：Electron 无边框窗口需要显式声明可拖动区域。 */
+  .app-drag {
+    -webkit-app-region: drag;
+  }
+
+  .app-no-drag {
+    -webkit-app-region: no-drag;
+  }
+}

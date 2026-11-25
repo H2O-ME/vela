@@ -1,0 +1,27 @@
+{
+  "name": "vela",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Vela — A Desktop Workspace for AI Agents",
+  "license": "Apache-2.0",
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "packageManager": "pnpm@10.33.0",
+  "scripts": {
+    "dev": "pnpm --filter @vela/desktop dev",
+    "build": "pnpm --filter @vela/desktop build",
+    "package": "pnpm --filter @vela/desktop package",
+    "typecheck": "tsc -b packages/shared packages/rpc packages/db packages/agent-core packages/services packages/client packages/ui apps/desktop",
+    "test": "pnpm -r --if-present test",
+    "fmt": "prettier --write .",
+    "fmt:check": "prettier --check ."
+  },
+  "devDependencies": {
+    "@types/node": "24.19.4",
+    "prettier": "3.6.2",
+    "tsx": "^4.23.15",
+    "typescript": "5.9.3"
+  }
+}

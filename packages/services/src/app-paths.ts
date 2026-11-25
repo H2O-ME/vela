@@ -1,0 +1,55 @@
+import { randomBytes } from "node:crypto";
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+/**
+ * 应用数据目录与本地 secret 材料。
+ *
+ * 目录布局（位于 Electron userData 下）：
+ *   vela.db      会话 / 项目 / Provider 配置
+ *   secret.key   加密 Provider 密钥的本地材料
+ *
+ * 材料与密文分离存放是刻意设计：备份或同步数据库文件时不会连带泄漏密钥。
+ * 它不是"用户密钥"，因此不做密码学派生，只要求足够熵。
+ */
+
+export interface AppPaths {
+  userDataDir: string;
+  databaseFile: string;
+  secretFile: string;
+}
+
+export function resolveAppPaths(userDataDir: string): AppPaths {
+  return {
+    userDataDir,
+    databaseFile: join(userDataDir, "vela.db"),
+    secretFile: join(userDataDir, "secret.key"),
+  };
+}
+
+export function ensureUserDataDir(paths: AppPaths): void {
+  if (!existsSync(paths.userDataDir)) {
+    mkdirSync(paths.userDataDir, { recursive: true });
+  }
+}
+
+export function loadOrCreateSecret(paths: AppPaths): Buffer {
+  ensureUserDataDir(paths);
+
+  if (existsSync(paths.secretFile)) {
+    const existing = readFileSync(paths.secretFile);
+    // 材料过短说明文件被截断/损坏；继续用它会静默降低加密强度，必须显式失败。
+    if (existing.length < 32) throw new Error("secret-file.corrupted");
+    return existing;
+  }
+
+  const material = randomBytes(32);
+  writeFileSync(paths.secretFile, material, { mode: 0o600 });
+  try {
+    // Windows 上 chmod 语义有限，但显式调用能收窄默认权限位，且不影响其他平台。
+    chmodSync(paths.secretFile, 0o600);
+  } catch {
+    // 某些文件系统不支持权限位；材料本身仍在用户私有目录内。
+  }
+  return material;
+}

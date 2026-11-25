@@ -1,0 +1,154 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { ChannelClient, ProxyChannel, RpcPeer, createLoopbackPair, type IDisposable } from "@vela/rpc";
+import { createHost } from "@vela/services/node";
+import {
+  IAgentService,
+  IAppService,
+  IProjectService,
+  IProviderService,
+  ISessionService,
+  ITerminalService,
+} from "@vela/services";
+import type { ConversationFrame } from "@vela/shared";
+
+/**
+ * Host 端到端冒烟测试。
+ *
+ * 不启动 Electron、不连网络模型：验证的是
+ * "JSON-RPC 信封 → 频道动词 → ServiceCollection → 服务 → SQLite"整条链路。
+ *
+ * 每个断言都对应一处曾经出现过或极易出现的接线错误：
+ * 频道名两侧不一致、参数 schema 未生效、事件订阅泄漏、软删除漏过滤。
+ */
+const dir = mkdtempSync(join(tmpdir(), "vela-host-"));
+const [clientTransport, hostTransport] = createLoopbackPair();
+
+const host = await createHost(hostTransport, {
+  userDataDir: dir,
+  version: "0.0.0-test",
+  platform: "test",
+});
+
+const peer = new RpcPeer(clientTransport);
+const channels = new ChannelClient(peer);
+
+// 客户端组装完全照 ZCode：descriptor 给频道名，ProxyChannel 给类型化服务对象。
+const projectService = ProxyChannel.toService<IProjectService>(
+  channels.getChannel(IProjectService.channelName),
+);
+const sessionService = ProxyChannel.toService<ISessionService>(
+  channels.getChannel(ISessionService.channelName),
+);
+const agentService = ProxyChannel.toService<IAgentService>(
+  channels.getChannel(IAgentService.channelName),
+);
+const providerService = ProxyChannel.toService<IProviderService>(
+  channels.getChannel(IProviderService.channelName),
+);
+const terminalService = ProxyChannel.toService<ITerminalService>(
+  channels.getChannel(ITerminalService.channelName),
+);
+const appService = ProxyChannel.toService<IAppService>(
+  channels.getChannel(IAppService.channelName),
+);
+
+const cleanups: IDisposable[] = [];
+
+try {
+  // 1. 初始状态
+  assert.deepEqual(await projectService.list(), [], "no projects initially");
+  assert.equal(
+    (await providerService.list()).length,
+    2,
+    "seeded provider presets expected",
+  );
+
+  // 2. 无参数方法
+  const info = await appService.info();
+  assert.equal(info.version, "0.0.0-test");
+  assert.equal(info.platform, "test");
+
+  // 3. 创建项目
+  const project = await projectService.add({ rootPath: join(dir, "demo-project") });
+  assert.equal(project.rootPath, join(dir, "demo-project"));
+  assert.equal((await projectService.list()).length, 1);
+
+  // 4. 参数校验：缺少必填字段必须在边界被拒。
+  //    这里绕过类型断言发送空对象，模拟被注入脚本发出的坏请求。
+  await assert.rejects(
+    () => (projectService.add as (input: unknown) => Promise<unknown>)({}),
+    /invalid|Invalid/i,
+    "schema validation must reject empty params",
+  );
+
+  // 5. 会话创建
+  const session = await sessionService.create({ projectId: project.id });
+  assert.equal(session.status, "idle");
+  assert.equal((await sessionService.list({ projectId: project.id })).length, 1);
+  assert.deepEqual(await sessionService.rows({ sessionId: session.id }), []);
+
+  // 6. 事件通道：订阅后立刻收到 snapshot（走 rpc.listen，不是 notification）
+  const frames: ConversationFrame[] = [];
+  const subscription = agentService.onDynamicSessionEvent({ sessionId: session.id })(
+    (frame) => frames.push(frame),
+  );
+  cleanups.push(subscription);
+
+  await waitFor(() => frames.length > 0);
+  const snapshot = frames[0];
+  assert.ok(snapshot, "snapshot frame must arrive");
+  assert.equal(snapshot.payload.kind, "snapshot");
+
+  // 7. 未配置模型时 send 必须同步失败，不能静默吞掉
+  await assert.rejects(
+    () => agentService.send({ sessionId: session.id, text: "hello" }),
+    /model-not-configured/,
+    "send without configured model must reject",
+  );
+
+  // 8. 退订后不再收到推送（验证 rpc.dispose 真的解掉了服务端订阅）
+  subscription.dispose();
+  const countAfterDispose = frames.length;
+  await delay(50);
+  assert.equal(frames.length, countAfterDispose, "no frames after unsubscribe");
+
+  // 9. 终端生命周期
+  const terminal = await terminalService.create({
+    rootPath: project.rootPath,
+    cols: 80,
+    rows: 24,
+  });
+  assert.ok(terminal.terminalId.startsWith("term_"));
+  await terminalService.dispose({ terminalId: terminal.terminalId });
+  // 幂等：重复释放不应抛错
+  await terminalService.dispose({ terminalId: terminal.terminalId });
+
+  // 10. 项目软删除后不再出现在列表
+  await projectService.remove({ projectId: project.id });
+  assert.deepEqual(await projectService.list(), [], "soft-deleted project hidden");
+
+  console.log("HOST_SMOKE_OK");
+} finally {
+  for (const cleanup of cleanups) cleanup.dispose();
+  channels.dispose();
+  peer.dispose();
+  host.dispose();
+  rmSync(dir, { recursive: true, force: true });
+}
+
+async function waitFor(predicate: () => boolean, timeoutMs = 2000): Promise<void> {
+  const started = Date.now();
+  while (!predicate()) {
+    if (Date.now() - started > timeoutMs) {
+      throw new Error("waitFor timed out");
+    }
+    await delay(10);
+  }
+}
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}

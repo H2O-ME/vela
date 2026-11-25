@@ -1,0 +1,262 @@
+import { createCipheriv, createDecipheriv, randomBytes, scryptSync } from "node:crypto";
+import type { DatabaseSync } from "node:sqlite";
+import { nowMs, type ProviderModel, type ProviderView } from "@vela/shared";
+import { readRow, readRows } from "./sqlite-util.js";
+
+/**
+ * Provider 配置仓储 + 密钥加密。
+ *
+ * 密钥处理原则（与 ZCode 的 credential 层一致）：
+ * - 明文密钥只在 Host 进程内存中出现，用于构造当次请求。
+ * - 落盘的是 AES-256-GCM 密文；密钥由操作系统级 secret 派生。
+ * - 协议层（provider.list）只返回 hasApiKey 布尔值，永远不返回密钥本身。
+ *
+ * 加密密钥来源：现阶段用应用级 secret 文件（权限 0600，位于 userData 下）。
+ * 这不能防御"攻击者已能读取用户数据目录"的场景——那种情况下任何本地加密都可破。
+ * 它防的是"数据库被单独备份/上传后密钥泄漏"。要做到更强，应接入系统密钥链
+ * （Windows DPAPI / macOS Keychain），这也是后续必须补的一环。
+ */
+
+const ALGORITHM = "aes-256-gcm";
+const IV_BYTES = 12;
+const KEY_BYTES = 32;
+
+export interface ProviderConfigRecord {
+  id: string;
+  name: string;
+  kind: string;
+  baseUrl: string | null;
+  models: ProviderModel[];
+  enabled: boolean;
+  isBuiltin: boolean;
+}
+
+export class SecretBox {
+  private readonly key: Buffer;
+
+  constructor(secret: Buffer) {
+    if (secret.length < 16) throw new Error("Secret material too short");
+    this.key = scryptSync(secret, "vela-provider-secret", KEY_BYTES);
+  }
+
+  encrypt(plaintext: string): string {
+    const iv = randomBytes(IV_BYTES);
+    const cipher = createCipheriv(ALGORITHM, this.key, iv);
+    const encrypted = Buffer.concat([cipher.update(plaintext, "utf8"), cipher.final()]);
+    const tag = cipher.getAuthTag();
+    // 存储格式：iv.tag.ciphertext（base64），避免把三段拼进同一段二进制导致解析歧义。
+    return [iv.toString("base64"), tag.toString("base64"), encrypted.toString("base64")].join(".");
+  }
+
+  decrypt(payload: string): string {
+    const [ivPart, tagPart, dataPart] = payload.split(".");
+    if (!ivPart || !tagPart || !dataPart) throw new Error("Malformed ciphertext");
+    const decipher = createDecipheriv(ALGORITHM, this.key, Buffer.from(ivPart, "base64"));
+    decipher.setAuthTag(Buffer.from(tagPart, "base64"));
+    const decrypted = Buffer.concat([
+      decipher.update(Buffer.from(dataPart, "base64")),
+      decipher.final(),
+    ]);
+    return decrypted.toString("utf8");
+  }
+}
+
+export class ProviderRepository {
+  constructor(
+    private readonly sqlite: DatabaseSync,
+    private readonly secretBox: SecretBox,
+  ) {}
+
+  listViews(): ProviderView[] {
+    const rows = readRows<ProviderRow>(
+      this.sqlite,
+      "SELECT * FROM providers ORDER BY position ASC, name ASC",
+    );
+    return rows.map(toView);
+  }
+
+  /** 仅在构造模型请求时调用；返回值不得经协议层下发。 */
+  readSecret(providerId: string): string | null {
+    const row = readRow<{ api_key_cipher: string | null }>(
+      this.sqlite,
+      "SELECT api_key_cipher FROM providers WHERE id = ?",
+      providerId,
+    );
+    if (!row?.api_key_cipher) return null;
+    return this.secretBox.decrypt(row.api_key_cipher);
+  }
+
+  resolveConfig(providerId: string): { baseUrl: string | null; apiKey: string | null; kind: string } | null {
+    const row = readRow<{
+      base_url: string | null;
+      kind: string;
+      api_key_cipher: string | null;
+    }>(
+      this.sqlite,
+      "SELECT base_url, kind, api_key_cipher FROM providers WHERE id = ? AND enabled = 1",
+      providerId,
+    );
+    if (!row) return null;
+
+    return {
+      baseUrl: row.base_url,
+      kind: row.kind,
+      apiKey: row.api_key_cipher ? this.secretBox.decrypt(row.api_key_cipher) : null,
+    };
+  }
+
+  upsert(input: {
+    id?: string;
+    name: string;
+    kind: string;
+    baseUrl?: string | null;
+    apiKey?: string;
+    models?: ProviderModel[];
+    enabled?: boolean;
+  }): ProviderView {
+    const now = nowMs();
+    const id = input.id ?? slugify(input.name);
+    const existing = readRow<ProviderRow>(
+      this.sqlite,
+      "SELECT * FROM providers WHERE id = ?",
+      id,
+    );
+
+    // 空字符串表示"保留现有密钥"：UI 不会回传密钥，因此不能把空值当成清除。
+    const cipher =
+      input.apiKey === undefined || input.apiKey === ""
+        ? (existing?.api_key_cipher ?? null)
+        : this.secretBox.encrypt(input.apiKey);
+
+    if (existing) {
+      this.sqlite
+        .prepare(
+          "UPDATE providers SET name = ?, kind = ?, base_url = ?, api_key_cipher = ?, models = ?, enabled = ?, updated_at = ? WHERE id = ?",
+        )
+        .run(
+          input.name,
+          input.kind,
+          input.baseUrl ?? existing.base_url,
+          cipher,
+          JSON.stringify(input.models ?? JSON.parse(existing.models)),
+          (input.enabled ?? existing.enabled === 1) ? 1 : 0,
+          now,
+          id,
+        );
+    } else {
+      this.sqlite
+        .prepare(
+          "INSERT INTO providers (id, name, kind, base_url, api_key_cipher, models, enabled, is_builtin, position, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+        )
+        .run(
+          id,
+          input.name,
+          input.kind,
+          input.baseUrl ?? null,
+          cipher,
+          JSON.stringify(input.models ?? []),
+          (input.enabled ?? true) ? 1 : 0,
+          0,
+          this.nextPosition(),
+          now,
+          now,
+        );
+    }
+
+    const saved = readRow<ProviderRow>(
+      this.sqlite,
+      "SELECT * FROM providers WHERE id = ?",
+      id,
+    );
+    if (!saved) throw new Error("provider.persist-failed");
+    return toView(saved);
+  }
+
+  remove(providerId: string): void {
+    this.sqlite.prepare("DELETE FROM providers WHERE id = ?").run(providerId);
+  }
+
+  isEmpty(): boolean {
+    const row = readRow<{ total: number }>(
+      this.sqlite,
+      "SELECT COUNT(*) AS total FROM providers",
+    );
+    return (row?.total ?? 0) === 0;
+  }
+
+  seedDefaults(
+    presets: readonly {
+      id: string;
+      name: string;
+      kind: string;
+      baseUrl: string | null;
+      models: ProviderModel[];
+    }[],
+  ): void {
+    if (!this.isEmpty()) return;
+    let position = 0;
+    for (const preset of presets) {
+      this.sqlite
+        .prepare(
+          "INSERT INTO providers (id, name, kind, base_url, api_key_cipher, models, enabled, is_builtin, position, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+        )
+        .run(
+          preset.id,
+          preset.name,
+          preset.kind,
+          preset.baseUrl,
+          null, // 预置项不带密钥：未配置前 hasApiKey=false，UI 会提示用户填写。
+          JSON.stringify(preset.models),
+          1,
+          1,
+          position,
+          nowMs(),
+          nowMs(),
+        );
+      position += 1;
+    }
+  }
+
+  private nextPosition(): number {
+    const row = readRow<{ max_position: number }>(
+      this.sqlite,
+      "SELECT COALESCE(MAX(position), -1) AS max_position FROM providers",
+    );
+    return (row?.max_position ?? -1) + 1;
+  }
+}
+
+interface ProviderRow {
+  id: string;
+  name: string;
+  kind: string;
+  base_url: string | null;
+  api_key_cipher: string | null;
+  models: string;
+  enabled: number;
+  is_builtin: number;
+  position: number;
+  created_at: number;
+  updated_at: number;
+}
+
+function toView(row: ProviderRow): ProviderView {
+  return {
+    id: row.id,
+    name: row.name,
+    kind: row.kind as ProviderView["kind"],
+    baseUrl: row.base_url,
+    hasApiKey: row.api_key_cipher !== null,
+    models: JSON.parse(row.models) as ProviderModel[],
+    enabled: row.enabled === 1,
+    isBuiltin: row.is_builtin === 1,
+  };
+}
+
+function slugify(name: string): string {
+  const slug = name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  return slug.length > 0 ? slug : "provider";
+}

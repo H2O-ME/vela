@@ -1,0 +1,23 @@
+{
+  "name": "@vela/services",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./node": "./src/node.ts"
+  },
+  "imports": {
+    "#src/*": "./src/*"
+  },
+  "dependencies": {
+    "@lydell/node-pty": "1.2.0-beta.18",
+    "@vela/agent-core": "workspace:*",
+    "@vela/db": "workspace:*",
+    "@vela/provider": "workspace:*",
+    "@vela/rpc": "workspace:*",
+    "@vela/shared": "workspace:*",
+    "drizzle-orm": "0.45.4",
+    "zod": "4.6.7"
+  }
+}

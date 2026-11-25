@@ -1,0 +1,60 @@
+import { z } from "zod";
+
+/**
+ * 模型选择只描述"用哪个 Provider 的哪个模型"，不携带任何凭证。
+ * 凭证按执行（execution）注入，见 provider 配置与 secret store。
+ */
+export const modelSelectionSchema = z
+  .object({
+    providerId: z.string().min(1),
+    modelId: z.string().min(1),
+  })
+  .strict();
+
+export type ModelSelection = z.infer<typeof modelSelectionSchema>;
+
+export const providerKindSchema = z.enum(["openai-compatible", "anthropic"]);
+
+export type ProviderKind = z.infer<typeof providerKindSchema>;
+
+export const providerModelSchema = z
+  .object({
+    id: z.string().min(1),
+    name: z.string().min(1),
+    contextWindow: z.number().int().positive().nullable(),
+    supportsTools: z.boolean(),
+  })
+  .strict();
+
+export type ProviderModel = z.infer<typeof providerModelSchema>;
+
+/** 对 UI 暴露的 Provider 视图：绝不包含密钥本体，只给出是否已配置。 */
+export const providerViewSchema = z
+  .object({
+    id: z.string().min(1),
+    name: z.string().min(1),
+    kind: providerKindSchema,
+    baseUrl: z.string().nullable(),
+    hasApiKey: z.boolean(),
+    models: z.array(providerModelSchema),
+    enabled: z.boolean(),
+    isBuiltin: z.boolean(),
+  })
+  .strict();
+
+export type ProviderView = z.infer<typeof providerViewSchema>;
+
+export const providerUpsertInputSchema = z
+  .object({
+    id: z.string().min(1).optional(),
+    name: z.string().min(1),
+    kind: providerKindSchema,
+    baseUrl: z.string().nullable().optional(),
+    /** 仅在用户提交新密钥时出现；空字符串表示"保留现有密钥"。 */
+    apiKey: z.string().optional(),
+    models: z.array(providerModelSchema).optional(),
+    enabled: z.boolean().optional(),
+  })
+  .strict();
+
+export type ProviderUpsertInput = z.infer<typeof providerUpsertInputSchema>;

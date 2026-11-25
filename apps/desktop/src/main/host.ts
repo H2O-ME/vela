@@ -1,0 +1,68 @@
+import { createMessagePortTransport } from "@vela/rpc";
+import { createHost } from "@vela/services/node";
+import type { VelaHost } from "@vela/services/node";
+
+/**
+ * Host 进程入口（utilityProcess）。
+ *
+ * 这里是 Node 侧能力的汇聚点：SQLite、PTY 与 Agent 运行时都在此进程内。
+ * 它与 renderer 之间只有一条 MessagePort，所有能力都以 JSON-RPC 方法暴露。
+ *
+ * 为什么不用 app.whenReady 等 Electron API：utilityProcess 里没有完整的
+ * Electron app 生命周期，必须只依赖 Node 与 parentPort。
+ */
+
+let host: VelaHost | null = null;
+
+process.parentPort.on("message", (event) => {
+  const message = event.data as { type?: string } | undefined;
+  if (message?.type !== "attach-port") return;
+
+  const [port] = event.ports;
+  if (!port) {
+    console.error("[vela-host] attach-port received without a MessagePort");
+    return;
+  }
+
+  if (host) {
+    // 重复 attach 会创建两个 RpcPeer 抢同一条通道，表现为响应错配。
+    console.error("[vela-host] host already attached; ignoring duplicate port");
+    return;
+  }
+
+  void bootstrap(port);
+});
+
+async function bootstrap(port: MessagePort): Promise<void> {
+  const userDataDir = process.env.VELA_USER_DATA;
+  if (!userDataDir) {
+    console.error("[vela-host] VELA_USER_DATA is not set");
+    process.exit(1);
+  }
+
+  try {
+    host = await createHost(createMessagePortTransport(port), {
+      userDataDir,
+      version: process.env.VELA_VERSION ?? "0.0.0",
+      platform: process.env.VELA_PLATFORM ?? process.platform,
+    });
+    console.log("[vela-host] ready");
+  } catch (error) {
+    // 启动失败必须让进程退出并让主进程感知：否则窗口会一直停在"连接中"。
+    console.error("[vela-host] startup failed", error);
+    process.exit(1);
+  }
+}
+
+process.on("uncaughtException", (error) => {
+  console.error("[vela-host] uncaught exception", error);
+});
+
+process.on("unhandledRejection", (reason) => {
+  console.error("[vela-host] unhandled rejection", reason);
+});
+
+// 退出前释放数据库与 PTY，避免 WAL 文件残留与孤儿 shell 进程。
+process.on("exit", () => {
+  host?.dispose();
+});

@@ -1,0 +1,24 @@
+{
+  "appId": "dev.vela.agent",
+  "productName": "Vela",
+  "directories": {
+    "output": "release",
+    "buildResources": "build"
+  },
+  "files": ["out/**/*", "package.json"],
+  "win": {
+    "target": [{ "target": "nsis", "arch": ["x64"] }]
+  },
+  "mac": {
+    "target": ["dmg"],
+    "category": "public.app-category.developer-tools"
+  },
+  "linux": {
+    "target": ["AppImage"],
+    "category": "Development"
+  },
+  "nsis": {
+    "oneClick": false,
+    "allowToChangeInstallationDirectory": true
+  }
+}

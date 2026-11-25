@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Vela</title>
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; font-src 'self' data:"
+    />
+    <style>
+      /* 首屏底色内联：避免 React 挂载前出现白闪（深色主题下尤其明显）。 */
+      html,
+      body,
+      #root {
+        height: 100%;
+        margin: 0;
+        background: #131313;
+      }
+      @media (prefers-color-scheme: light) {
+        html,
+        body,
+        #root {
+          background: #f8f8f8;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
