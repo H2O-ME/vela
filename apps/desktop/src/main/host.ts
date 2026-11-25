@@ -1,4 +1,4 @@
-import { createMessagePortTransport } from "@vela/rpc";
+import { createMessagePortTransport, type MessagePortLike } from "@vela/rpc";
 import { createHost } from "@vela/services/node";
 import type { VelaHost } from "@vela/services/node";
 
@@ -33,7 +33,7 @@ process.parentPort.on("message", (event) => {
   void bootstrap(port);
 });
 
-async function bootstrap(port: MessagePort): Promise<void> {
+async function bootstrap(port: MessagePortLike): Promise<void> {
   const userDataDir = process.env.VELA_USER_DATA;
   if (!userDataDir) {
     console.error("[vela-host] VELA_USER_DATA is not set");
@@ -46,7 +46,9 @@ async function bootstrap(port: MessagePort): Promise<void> {
       version: process.env.VELA_VERSION ?? "0.0.0",
       platform: process.env.VELA_PLATFORM ?? process.platform,
     });
-    console.log("[vela-host] ready");
+    // 打出已注册的频道名：这是"服务确实暴露到了 RPC 层"的唯一启动期证据。
+    // 只打数量会让"注册了 8 个但全是错的频道名"这种问题继续隐身。
+    console.log("[vela-host] ready; channels:", host.collection.channelNames().join(","));
   } catch (error) {
     // 启动失败必须让进程退出并让主进程感知：否则窗口会一直停在"连接中"。
     console.error("[vela-host] startup failed", error);

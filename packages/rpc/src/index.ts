@@ -37,7 +37,11 @@ export {
 
 // Layer 1: 传输
 export { type Transport, type Transport as RpcTransport } from "./transport.js";
-export { createMessagePortTransport, createLoopbackPair } from "./transports.js";
+export {
+  createMessagePortTransport,
+  createLoopbackPair,
+  type MessagePortLike,
+} from "./transports.js";
 
 // Layer 2: JSON-RPC 信封
 export {

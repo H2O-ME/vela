@@ -10,3 +10,4 @@ export * from "./components/PermissionBar.js";
 export * from "./components/SettingsPanel.js";
 export * from "./components/Workbench.js";
 export { cn } from "./lib/cn.js";
+export type { VelaBridge, VelaHostEvents } from "./bridge.js";

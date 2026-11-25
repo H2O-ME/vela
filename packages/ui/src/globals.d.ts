@@ -1,12 +1,16 @@
 import type { VelaClient } from "@vela/client";
+import type { VelaBridge, VelaHostEvents } from "./bridge.js";
 
 /**
- * renderer 侧的平台桥接契约。
+ * renderer 侧的全局声明。
  *
- * 只暴露 renderer 真正需要的原生能力。刻意保持极小面：
- * 每个新增字段都是一个新的攻击面与一处需要审计的权限边界。
- * 文件系统、Git、终端等能力一律经 RPC 走 Host——它们需要权限裁决，
- * 而 contextBridge 暴露的方法无法被权限系统拦截。
+ * 只声明"由 renderer 入口显式挂载"的对象，且全部可选——
+ * 未挂到 window 时（单测、静态渲染）访问应得到 undefined，而不是假装存在。
+ * 这是"不把环境假设写进类型"的做法：类型说有，代码就会省掉判空。
+ *
+ * 注意：本文件必须被**消费方的编译单元**加载才会生效。
+ * 单纯 `include` 在 ui 的 tsconfig 里只对 ui 自己有效；
+ * desktop / renderer 需要在自己的 env.d.ts 里 `import "@vela/ui/globals"`。
  */
 declare global {
   interface Window {
@@ -14,14 +18,8 @@ declare global {
     velaClient?: VelaClient;
     /** 原生能力桥。所有方法都是"用户主动触发的 UI 动作"，不供后台逻辑调用。 */
     vela?: VelaBridge;
-  }
-
-  interface VelaBridge {
-    /** 打开目录选择器；用户取消时返回 null。 */
-    pickDirectory(): Promise<string | null>;
-    /** 当前主题，供首屏避免闪烁。 */
-    getTheme(): Promise<"light" | "dark">;
-    platform: string;
+    /** Host 进程生命周期事件。 */
+    velaHostEvents?: VelaHostEvents;
   }
 }
 
