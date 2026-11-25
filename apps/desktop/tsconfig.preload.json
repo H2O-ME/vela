@@ -1,0 +1,12 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "rootDir": "src/preload",
+    "outDir": "out/preload",
+    "lib": ["ES2023", "DOM"],
+    "types": ["node", "electron"]
+  },
+  "include": ["src/preload"],
+  "references": [{ "path": "../../packages/shared" }]
+}

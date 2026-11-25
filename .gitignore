@@ -19,8 +19,11 @@ coverage/
 AGENTS.md
 DESIGN.md
 CONTEXT.md
-architecture-policy.yaml
 docs/
+
+# 注意：architecture-policy.yaml 不在此列。
+# 它不是文档而是 scripts/check-architecture.mjs 的输入配置，
+# 不入库会让"架构检查"在别的机器上直接失效。
 
 # 本地环境
 .env

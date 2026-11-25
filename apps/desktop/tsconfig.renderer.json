@@ -1,0 +1,18 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "rootDir": "src/renderer/src",
+    "outDir": "out/renderer",
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "jsx": "react-jsx",
+    "types": []
+  },
+  "include": ["src/renderer/src"],
+  "references": [
+    { "path": "../../packages/shared" },
+    { "path": "../../packages/rpc" },
+    { "path": "../../packages/client" },
+    { "path": "../../packages/ui" }
+  ]
+}

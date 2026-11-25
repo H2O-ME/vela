@@ -1,0 +1,16 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "rootDir": "src",
+    "outDir": "out/main",
+    "lib": ["ES2023", "DOM"],
+    "types": ["node", "electron"]
+  },
+  "include": ["src/main/index.ts", "src/main/host-process.ts"],
+  "references": [
+    { "path": "../../packages/shared" },
+    { "path": "../../packages/rpc" },
+    { "path": "../../packages/services" }
+  ]
+}

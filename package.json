@@ -13,7 +13,10 @@
     "dev": "pnpm --filter @vela/desktop dev",
     "build": "pnpm --filter @vela/desktop build",
     "package": "pnpm --filter @vela/desktop package",
-    "typecheck": "tsc -b packages/shared packages/rpc packages/db packages/agent-core packages/services packages/client packages/ui apps/desktop",
+    "typecheck": "tsc -b packages/shared packages/rpc packages/db packages/agent-core packages/provider packages/services packages/client packages/ui apps/desktop/tsconfig.json",
+    "architecture:check": "node scripts/check-architecture.mjs",
+    "architecture:check:changed": "node scripts/check-architecture.mjs --changed",
+    "test:architecture": "node scripts/test-architecture-checker.mjs",
     "test": "pnpm -r --if-present test",
     "fmt": "prettier --write .",
     "fmt:check": "prettier --check ."

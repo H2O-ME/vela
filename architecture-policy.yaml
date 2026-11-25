@@ -1,0 +1,121 @@
+version: 1
+
+# 架构策略 —— 对齐 ZCode `architecture-policy.yaml` 的字段与语义。
+#
+# 每个模块声明：根目录、依赖白名单（requires）、公开入口（publicEntrypoints）、
+# 内部分层（layers）与所有者。
+#
+# 规则由 `scripts/architecture/check.mjs` 执行：
+#   - module-dependency   跨模块导入必须在 requires 里声明
+#   - deep-import         跨模块只能走 publicEntrypoints
+#   - layer-direction     同模块内只能由低层依赖高层（contract < domain < app < adapters < ui）
+#   - cycle               禁止循环依赖
+#   - domain-io           domain 层禁止 IO / 定时器 / electron
+#   - ui-implementation-import
+#                         ui 层禁止直接依赖 repo / runtime / service 实现
+#   - max-file-lines      文件行数上限
+#   - browser-safe-root   services 根入口禁止 node:* 与原生依赖
+
+global:
+  maxFileLines: 600
+  maxPublicMethods: 24
+  forbidCycles: true
+  forbidDeepImports: true
+
+modules:
+  - id: shared
+    roots: [packages/shared/src]
+    managed: true
+    requires: []
+    publicEntrypoints:
+      - packages/shared/src/index.ts
+      - packages/shared/src/protocol/index.ts
+    layers: { contract: . }
+    owner: platform
+
+  - id: rpc
+    roots: [packages/rpc/src]
+    managed: true
+    requires: [shared]
+    publicEntrypoints:
+      - packages/rpc/src/index.ts
+    layers: { contract: . }
+    owner: platform
+
+  - id: db
+    roots: [packages/db/src]
+    managed: true
+    requires: [shared]
+    publicEntrypoints:
+      - packages/db/src/index.ts
+    layers: { adapters: . }
+    owner: platform
+
+  - id: agent-core
+    roots: [packages/agent-core/src]
+    managed: true
+    requires: [shared]
+    publicEntrypoints:
+      - packages/agent-core/src/index.ts
+    # tools/ 是真实执行副作用的地方（读写文件、spawn 子进程），属于 adapters 而非 domain。
+    # 曾经把它标成 domain，架构检查立刻报出 node:fs / node:child_process —— 那是正确的告警。
+    layers: { app: ., adapters: tools }
+    owner: runtime
+
+  - id: provider
+    roots: [packages/provider/src]
+    managed: true
+    requires: [shared]
+    publicEntrypoints:
+      - packages/provider/src/index.ts
+    layers: { adapters: . }
+    owner: runtime
+
+  - id: services
+    roots: [packages/services/src]
+    managed: true
+    requires: [shared, rpc, db, agent-core, provider]
+    publicEntrypoints:
+      # 根入口必须 browser-safe：renderer 从这里只取 descriptor 与契约。
+      - packages/services/src/index.ts
+      # Node 实现（含 SQLite / PTY）只能从这里进，且只允许 host 侧导入。
+      - packages/services/src/node.ts
+    layers:
+      contract: [descriptors.ts, accessor.ts, collection.ts]
+      app: [project, session, agent, provider, file, git, terminal, app]
+      adapters: []
+    owner: platform
+
+  - id: client
+    roots: [packages/client/src]
+    managed: true
+    requires: [shared, rpc, services]
+    publicEntrypoints:
+      - packages/client/src/index.ts
+    layers: { app: . }
+    owner: platform
+
+  - id: ui
+    roots: [packages/ui/src]
+    managed: true
+    requires: [shared, rpc, client]
+    publicEntrypoints:
+      - packages/ui/src/index.ts
+      - packages/ui/src/styles.css
+    layers:
+      ui: [components, store, App.tsx]
+      contract: [lib]
+    owner: interface
+
+  - id: desktop
+    roots: [apps/desktop/src]
+    managed: true
+    requires: [shared, rpc, services, client, ui]
+    publicEntrypoints: []
+    layers:
+      adapters: [main, preload]
+      ui: [renderer]
+    owner: platform
+
+# 例外：写明理由与到期日（ISO 日期）。过期后检查器会报 expired-exception。
+exceptions: []
