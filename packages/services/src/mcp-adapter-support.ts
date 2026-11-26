@@ -1,0 +1,89 @@
+import { pickChildProcessEnv, type McpServerConfig } from "@vela/shared";
+
+/**
+ * MCP 适配器的运行时支撑：超时、环境变量白名单、错误判定。
+ *
+ * 拆成独立文件而不是塞在适配器末尾，原因与 `mcp-descriptor.ts` 相同：
+ * 这些函数没有连接状态，测试可以单独覆盖；与 record 状态机混在一起时，
+ * 任何一个改动都难以判断"是否需要重连"。
+ */
+
+/**
+ * 超时包装。
+ *
+ * 必须同时支持 AbortSignal：只靠 setTimeout 的话，用户点"停止"后
+ * 连接任务仍会占着 record.connecting，下一次发送会复用一个已放弃的 Promise。
+ */
+export function withTimeout<T>(
+  promise: Promise<T>,
+  timeoutMs: number,
+  message: string,
+  signal?: AbortSignal,
+): Promise<T> {
+  if (signal?.aborted) return Promise.reject(new Error(message));
+
+  return new Promise<T>((resolve, reject) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      const error = new Error(message);
+      error.name = "McpTimeoutError";
+      reject(error);
+    }, timeoutMs);
+
+    const cleanup = (): void => {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
+    };
+    const onAbort = (): void => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      const error = new Error("MCP operation aborted");
+      error.name = "AbortError";
+      reject(error);
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+
+    promise.then(
+      (value) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        resolve(value);
+      },
+      (error: unknown) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        reject(error instanceof Error ? error : new Error(String(error)));
+      },
+    );
+  });
+}
+
+/** 配置比较：配置是权威来源，变了就必须重连，不能继续用旧进程。 */
+export function sameConfig(left: McpServerConfig, right: McpServerConfig): boolean {
+  return JSON.stringify(left) === JSON.stringify(right);
+}
+
+/**
+ * 判定"连接已失效"。
+ *
+ * 只匹配 SDK 的固定措辞，不用宽泛的 error 名：宽匹配会把工具自己的
+ * "connection reset" 业务错误也当成断连去重连，从而重复副作用。
+ */
+export function isNotConnectedError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  return /not connected/i.test(message);
+}
+
+export function isTimeoutError(error: unknown): boolean {
+  return error instanceof Error && error.name === "McpTimeoutError";
+}
+
+/** stdio 子进程的环境变量白名单基准（与 bash 工具 / runProcess 共用同一份列表）。 */
+export function filterEnv(source: NodeJS.ProcessEnv): Record<string, string> {
+  return pickChildProcessEnv(source);
+}

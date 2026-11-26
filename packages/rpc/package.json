@@ -8,5 +8,11 @@
   },
   "dependencies": {
     "@vela/shared": "workspace:*"
+  },
+  "devDependencies": {
+    "tsx": "^4.23.15"
+  },
+  "scripts": {
+    "test": "tsx --test test/*.test.ts"
   }
 }

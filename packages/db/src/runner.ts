@@ -36,9 +36,10 @@ export async function migrate(
   if (!location) return migrateExclusive(db, list);
 
   const previous = flights.get(location);
+  let result: MigrationResult = { applied: [] };
   const flight = (async () => {
     if (previous) await previous.catch(() => undefined);
-    await migrateExclusive(db, list);
+    result = migrateExclusive(db, list);
   })();
   flights.set(location, flight);
   try {
@@ -46,7 +47,7 @@ export async function migrate(
   } finally {
     if (flights.get(location) === flight) flights.delete(location);
   }
-  return { applied: [] };
+  return result;
 }
 
 function databaseLocation(db: DatabaseSync): string | undefined {
@@ -68,13 +69,20 @@ function migrateExclusive(db: DatabaseSync, list: readonly SqliteMigration[]): M
 
   const pending: SqliteMigration[] = [];
   const rekeys: Array<{ id: string; fromId: string }> = [];
+  const checksumUpgrades: Array<{ id: string; checksum: string }> = [];
 
   for (const migration of list) {
+    const currentChecksum = fingerprintOf(migration);
+    const accepted = [currentChecksum, ...(migration.previousChecksums ?? [])];
     const ids = [migration.id, ...(migration.previousIds ?? [])];
     const matched = ids.filter((id) => {
       const checksum = appliedById.get(id);
-      if (checksum !== undefined && checksum !== fingerprintOf(migration)) {
+      if (checksum !== undefined && !accepted.includes(checksum)) {
         throw new MigrationChecksumError(id);
+      }
+      if (checksum !== undefined && checksum !== currentChecksum) {
+        // 迁移内容未变，只是 checksum 算法升级：把记账更新为当前值。
+        checksumUpgrades.push({ id, checksum: currentChecksum });
       }
       return checksum !== undefined;
     });
@@ -82,12 +90,14 @@ function migrateExclusive(db: DatabaseSync, list: readonly SqliteMigration[]): M
     if (matched.length === 0) {
       pending.push(migration);
     } else if (!matched.includes(migration.id)) {
-      // 迁移改号：沿用旧记账，绝不重新执行 apply（否则会重复建表/重复回填）。
+      // 迁移改号：沿用旧记账，绝不重新执行 SQL（否则会重复建表/重复回填）。
       rekeys.push({ id: migration.id, fromId: matched[0]! });
     }
   }
 
-  if (pending.length === 0 && rekeys.length === 0) return { applied: [] };
+  if (pending.length === 0 && rekeys.length === 0 && checksumUpgrades.length === 0) {
+    return { applied: [] };
+  }
 
   const insert = db.prepare(
     "insert into schema_migration (id, checksum, app_version, applied_at) values (?,?,?,?)",
@@ -95,13 +105,18 @@ function migrateExclusive(db: DatabaseSync, list: readonly SqliteMigration[]): M
   const rekey = db.prepare(
     "insert into schema_migration (id, checksum, app_version, applied_at) select ?, checksum, app_version, applied_at from schema_migration where id=?",
   );
+  const upgradeChecksum = db.prepare("update schema_migration set checksum = ? where id = ?");
 
   db.exec("begin immediate");
   try {
     for (const { id, fromId } of rekeys) rekey.run(id, fromId);
+    for (const upgrade of checksumUpgrades) upgradeChecksum.run(upgrade.checksum, upgrade.id);
 
     for (const migration of pending) {
-      migration.apply(db);
+      // 逐条 prepared 执行：迁移语句是静态字面量，不接受运行时输入。
+      for (const statement of migration.statements) {
+        db.prepare(statement).run();
+      }
       insert.run(migration.id, fingerprintOf(migration), migration.appVersion, Date.now());
     }
 
@@ -115,11 +130,14 @@ function migrateExclusive(db: DatabaseSync, list: readonly SqliteMigration[]): M
 }
 
 /**
- * checksum 基于显式的 fingerprint 字符串，而不是函数源码。
+ * checksum 基于迁移 SQL 本身，而不是手写标签或函数源码。
  *
- * 函数 toString() 在不同压缩/转译产物下会变化，用它做 checksum 会让"重新构建"
- * 被误判成"迁移被篡改"。fingerprint 必须由开发者手写并保持稳定。
+ * - 手写标签无法防止"改了 DDL 但忘了改标签"——这正是 schema 漂移的形态。
+ * - 函数 toString() 在不同压缩/转译产物下会变化，用它会让"重新构建"被误判成
+ *   "迁移被篡改"（AGENTS.md 明令禁止）。
+ *
+ * 因此迁移只能是纯 SQL；需要数据回填时追加新迁移写 SQL。
  */
 function fingerprintOf(migration: SqliteMigration): string {
-  return createHash("sha256").update(migration.fingerprint.trim()).digest("hex");
+  return createHash("sha256").update(migration.statements.join("\n").trim()).digest("hex");
 }

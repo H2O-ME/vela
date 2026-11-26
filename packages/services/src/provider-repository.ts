@@ -115,7 +115,10 @@ export class ProviderRepository {
     enabled?: boolean;
   }): ProviderView {
     const now = nowMs();
-    const id = input.id ?? slugify(input.name);
+    // 未指定 id 时用名字派生，但**不能**和已有 id 撞车：
+    // 曾经 "OpenAI" 与 "openai" 都派生出同一个 id，第二次保存静默覆盖了
+    // 第一个 Provider 的配置与密钥。撞名时追加序号，保持两个入口相互独立。
+    const id = input.id ?? this.uniqueProviderId(slugify(input.name));
     const existing = readRow<ProviderRow>(
       this.sqlite,
       "SELECT * FROM providers WHERE id = ?",
@@ -138,7 +141,7 @@ export class ProviderRepository {
           input.kind,
           input.baseUrl ?? existing.base_url,
           cipher,
-          JSON.stringify(input.models ?? JSON.parse(existing.models)),
+          JSON.stringify(input.models ?? parseModels(existing.models)),
           (input.enabled ?? existing.enabled === 1) ? 1 : 0,
           now,
           id,
@@ -224,6 +227,18 @@ export class ProviderRepository {
     );
     return (row?.max_position ?? -1) + 1;
   }
+
+  private uniqueProviderId(base: string): string {
+    let candidate = base;
+    let suffix = 2;
+    while (
+      readRow<{ id: string }>(this.sqlite, "SELECT id FROM providers WHERE id = ?", candidate)
+    ) {
+      candidate = base + "-" + String(suffix);
+      suffix += 1;
+    }
+    return candidate;
+  }
 }
 
 interface ProviderRow {
@@ -247,10 +262,20 @@ function toView(row: ProviderRow): ProviderView {
     kind: row.kind as ProviderView["kind"],
     baseUrl: row.base_url,
     hasApiKey: row.api_key_cipher !== null,
-    models: JSON.parse(row.models) as ProviderModel[],
+    models: parseModels(row.models),
     enabled: row.enabled === 1,
     isBuiltin: row.is_builtin === 1,
   };
+}
+
+/** 损坏的 models JSON 退回空列表：单个 Provider 配置坏了不该让整个列表 500。 */
+function parseModels(raw: string): ProviderModel[] {
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as ProviderModel[]) : [];
+  } catch {
+    return [];
+  }
 }
 
 function slugify(name: string): string {

@@ -12,12 +12,16 @@
     "#src/*": "./src/*"
   },
   "dependencies": {
+    "@tanstack/react-virtual": "^3.13.23",
     "@vela/client": "workspace:*",
     "@vela/rpc": "workspace:*",
     "@vela/shared": "workspace:*",
+    "@xterm/addon-fit": "^0.10.0",
+    "@xterm/xterm": "^5.5.0",
     "class-variance-authority": "0.7.1",
     "clsx": "2.1.1",
     "lucide-react": "1.79.0",
+    "react-resizable-panels": "^4.8.0",
     "tailwind-merge": "3.7.1",
     "zustand": "5.1.0"
   },
@@ -27,6 +31,11 @@
   },
   "devDependencies": {
     "@types/react": "19.3.0",
-    "tailwindcss": "4.3.5"
+    "@types/react-dom": "19.3.0",
+    "tailwindcss": "4.3.5",
+    "tsx": "^4.23.15"
+  },
+  "scripts": {
+    "test": "tsx --test test/*.test.ts"
   }
 }

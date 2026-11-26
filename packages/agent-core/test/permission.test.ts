@@ -1,0 +1,104 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { SessionPermissionMode } from "@vela/shared";
+import { PolicyPermissionBroker, type PermissionBroker, type PermissionRequest } from "../src/permission.js";
+
+/**
+ * 权限 broker 的会话记忆测试。
+ *
+ * 只钉一件事：会话授权是 `allow + sessionPermissionUpdates` 的结果，
+ * 不是裁决枚举里的 `allow_session`。协议形状照 ZCode
+ * `PermissionBrokerResult.sessionPermissionUpdates`。
+ */
+
+const request: PermissionRequest = {
+  requestId: "turn:call",
+  sessionId: "ses_a",
+  toolCallId: "call",
+  toolName: "Write",
+  sideEffect: "write",
+  needsApproval: true,
+  input: {},
+  reason: "write",
+};
+
+function countingBroker(decision: "allow" | "deny"): PermissionBroker & { calls: number } {
+  const state = {
+    calls: 0,
+    async request() {
+      state.calls += 1;
+      return decision;
+    },
+  };
+  return state;
+}
+
+test("session rules short-circuit only the remembered tool in the same session", async () => {
+  const delegate = countingBroker("deny");
+  const broker = new PolicyPermissionBroker(delegate);
+  const signal = new AbortController().signal;
+
+  assert.equal(await broker.request(request, signal), "deny");
+  assert.equal(delegate.calls, 1);
+
+  broker.applySessionRules("ses_a", [{ toolName: "Write" }]);
+
+  // 记住之后不再询问。
+  assert.equal(await broker.request(request, signal), "allow");
+  assert.equal(delegate.calls, 1);
+
+  // 其它工具仍然要问。
+  assert.equal(await broker.request({ ...request, toolName: "Bash" }, signal), "deny");
+  assert.equal(delegate.calls, 2);
+
+  // 其它会话不继承。
+  assert.equal(await broker.request({ ...request, sessionId: "ses_b" }, signal), "deny");
+  assert.equal(delegate.calls, 3);
+});
+
+test("forgetSession clears only that session", async () => {
+  const delegate = countingBroker("deny");
+  const broker = new PolicyPermissionBroker(delegate);
+  const signal = new AbortController().signal;
+
+  broker.applySessionRules("ses_a", [{ toolName: "Write" }]);
+  broker.applySessionRules("ses_b", [{ toolName: "Write" }]);
+  broker.forgetSession("ses_a");
+
+  assert.equal(await broker.request(request, signal), "deny");
+  assert.equal(
+    await broker.request({ ...request, sessionId: "ses_b" }, signal),
+    "allow",
+  );
+});
+
+test("permission modes decide whether the delegate is asked", async () => {
+  const delegate = countingBroker("deny");
+  const modes = new Map<string, SessionPermissionMode>([
+    ["ses_yolo", "yolo"],
+    ["ses_guarded", "guarded"],
+    ["ses_build", "build"],
+  ]);
+  const broker = new PolicyPermissionBroker(delegate, (sessionId) => modes.get(sessionId) ?? "build");
+  const signal = new AbortController().signal;
+
+  // yolo：完全访问，需要授权的调用一律放行。
+  assert.equal(await broker.request({ ...request, sessionId: "ses_yolo" }, signal), "allow");
+  assert.equal(delegate.calls, 0);
+
+  // guarded：文件写入自动放行（"有风险时询问"），命令执行仍交给用户。
+  assert.equal(await broker.request({ ...request, sessionId: "ses_guarded" }, signal), "allow");
+  assert.equal(delegate.calls, 0);
+  assert.equal(
+    await broker.request(
+      { ...request, sessionId: "ses_guarded", toolName: "Bash", sideEffect: "execute" },
+      signal,
+    ),
+    "deny",
+  );
+  assert.equal(delegate.calls, 1);
+
+  // build：逐次询问。
+  assert.equal(await broker.request({ ...request, sessionId: "ses_build" }, signal), "deny");
+  assert.equal(delegate.calls, 2);
+});

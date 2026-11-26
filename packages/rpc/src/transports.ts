@@ -53,10 +53,15 @@ export function createMessagePortTransport(port: MessagePortLike): Transport {
     for (const handler of [...handlers]) handler(data);
   };
 
-  const cleanup =
-    isDomMessagePort(port)
-      ? installDomListeners(port, emit)
-      : installNodeListeners(port, emit);
+  // 端口真实关闭必须走 onClose 回调，不能伪造一条消息塞进数据流：
+  // 伪消息会被 peer 当成非法请求再回一条错误包，而挂起的调用永远不会被拒绝。
+  const emitClose = (reason?: string): void => {
+    for (const handler of [...closeHandlers]) handler(reason);
+  };
+
+  const cleanup = isDomMessagePort(port)
+    ? installDomListeners(port, emit)
+    : installNodeListeners(port, emit, emitClose);
 
   return {
     send: (message) => {
@@ -106,13 +111,9 @@ function isDomMessagePort(port: MessagePortLike): port is DomMessagePort {
 
 function installDomListeners(port: DomMessagePort, emit: (data: unknown) => void): () => void {
   const onMessage = (event: MessageEvent): void => emit(event.data);
-  const onMessageError = (): void => {
-    emit({
-      jsonrpc: "2.0",
-      id: null,
-      error: { code: -32700, message: "Message deserialization failed" },
-    });
-  };
+  // messageerror 只说明这条消息反序列化失败；没有可用的请求 id，也就无法回错误。
+  // 照 ZCode：直接丢弃，不往数据流里注入伪造帧。
+  const onMessageError = (): void => undefined;
 
   port.addEventListener("message", onMessage);
   port.addEventListener("messageerror", onMessageError);
@@ -125,20 +126,43 @@ function installDomListeners(port: DomMessagePort, emit: (data: unknown) => void
   };
 }
 
-function installNodeListeners(port: MessagePortLike, emit: (data: unknown) => void): () => void {
+function installNodeListeners(
+  port: MessagePortLike,
+  emit: (data: unknown) => void,
+  emitClose: (reason?: string) => void,
+): () => void {
   if (!port.on) return () => undefined;
 
-  // Node 的 MessagePort 会把消息作为回调的第一个参数传入。
-  const onMessage = (data: unknown): void => emit(data);
-  const onClose = (): void => emit({ __closed: true });
+  // Electron `MessagePortMain`（utilityProcess 侧）与 Node worker 的 MessagePort
+  // 都用 EventEmitter 风格订阅，但载荷形状不同：
+  // - Electron：message 事件参数是 `{ data, ports }`（MessageEvent 形状）；
+  // - Node worker：直接传原始消息。
+  // 对齐 ZCode `packages/desktop/src/host/electronPort.ts` 的适配语义，
+  // 否则 RpcPeer 收到的是一层包装对象，所有请求都会被当作非法帧丢弃。
+  const onMessage = (payload: unknown): void => {
+    emit(isElectronMessageEvent(payload) ? payload.data : payload);
+  };
+  const onClose = (): void => emitClose("closed");
 
   port.on("message", onMessage);
   port.on("close", onClose);
+  // Electron 的 MessagePortMain 必须显式 start() 才开始投递消息；
+  // 只挂 `message` 监听不会自动启动（与 DOM MessagePort 的隐式 start 不同）。
+  // 对齐 ZCode `host/electronPort.ts` 的 start() 适配。
+  port.start?.();
 
   return () => {
     port.off?.("message", onMessage);
     port.off?.("close", onClose);
   };
+}
+
+/** Electron MessagePortMain 的 message 事件：`{ data, ports }`。 */
+function isElectronMessageEvent(value: unknown): value is { data: unknown } {
+  if (typeof value !== "object" || value === null) return false;
+  const record = value as Record<string, unknown>;
+  // RPC 帧本身是 JSON-RPC 对象（jsonrpc/method/id/params），不会同时带 data+ports。
+  return "data" in record && "ports" in record;
 }
 
 export type { MessagePortLike };

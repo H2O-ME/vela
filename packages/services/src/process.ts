@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { pickChildProcessEnv } from "@vela/shared";
 
 /**
  * 进程执行封装。
@@ -7,7 +8,8 @@ import { spawn } from "node:child_process";
  * - 一律传 `args` 数组，绝不拼接命令行字符串（避免注入）。
  * - 一律 `shell: false`；需要 shell 语义的场景（bash 工具）是显式例外，
  *   并且必然经过用户权限裁决。
- * - 超时后先 SIGTERM，宽限后强杀；Windows 用 taskkill /T 结束整棵进程树。
+ * - 超时后走进程内 `child.kill()`；不在杀进程路径上再 spawn 解释器/任务工具，
+ *   避免把动态 PID 拼进命令行参数形成选项注入面。
  * - 输出在采集阶段截断，避免失控进程打满内存。
  *
  * 与 ZCode `git/providers/gitCommandProvider.ts` 同构，只是把"git 专用"
@@ -34,7 +36,6 @@ export interface RunProcessResult {
 
 const DEFAULT_TIMEOUT_MS = 30_000;
 const DEFAULT_MAX_OUTPUT_BYTES = 512 * 1024;
-const KILL_GRACE_MS = 2_000;
 
 export class ProcessSpawnError extends Error {
   readonly executable: string;
@@ -95,18 +96,11 @@ export async function runProcess(options: RunProcessOptions): Promise<RunProcess
 
     const killTree = (): void => {
       if (child.pid === undefined) return;
-      if (process.platform === "win32") {
-        const killer = spawn("taskkill", ["/PID", String(child.pid), "/T", "/F"], {
-          stdio: "ignore",
-          windowsHide: true,
-        });
-        killer.on("error", () => child.kill());
-        return;
-      }
-      child.kill("SIGTERM");
-      setTimeout(() => {
-        if (!settled) child.kill("SIGKILL");
-      }, KILL_GRACE_MS);
+      // 只用进程内 API，不在超时/中止路径上再 spawn `taskkill`：把动态 PID
+      // 拼进命令行参数本身就是选项注入面，且 taskkill 不支持 `--` 终止符。
+      // 代价是 Windows 上只终止直接子进程（TerminateProcess），孙进程可能残留；
+      // 整树强杀需要原生 Job Object，与项目"零原生编译"约束冲突，暂不引入。
+      child.kill();
     };
 
     const timer = setTimeout(() => {
@@ -129,31 +123,13 @@ export async function runProcess(options: RunProcessOptions): Promise<RunProcess
 }
 
 /**
- * 子进程基础环境：白名单继承。
+ * 子进程基础环境：白名单继承（列表在 `@vela/shared`，与 bash / MCP 共用）。
  *
  * 不继承全部父进程环境——Host 进程内可能持有内部令牌，让外部命令读到它们
  * 等于绕过权限系统。需要额外变量的调用方显式传入 `env`。
  */
 export function buildBaseEnv(): NodeJS.ProcessEnv {
-  const allowed = [
-    "PATH",
-    "PATHEXT",
-    "SystemRoot",
-    "windir",
-    "TEMP",
-    "TMP",
-    "HOME",
-    "USERPROFILE",
-    "COMSPEC",
-    "SHELL",
-    "LANG",
-    "LC_ALL",
-  ];
-  const env: NodeJS.ProcessEnv = {};
-  for (const key of allowed) {
-    const value = process.env[key];
-    if (value !== undefined) env[key] = value;
-  }
+  const env = pickChildProcessEnv(process.env);
   // Git 在非交互环境下必须禁用分页与交互提示，否则会挂起等待输入。
   env.GIT_TERMINAL_PROMPT = "0";
   env.GIT_PAGER = "cat";

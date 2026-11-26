@@ -28,10 +28,17 @@ function toModelMessage(message: ChatMessage): ModelMessage {
       type: "tool-result",
       toolCallId: message.toolCallId,
       toolName: message.toolName,
-      output: {
-        type: "text",
-        value: typeof message.content === "string" ? message.content : flattenText(message.content),
-      },
+      // 照 ZCode transform：失败结果用 error-text，模型才能区分
+      // "工具成功但输出难看"与"工具失败"。
+      output: message.isError
+        ? {
+            type: "error-text",
+            value: typeof message.content === "string" ? message.content : flattenText(message.content),
+          }
+        : {
+            type: "text",
+            value: typeof message.content === "string" ? message.content : flattenText(message.content),
+          },
     };
     return { role: "tool", content: [part] };
   }

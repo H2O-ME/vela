@@ -24,9 +24,7 @@ export { ProviderRepository, SecretBox } from "#src/provider-repository.js";
 export { SessionRuntime } from "#src/session-runtime.js";
 export type {
   ConversationSubscriber,
-  PermissionPrompt,
   SessionRuntimeDeps,
-  SessionRuntimeEvents,
 } from "#src/session-runtime.js";
 export { FileSystemService } from "#src/filesystem-service.js";
 export { GitService } from "#src/git-service.js";

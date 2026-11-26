@@ -27,12 +27,29 @@ export type ServiceChannelName = (typeof ServiceChannels)[keyof typeof ServiceCh
  *
  * 与 `ServiceChannels` 分开命名空间：这些是平台操作（窗口、菜单、托盘），
  * 不是业务服务，也不走 JSON-RPC。
+ *
+ * 只声明**真实存在**的通道。曾经这里放着 WindowMinimize / WindowMaximizeToggle /
+ * WindowClose / WindowStateChanged 四个从未实现的通道，而真正的
+ * pick-directory / get-theme / host-exited / service-port 反而写在
+ * main 与 preload 的字面量里 —— 契约与实际完全颠倒。
  */
 export const PlatformChannels = {
-  HostPort: "vela:host-port",
+  PickDirectory: "vela:pick-directory",
+  GetTheme: "vela:get-theme",
+  HostExited: "vela:host-exited",
+  ServicePort: "vela:service-port",
+  /**
+   * renderer → preload 的就绪信号，用于交付 ServicePort。
+   *
+   * Host 在窗口加载前就可能 ready；主进程投递端口时页面的 `message` 监听尚未
+   * 注册，port 会被直接丢弃。preload 先缓冲端口，收到该信号后再转交。
+   */
+  ServicePortReady: "vela:service-port-ready",
+  /** 自绘窗控（Windows/Linux）：最小化、最大化切换、关闭与状态查询。 */
   WindowMinimize: "vela:window-minimize",
-  WindowMaximizeToggle: "vela:window-maximize-toggle",
+  WindowToggleMaximize: "vela:window-toggle-maximize",
   WindowClose: "vela:window-close",
+  WindowGetState: "vela:window-get-state",
   WindowStateChanged: "vela:window-state-changed",
 } as const;
 

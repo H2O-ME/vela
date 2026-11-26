@@ -4,7 +4,8 @@ import { builtinTools } from "./files.js";
 
 export * from "./path.js";
 export { bashTool } from "./bash.js";
-export { builtinTools, readFileTool, writeFileTool, editFileTool, listFilesTool, searchFilesTool } from "./files.js";
+export { listFilesTool, searchFilesTool } from "./search.js";
+export { builtinTools, readFileTool, writeFileTool, editFileTool } from "./files.js";
 
 /** 默认工具集：文件读写 + 搜索 + 命令执行。 */
 export const defaultTools: AgentTool[] = [...builtinTools, bashTool];

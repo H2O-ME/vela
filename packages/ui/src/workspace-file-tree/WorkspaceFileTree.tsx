@@ -1,0 +1,208 @@
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useVirtualizer } from "@tanstack/react-virtual";
+import { AlertCircle, Files, LoaderCircle, RefreshCw } from "lucide-react";
+import { Button } from "../components/ui/button.js";
+import { cn } from "../lib/cn.js";
+import {
+  areWorkspaceRelativePathsEqual,
+  getWorkspaceDirectoryChildDepth,
+  type WorkspaceFileTreeRow,
+} from "./model.js";
+import { useWorkspaceFileTreeData } from "./useWorkspaceFileTreeData.js";
+import { WorkspaceFileTreeRowView } from "./WorkspaceFileTreeRowView.js";
+import { t } from "../i18n/messages.js";
+
+/**
+ * 文件树面板。
+ *
+ * 结构对齐 ZCode `workspace-file-tree/WorkspaceFileTree.tsx` 的树主体：
+ * 固定工具栏 + 虚拟列表 + 目录/文件单击行为 + Enter/左右键。
+ *
+ * 尚未移植（依赖后续服务能力）：workspace 搜索索引、Git 状态过滤、
+ * 吸顶父目录、右键菜单、拖拽到会话、外部编辑器打开。
+ */
+
+const ROW_HEIGHT_PX = 28;
+
+export function WorkspaceFileTree({
+  rootPath,
+  workspaceName,
+  activePreviewRelativePath,
+  onOpenPreview,
+}: {
+  rootPath: string;
+  workspaceName?: string;
+  activePreviewRelativePath?: string | null;
+  onOpenPreview(relativePath: string): void;
+}) {
+  const tree = useWorkspaceFileTreeData({ rootPath });
+  const [selectedPath, setSelectedPath] = useState<string | null>(null);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const virtualizer = useVirtualizer({
+    count: tree.rows.length,
+    getScrollElement: () => scrollRef.current,
+    estimateSize: () => ROW_HEIGHT_PX,
+    overscan: 12,
+  });
+
+  useEffect(() => {
+    setSelectedPath(null);
+  }, [rootPath]);
+
+  // 预览已经打开某个文件时，树里保持同一行选中（例如从别处跳转）。
+  useEffect(() => {
+    if (activePreviewRelativePath) setSelectedPath(activePreviewRelativePath);
+  }, [activePreviewRelativePath]);
+
+  const handleToggleDirectory = useCallback(
+    (row: WorkspaceFileTreeRow): void => {
+      if (row.type !== "directory") return;
+      const representedPaths = row.compactedPaths ?? [row.relativePath];
+      tree.setExpandedPaths((current) => {
+        const next = new Set(current);
+        // 合并行可能只有末段路径在 expandedPaths 里；与渲染使用同一组路径，
+        // 否则第一次点击会变成"再展开一次"而不是收起。
+        if (representedPaths.some((path) => current.has(path))) {
+          for (const path of representedPaths) next.delete(path);
+          return next;
+        }
+        next.add(row.relativePath);
+        return next;
+      });
+      if (!row.expanded) {
+        void tree.loadDirectory(row.relativePath, getWorkspaceDirectoryChildDepth(row.relativePath));
+      }
+    },
+    [tree],
+  );
+
+  const handleOpenPreview = useCallback(
+    (row: WorkspaceFileTreeRow): void => {
+      if (row.type === "directory") {
+        handleToggleDirectory(row);
+        return;
+      }
+      onOpenPreview(row.relativePath);
+    },
+    [handleToggleDirectory, onOpenPreview],
+  );
+
+  const handleRowKeyDown = useCallback(
+    (event: KeyboardEvent<HTMLDivElement>, row: WorkspaceFileTreeRow): void => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        handleOpenPreview(row);
+        return;
+      }
+      if (event.key === "ArrowRight" && row.type === "directory") {
+        event.preventDefault();
+        if (!row.expanded) handleToggleDirectory(row);
+        return;
+      }
+      if (event.key === "ArrowLeft" && row.type === "directory" && row.expanded) {
+        event.preventDefault();
+        handleToggleDirectory(row);
+      }
+    },
+    [handleOpenPreview, handleToggleDirectory],
+  );
+
+  const rootLoaded = tree.loadedDirectoryPaths.has("");
+  const rootLoading = tree.loadingDirectoryPaths.has("");
+  const rootError = tree.errorByDirectory.get("") ?? null;
+  const blockingRootError = rootLoaded ? null : rootError;
+  const showInitialLoading = !rootLoaded && !blockingRootError;
+  const title = workspaceName?.trim() || t("fileManager.title");
+
+  return (
+    <section className="flex h-full min-h-0 flex-col text-[var(--color-foreground)]">
+      <div className="flex h-9 shrink-0 items-center gap-1 border-b border-[var(--color-border)] px-2">
+        <h3 className="min-w-0 flex-1 truncate text-ui-base font-medium text-[var(--color-foreground-subtle)]">
+          {title}
+        </h3>
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          title={t("vela.fileTree.refresh")}
+          aria-label={t("vela.fileTree.refresh")}
+          disabled={tree.refreshing}
+          onClick={() => void tree.refreshLoadedDirectories()}
+        >
+          <RefreshCw
+            className={cn("size-3.5", (tree.refreshing || rootLoading) && "animate-spin")}
+            strokeWidth={1.8}
+          />
+        </Button>
+      </div>
+
+      <div ref={scrollRef} className="min-h-0 flex-1 overflow-auto px-1 py-1">
+        {blockingRootError ? (
+          <Notice
+            icon={<AlertCircle className="size-4" />}
+            title={t("vela.fileTree.readError")}
+            description={blockingRootError.message}
+          />
+        ) : showInitialLoading ? (
+          <Notice
+            icon={<LoaderCircle className="size-4 animate-spin" />}
+            title={t("vela.fileTree.loading")}
+          />
+        ) : tree.rows.length === 0 ? (
+          <Notice icon={<Files className="size-4" />} title={t("vela.fileTree.empty")} />
+        ) : (
+          <div
+            role="tree"
+            aria-label={title}
+            className="relative w-full"
+            style={{ height: `${virtualizer.getTotalSize()}px` }}
+          >
+            {virtualizer.getVirtualItems().map((virtualItem) => {
+              const row = tree.rows[virtualItem.index];
+              if (!row) return null;
+              return (
+                <WorkspaceFileTreeRowView
+                  key={row.relativePath}
+                  row={row}
+                  selected={
+                    selectedPath !== null &&
+                    areWorkspaceRelativePathsEqual(selectedPath, row.relativePath)
+                  }
+                  style={{
+                    height: `${virtualItem.size}px`,
+                    transform: `translateY(${virtualItem.start}px)`,
+                  }}
+                  onSelect={setSelectedPath}
+                  onToggleDirectory={handleToggleDirectory}
+                  onOpenPreview={handleOpenPreview}
+                  onKeyDown={handleRowKeyDown}
+                />
+              );
+            })}
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}
+
+function Notice({
+  icon,
+  title,
+  description,
+}: {
+  icon: ReactNode;
+  title: string;
+  description?: string;
+}) {
+  return (
+    <div className="flex flex-col items-center gap-2 px-4 py-8 text-center">
+      <span className="text-[var(--color-foreground-subtlest)]">{icon}</span>
+      <span className="text-ui-base text-[var(--color-foreground-subtle)]">{title}</span>
+      {description ? (
+        <span className="max-w-full break-words text-ui-sm text-[var(--color-foreground-subtlest)]">
+          {description}
+        </span>
+      ) : null}
+    </div>
+  );
+}

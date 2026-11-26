@@ -26,7 +26,19 @@ export interface ProviderCreateInput {
 }
 
 const DEFAULT_OPENAI_BASE_URL = "https://api.openai.com/v1";
-const DEFAULT_ANTHROPIC_BASE_URL = "https://api.anthropic.com";
+const DEFAULT_ANTHROPIC_BASE_URL = "https://api.anthropic.com/v1";
+
+/**
+ * Anthropic 的 baseURL 必须包含 `/v1`。
+ *
+ * SDK 会在此基础上拼 `/messages`；用户填 `https://api.anthropic.com`
+ * （官方文档里的 host）时，请求会打到 `/messages` 而不是 `/v1/messages`，直接 404。
+ * ZCode `model-execution.ts` 同样做了这个归一化。
+ */
+function normalizeAnthropicBaseUrl(url: string): string {
+  const trimmed = url.trim().replace(/\/+$/, "");
+  return trimmed.endsWith("/v1") ? trimmed : trimmed + "/v1";
+}
 
 export function createModelProvider(input: ProviderCreateInput): ModelProvider {
   const model = resolveLanguageModel(input);
@@ -41,7 +53,7 @@ export function createModelProvider(input: ProviderCreateInput): ModelProvider {
 function resolveLanguageModel(input: ProviderCreateInput): LanguageModel {
   if (input.kind === "anthropic") {
     const anthropic = createAnthropic({
-      baseURL: input.baseUrl ?? DEFAULT_ANTHROPIC_BASE_URL,
+      baseURL: normalizeAnthropicBaseUrl(input.baseUrl ?? DEFAULT_ANTHROPIC_BASE_URL),
       apiKey: input.apiKey ?? undefined,
     });
     return anthropic(input.modelId);
@@ -100,6 +112,19 @@ async function* streamModel(
         yield { type: "toolCall.end", toolCallId: chunk.id };
         break;
 
+      case "tool-call":
+        // SDK 给出的最终对象：包含校验/修复后的 input，作为定稿依据。
+        yield {
+          type: "toolCall.input",
+          toolCallId: chunk.toolCallId,
+          input: chunk.input,
+        };
+        break;
+
+      case "abort":
+        // Stop 落在流中：必须显式抛出，否则收尾路径会把本轮记为 completed。
+        throw abortError();
+
       case "finish":
         yield {
           type: "usage",
@@ -120,11 +145,23 @@ async function* streamModel(
         break;
     }
   }
+
+  // 生成器可能因 abort 静默结束（不产生 abort chunk 的实现）；收尾前再确认一次。
+  if (params.signal.aborted) throw abortError();
 }
 
-function mapFinishReason(reason: string | undefined): "stop" | "toolUse" | "length" | "error" {
+function abortError(): Error {
+  const error = new Error("Aborted");
+  error.name = "AbortError";
+  return error;
+}
+
+function mapFinishReason(
+  reason: string | undefined,
+): "stop" | "toolUse" | "length" | "error" | "content-filter" {
   if (reason === "tool-calls") return "toolUse";
   if (reason === "length") return "length";
+  if (reason === "content-filter") return "content-filter";
   if (reason === "error") return "error";
   return "stop";
 }

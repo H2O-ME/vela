@@ -26,11 +26,8 @@ export function App({ client }: { client: VelaClient }) {
 
 function AppBootstrap({ client }: { client: VelaClient }) {
   useEffect(() => {
-    // 反向请求：Host 请求用户裁决权限。
-    const offPermission = client.onPermissionRequest((request) => {
-      useWorkbench.getState().setPermissionRequest(request);
-    });
-
+    // 权限提示不在这里接线：它是会话状态（`pendingInteractions`），
+    // 随快照与 state.updated 到达 store。
     const state = useWorkbench.getState();
 
     void (async () => {
@@ -53,7 +50,6 @@ function AppBootstrap({ client }: { client: VelaClient }) {
     })();
 
     return () => {
-      offPermission();
       state.disposeSubscription();
     };
   }, [client]);

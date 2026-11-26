@@ -1,24 +1,34 @@
-import { ServiceChannels } from "@vela/shared";
+import { ServiceChannels, type FileEntry, type FileTextSlice } from "@vela/shared";
 import { createServiceDescriptor } from "../descriptors.js";
 
 /**
  * 文件服务契约。
  *
- * 布局照 ZCode `packages/services/src/file/file.ts`：interface 与同名 const 同文件。
+ * 方法形状对齐 ZCode `packages/services/src/file/file.ts`：
+ * `readdir` 一次只读一个目录（文件树按需展开），`readTextFile` 按 offset/length
+ * 返回有界切片，二进制与截断状态由结果字段表达——两者都不抛"文件太大"错误。
  *
- * 频道名用 `ServiceChannels.File`（ZCode 是 `File: "file"`），不是 "fs"——
- * 与 Node 的 `node:fs` 区分开，避免读代码时误以为这是工具模块。
+ * 路径形态是有意的偏离：ZCode 的 Host 按窗口 attachment 授权，可以收绝对路径；
+ * Vela 只有一个本地 workspace，契约统一收 `rootPath` + `relativePath`，
+ * 服务端 `resolveInside` 拒绝任何逃出项目根的路径。这样即使 renderer 被注入，
+ * 也读不到项目外的文件（ZCode 依赖的是 Host 侧 attachment 作用域，Vela 没有那层）。
  */
 export interface IFileService {
-  listDirectory(input: {
+  /** 读取单个目录（不递归）；目录在前，同类按名称排序。 */
+  readdir(input: {
     rootPath: string;
     relativePath: string;
-    depth: number;
-  }): Promise<Array<{ name: string; relativePath: string; kind: "file" | "directory" }>>;
-  readText(input: { rootPath: string; relativePath: string }): Promise<{
-    content: string;
-    truncated: boolean;
-  }>;
+    /** 默认 false；文件树需要展示 .gitignore / .env 等项目文件，显式传 true。 */
+    includeHidden?: boolean;
+  }): Promise<FileEntry[]>;
+
+  /** 读取文本切片；默认 256KB 上限，见 `FILE_TEXT_READ_LIMITS`。 */
+  readTextFile(input: {
+    rootPath: string;
+    relativePath: string;
+    offset?: number;
+    length?: number;
+  }): Promise<FileTextSlice>;
 }
 
 export const IFileService = createServiceDescriptor<IFileService>(ServiceChannels.File);

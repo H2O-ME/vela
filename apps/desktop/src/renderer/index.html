@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="zh-CN">
   <head>
     <meta charset="UTF-8" />
     <title>Vela</title>
@@ -8,19 +8,22 @@
       content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; font-src 'self' data:"
     />
     <style>
-      /* 首屏底色内联：避免 React 挂载前出现白闪（深色主题下尤其明显）。 */
+      /* 首屏底色内联：避免 React 挂载前出现白闪。
+         颜色必须等于 styles.css 的 --color-background-win-alt（zai 主题的窗口底色：
+         zai-dark #2b2b2b / zai-light #ececee）。这是未分层样式，优先级高于
+         @layer base 里的 body 背景，写错会让侧栏与主区外沿整片偏色。 */
       html,
       body,
       #root {
         height: 100%;
         margin: 0;
-        background: #131313;
+        background: #2b2b2b;
       }
       @media (prefers-color-scheme: light) {
         html,
         body,
         #root {
-          background: #f8f8f8;
+          background: #ececee;
         }
       }
     </style>

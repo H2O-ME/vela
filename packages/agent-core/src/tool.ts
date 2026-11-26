@@ -11,6 +11,8 @@
  * 避免留下永远没人读的字段。
  */
 
+import type { ReadFileStateMap } from "./read-state.js";
+
 export type ToolSideEffect = "none" | "read" | "write" | "execute";
 
 export interface ToolContext {
@@ -20,6 +22,14 @@ export interface ToolContext {
   readonly signal: AbortSignal;
   /** 供工具向 UI 汇报中间进度（例如长命令输出）。 */
   reportProgress(text: string): void;
+  /**
+   * 会话级"已读文件"状态。
+   *
+   * 由 runtime 持有并跨 turn 传入（ZCode 的 `context.readFileState` 同形）：
+   * 第 1 轮 Read 过的文件，第 2 轮 Edit 仍算"读过"。Read/Write/Edit 三个
+   * 工具共享同一张 map；别的工具不要读写它。
+   */
+  readonly readFileState: ReadFileStateMap;
 }
 
 export interface ToolResult {
@@ -34,6 +44,20 @@ export interface AgentTool {
   /** JSON Schema；同时用于 Provider 调用与入参校验。 */
   readonly inputSchema: Record<string, unknown>;
   readonly sideEffect: ToolSideEffect;
+  /**
+   * 是否需要用户授权。**这是显式声明，不从 sideEffect 反推。**
+   *
+   * 对齐 ZCode 的工具元数据字段（`needsApproval: boolean`）：
+   * ZCode 的 `permission/service.ts` 里 `needsApproval` 依次回退到
+   * `toolCapability.permission.needsApproval` → `toolCapability.needsApproval`
+   * → `!isReadOnlyTool(toolName)`，也就是"工具自己声明，缺省才按只读推断"。
+   *
+   * 之所以不从 sideEffect 推导：两者不是同义词。例如一个只读工具也可能
+   * 需要用户确认"要看哪个仓库"；反过来，某些 write 工具（如写进临时区）
+   * 在产品上允许静默执行。用推导代替声明会让这类区分无处表达，
+   * 也会让"谁在决定授权"变成两处逻辑各判一遍。
+   */
+  readonly needsApproval: boolean;
   /**
    * 执行体。方法名用 `invoke` 而非 `execute`：工具接收的是已解析的结构化参数，
    * 不是待执行的命令文本；命名上避免与"执行外部命令"混淆。
@@ -65,5 +89,23 @@ export class ToolRegistry {
       description: tool.description,
       inputSchema: tool.inputSchema,
     }));
+  }
+
+  /**
+   * 并入另一批工具（例如 MCP 服务器提供的工具）。
+   *
+   * 重名拒绝而不是覆盖：工具重名会让模型的调用意图变得不可预测
+   * （它以为在调 A，实际执行 B），这属于配置错误，必须在装配期暴露，
+   * 而不是等到某次调用出错。ZCode 的 registry 对同名注册同样直接失败。
+   *
+   * 先整体校验再写入：否则冲突发生在批次中间时，registry 会停留在
+   * "一半新一半旧"的状态，而调用方看到的是抛错、以为什么都没发生。
+   */
+  merge(other: ToolRegistry): void {
+    for (const tool of other.list()) {
+      const existing = this.tools.get(tool.name);
+      if (existing) throw new Error(`Duplicate tool: ${tool.name}`);
+    }
+    for (const tool of other.list()) this.tools.set(tool.name, tool);
   }
 }

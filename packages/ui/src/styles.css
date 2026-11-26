@@ -37,75 +37,131 @@
 }
 
 :root {
-  --ui-font-size: 13px;
+  --ui-font-size: 14px;
 
-  /* 浅色主题：以中性灰为骨架，强调色只用于焦点与状态，不做大面积填充。 */
+  /*
+   * 主题 token 对齐 ZCode 的**默认主题 zai-light / zai-dark**
+   * （`packages/ui/src/styles.css` 的 `.theme-zai-*` 块）：
+   * - 侧栏与页面底色同色，工作区 frame 与侧栏连成一整块；
+   * - 外壳外沿（window-alt）只在右侧/底部留出一条浅色缝；
+   * - 输入面比页面底色高一档（zai-dark #2b2b2b / zai-light #ffffff）。
+   * 文字三级为 foreground / subtle / subtlest。
+   *
+   * 旧 token（foreground-muted / surface-active / border-strong）保留为别名，
+   * 避免迁移期一改动就扫全仓；新组件一律使用左侧 ZCode 名称。
+   */
   --color-background: #f8f8f8;
-  --color-background-alt: #ececee;
-  --color-sidebar: #f0f0f0;
+  --color-background-win-alt: #ececee;
+  --color-background-alt: rgba(248, 248, 248, 0.7);
+  --color-header: #ffffff;
   --color-panel: #ffffff;
+  --color-sidebar: #f0f0f0;
+  --color-card: #ffffff;
+  --color-hover: rgba(13, 13, 13, 0.05);
+  --color-selected: rgba(13, 13, 13, 0.05);
   --color-surface: rgba(13, 13, 13, 0.03);
-  --color-surface-hover: rgba(13, 13, 13, 0.055);
-  --color-surface-active: rgba(13, 13, 13, 0.085);
-  --color-border: rgba(13, 13, 13, 0.11);
-  --color-border-strong: rgba(13, 13, 13, 0.18);
+  --color-surface-hover: rgba(13, 13, 13, 0.05);
+  --color-border: rgba(13, 13, 13, 0.1);
+  --color-border-hover: rgba(13, 13, 13, 0.15);
   --color-foreground: #171717;
-  --color-foreground-muted: rgba(23, 23, 23, 0.62);
-  --color-foreground-faint: rgba(23, 23, 23, 0.38);
+  --color-foreground-subtle: rgba(23, 23, 23, 0.7);
+  --color-foreground-subtlest: rgba(23, 23, 23, 0.4);
   --color-input: #ffffff;
-  --color-input-border: rgba(13, 13, 13, 0.14);
-  --color-input-border-focus: rgba(13, 13, 13, 0.34);
-  --color-user-bubble: rgba(13, 13, 13, 0.05);
-  --color-accent: #0d6efd;
-  --color-accent-surface: rgba(13, 110, 253, 0.09);
-  --color-success: #17864a;
-  --color-success-surface: rgba(23, 134, 74, 0.1);
-  --color-danger: #c0362c;
-  --color-danger-surface: rgba(192, 54, 44, 0.09);
-  --color-warning: #a16207;
-  --color-warning-surface: rgba(161, 98, 7, 0.1);
+  --color-input-focused: #ffffff;
+  --color-input-border: var(--color-border);
+  --color-input-border-hover: var(--color-border-hover);
+  /* ZCode zai-light：聚焦只加深边框，不换输入面底色。 */
+  --color-input-border-focused: rgba(13, 13, 13, 0.15);
+  --color-input-border-focus: var(--color-input-border-focused);
+  --color-foreground-inverse: #ffffff;
+  --color-accent: #0ea5e9;
+  /* ZCode zai-light：brand 是黑色（发送按钮/主按钮），不是蓝色。 */
+  --color-brand: #000000;
+  --color-resize-handle: #0ea5e9;
+  /* ZCode `--color-icon-blue` = terminal-bright-blue，zai-light 为 #0066dd。 */
+  --color-icon-blue: #0066dd;
+
+  /* 兼容别名：旧组件逐步迁移，不再新增引用。 */
+  --color-surface-active: var(--color-selected);
+  --color-border-strong: var(--color-border-hover);
+  --color-foreground-muted: var(--color-foreground-subtle);
+  --color-foreground-faint: var(--color-foreground-subtlest);
+  --color-user-bubble: var(--color-surface);
+
+  --color-accent-surface: #ebf4ff;
+  --color-success: #1e8a3e;
+  --color-success-surface: #eaf7ee;
+  --color-danger: #e03131;
+  --color-danger-surface: rgba(224, 49, 49, 0.1);
+  --color-warning: #e07b00;
+  --color-warning-surface: rgba(224, 123, 0, 0.12);
   --color-overlay: rgba(13, 13, 13, 0.42);
-  --color-tooltip: #1f1f1f;
-  --color-tooltip-foreground: #fafafa;
+  --color-tooltip: #f0f0f0;
+  --color-tooltip-foreground: #0d0d0d;
 
   --shadow-panel: 0 1px 2px rgba(13, 13, 13, 0.05);
-  --shadow-composer: 0 1px 3px rgba(13, 13, 13, 0.05), 0 8px 24px rgba(13, 13, 13, 0.05);
-  --shadow-menu: 0 4px 16px rgba(13, 13, 13, 0.12);
+  /* ZCode zai-light 的 composer 投影：很轻，靠两道极淡阴影建立浮起感。 */
+  --shadow-composer-soft: 0 1px 3px rgb(0 0 0 / 4%), 0 6px 18px rgb(0 0 0 / 4%);
+  --shadow-composer: var(--shadow-composer-soft);
+  --shadow-menu: 0 4px 16px rgba(10, 10, 10, 0.12);
+
+  /* 工作区独立面板：Windows 6px 圆角与外沿留白，其余平台 12px / 4px。 */
+  --workspace-panel-radius: 12px;
+  --workspace-outer-gap: 4px;
 
   color-scheme: light;
 }
 
+.platform-win32 {
+  --workspace-panel-radius: 6px;
+  --workspace-outer-gap: 6px;
+}
+
 .dark {
-  --color-background: #131313;
-  --color-background-alt: #1b1b1b;
-  --color-sidebar: #0e0e0e;
-  --color-panel: #191919;
-  --color-surface: rgba(255, 255, 255, 0.045);
-  --color-surface-hover: rgba(255, 255, 255, 0.075);
-  --color-surface-active: rgba(255, 255, 255, 0.11);
+  --color-background: #161616;
+  --color-background-win-alt: #2b2b2b;
+  --color-background-alt: rgba(43, 43, 43, 0.6);
+  --color-header: #202020;
+  --color-panel: #202020;
+  /* ZCode zai-dark：侧栏与页面底色同为 #161616，二者在视觉上是一整块。 */
+  --color-sidebar: #161616;
+  --color-card: #2b2b2b;
+  --color-hover: rgba(255, 255, 255, 0.05);
+  --color-selected: rgba(255, 255, 255, 0.1);
+  --color-surface: rgba(255, 255, 255, 0.05);
+  --color-surface-hover: rgba(255, 255, 255, 0.1);
   --color-border: rgba(255, 255, 255, 0.1);
-  --color-border-strong: rgba(255, 255, 255, 0.17);
-  --color-foreground: #ececec;
-  --color-foreground-muted: rgba(236, 236, 236, 0.6);
-  --color-foreground-faint: rgba(236, 236, 236, 0.34);
-  --color-input: #202020;
-  --color-input-border: rgba(255, 255, 255, 0.13);
-  --color-input-border-focus: rgba(255, 255, 255, 0.32);
-  --color-user-bubble: rgba(255, 255, 255, 0.07);
-  --color-accent: #6fa8ff;
-  --color-accent-surface: rgba(111, 168, 255, 0.14);
-  --color-success: #4ec97f;
-  --color-success-surface: rgba(78, 201, 127, 0.14);
-  --color-danger: #f37c72;
-  --color-danger-surface: rgba(243, 124, 114, 0.14);
-  --color-warning: #e0b341;
-  --color-warning-surface: rgba(224, 179, 65, 0.14);
+  --color-border-hover: rgba(255, 255, 255, 0.15);
+  --color-foreground: #f5f5f5;
+  --color-foreground-subtle: rgba(212, 212, 212, 0.6);
+  --color-foreground-subtlest: rgba(212, 212, 212, 0.3);
+  --color-input: #2b2b2b;
+  /* zai-dark 聚焦不换底：否则输入卡会在聚焦瞬间塌成一块黑井。 */
+  --color-input-focused: #2b2b2b;
+  --color-input-border: var(--color-border);
+  --color-input-border-hover: var(--color-border-hover);
+  --color-input-border-focused: rgba(255, 255, 255, 0.15);
+  --color-input-border-focus: var(--color-input-border-focused);
+  --color-foreground-inverse: #000000;
+  /* zai-dark 的 brand 是白色；发送按钮是白底黑箭头，不是蓝色。 */
+  --color-brand: #ffffff;
+  --color-resize-handle: #38bdf8;
+  /* ZCode `--color-icon-blue` = terminal-bright-blue，zai-dark 为 #80beff。 */
+  --color-icon-blue: #80beff;
+  --color-accent: #38bdf8;
+  --color-accent-surface: rgba(64, 153, 255, 0.16);
+  --color-success: #46bf72;
+  --color-success-surface: rgba(70, 191, 114, 0.16);
+  --color-danger: #ff5c5c;
+  --color-danger-surface: rgba(255, 92, 92, 0.14);
+  --color-warning: #ff8a30;
+  --color-warning-surface: rgba(255, 138, 48, 0.14);
   --color-overlay: rgba(0, 0, 0, 0.6);
   --color-tooltip: #f2f2f2;
   --color-tooltip-foreground: #171717;
 
   --shadow-panel: 0 1px 2px rgba(0, 0, 0, 0.4);
-  --shadow-composer: 0 1px 3px rgba(0, 0, 0, 0.4), 0 8px 24px rgba(0, 0, 0, 0.35);
+  --shadow-composer: 0 0 #0000;
   --shadow-menu: 0 6px 20px rgba(0, 0, 0, 0.5);
 
   color-scheme: dark;
@@ -124,7 +180,8 @@
 
   body {
     margin: 0;
-    background: var(--color-background);
+    /* 窗口根背景：工作区 frame 用 background，靠这层差值形成独立面板。 */
+    background: var(--color-background-win-alt);
     color: var(--color-foreground);
     font-family: var(--font-sans);
     font-size: var(--text-ui-base);

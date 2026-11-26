@@ -4,34 +4,55 @@ import type {
   ConversationRowOf,
   DeltaOp,
   ModelSelection,
+  PendingInteraction,
   PermissionDecision,
-  SessionStatus,
+  PermissionUpdate,
+  SessionControl,
+  SessionErrorInfo,
+  SessionMetaState,
+  StatePatch,
+  WireConversationRow,
 } from "@vela/shared";
-import { createId, nowMs } from "@vela/shared";
+import { PROTOCOL_LIMITS, createId, nowMs } from "@vela/shared";
 import {
   PolicyPermissionBroker,
   ToolRegistry,
   defaultTools,
+  registerMcpTools,
   runTurn,
-  type ChatMessage,
   type ModelProvider,
   type PermissionRequest as RuntimePermissionRequest,
+  type ReadFileStateMap,
 } from "@vela/agent-core";
+import type { McpPort } from "@vela/shared";
 import { Emitter, type Event } from "@vela/rpc";
 import type { SessionRepository } from "./session-repository.js";
 import type { ProjectRepository } from "./project-repository.js";
+import { SessionStateStore } from "./session-state.js";
+import { buildSnapshotFrame, projectControl } from "./session-snapshot.js";
+import {
+  buildSystemPrompt,
+  deriveTitle,
+  isAbort,
+  toChatHistory,
+} from "./session-turn-input.js";
+import { TurnProjection, type NewRowPartial, type TurnUsage } from "./session-turn-projection.js";
 
 /**
- * 会话运行时：把"Agent 执行"翻译成"可订阅的行增量"。
+ * 会话运行时：把"Agent 执行"翻译成"可订阅的行增量 + 会话状态"。
  *
  * 职责边界刻意收得很窄：
- * - 它拥有**正在运行**的 turn（AbortController、当前订阅者）。
+ * - 它拥有**正在运行**的 turn（AbortController、当前订阅者）与会话控制面。
  * - 它不拥有持久化（交给 SessionRepository），也不拥有协议（交给 rpc peer）。
- * - 它对前端的唯一输出是 ConversationFrame，前端不需要理解 Agent 内部发生了什么。
+ * - 它对前端的唯一输出是 ConversationFrame。
  *
- * 为什么订阅与执行放在同一个对象里：delta 必须在写入存储的同时推送，
- * 否则"落库成功但推送失败"会让客户端永久缺行；两者在同一处即可保证
- * 推送目标始终是当前活跃订阅者集合。
+ * 状态所有权（照 ZCode `product-projection.ts`）：
+ * - 行：TurnProjection 写；
+ * - `control` / `meta` / `usage` / `pendingInteractions`：本类写；
+ * - 两者都通过同一个 `broadcastState` / 行写入通道推进 seq，客户端只认 seq。
+ *
+ * 权限请求是**状态**（`pendingInteractions`），不是 Host 反向 RPC 请求。
+ * 一次性请求在重连后就丢了，而挂起交互必须能从快照恢复。
  */
 
 export interface ConversationSubscriber {
@@ -40,14 +61,11 @@ export interface ConversationSubscriber {
   onFrame(frame: ConversationFrame): void;
 }
 
-export interface PermissionPrompt {
-  request: RuntimePermissionRequest;
-  resolve(decision: PermissionDecision): void;
-}
-
-export interface SessionRuntimeEvents {
-  /** 权限提示。Host 订阅它并转成 RPC 请求，runtime 因此不认识 RPC。 */
-  readonly onDidRequestPermission: Event<PermissionPrompt>;
+interface ActiveTurn {
+  abort: AbortController;
+  turnId: string;
+  projection: TurnProjection;
+  stopping: boolean;
 }
 
 export interface SessionRuntimeDeps {
@@ -65,28 +83,42 @@ export interface SessionRuntimeDeps {
     apiKey: string | null;
     kind: string;
   } | null;
-}
-
-interface ActiveTurn {
-  abort: AbortController;
-  turnId: string;
+  /**
+   * MCP 端口（可选）。
+   *
+   * runtime 只认得 `McpPort` 契约，不认识 SDK 与适配器 —— 装配层负责注入。
+   * 每轮开始重新读取工具清单：服务器可能在运行期间增减工具
+   * （`notifications/tools/list_changed`），缓存跨轮会让模型一直看不到新工具。
+   */
+  mcp?: McpPort;
 }
 
 export class SessionRuntime {
   private readonly emitters = new Map<string, Emitter<ConversationFrame>>();
   private readonly activeTurns = new Map<string, ActiveTurn>();
-  private readonly pendingPermissions = new Map<string, PermissionPrompt>();
+  /**
+   * 挂起的权限交互与用量。interactionId 与 `pendingInteractions[].interactionId`
+   * 一一对应；Map 的插入顺序即交互顺序，快照按此顺序下发。
+   */
+  private readonly state = new SessionStateStore();
+  /**
+   * 会话级"已读文件"状态。
+   *
+   * 必须跨 turn 持有：第 1 轮 Read 过的文件，第 2 轮 Edit 仍应算"读过"。
+   * 按会话隔离 —— 另一个会话没有读过这个文件，不应继承编辑许可。
+   */
+  private readonly readFileStates = new Map<string, ReadFileStateMap>();
   private readonly permissionBroker: PolicyPermissionBroker;
-  private readonly permissionEmitter = new Emitter<PermissionPrompt>();
-
-  /** 事件面：Host 订阅它把权限请求转成 RPC。 */
-  readonly events: SessionRuntimeEvents;
 
   constructor(private readonly deps: SessionRuntimeDeps) {
-    this.events = { onDidRequestPermission: this.permissionEmitter.event };
-    this.permissionBroker = new PolicyPermissionBroker({
-      request: (request, signal) => this.requestPermission(request, signal),
-    });
+    this.permissionBroker = new PolicyPermissionBroker(
+      {
+        request: (request, signal) => this.requestPermission(request, signal),
+      },
+      // 模式是会话状态而不是 broker 内部状态：每次裁决都读库里的当前值，
+      // 用户在运行中切换模式也立即生效（与 ZCode 的 session mode 一致）。
+      (sessionId) => this.deps.sessions.findById(sessionId)?.permissionMode ?? "build",
+    );
   }
 
   /**
@@ -106,21 +138,8 @@ export class SessionRuntime {
       const disposable = target.event(listener);
       // snapshot 在订阅**之后**投递：既要保证新订阅者立刻有数据，
       // 也要保证它不会错过 snapshot 与首帧 delta 之间的任何一条。
-      const session = this.deps.sessions.findById(sessionId);
-      if (session) {
-        listener({
-          subscriptionId: sessionId,
-          fromSeq: 0,
-          toSeq: this.deps.sessions.currentSeq(sessionId),
-          payload: {
-            kind: "snapshot",
-            sessionId,
-            status: session.status,
-            title: session.title,
-            rows: this.deps.sessions.readRows(sessionId),
-          },
-        });
-      }
+      const snapshot = this.buildSnapshot(sessionId);
+      if (snapshot) listener(snapshot);
       return {
         dispose: () => {
           disposable.dispose();
@@ -178,159 +197,170 @@ export class SessionRuntime {
     const prepared = this.assertCanSend(sessionId);
     const { session, project, model, providerConfig } = prepared;
 
+    // 历史必须在写入本轮 userInput **之前**截取：`runTurn` 会自己追加
+    // 当前输入，先写行再读历史会让同一条用户消息出现两次。
+    const history = toChatHistory(this.deps.sessions.readRows(sessionId));
+
     const turnId = createId("evt");
     const abort = new AbortController();
-    this.activeTurns.set(sessionId, { abort, turnId });
 
-    // 工具行缓存必须 per-turn：跨轮次复用会让"上一轮的工具行"被本轮更新覆盖。
-    const toolRows = new Map<string, ConversationRowOf<"toolCall">>();
+    // 1) turn 边界行：ZCode 的 turnHeader 在 userInput 之前，state=running。
+    const header = this.appendRow(sessionId, turnId, {
+      kind: "turnHeader",
+      origin: "userInput",
+      state: "running",
+      startedAt: nowMs(),
+    }) as ConversationRowOf<"turnHeader">;
+
+    // 2) 用户输入行：先落库再广播，保证"看到的"与"存下的"一致。
+    this.appendRow(sessionId, turnId, { kind: "userInput", text });
+
+    // 3) 自动标题（照 ZCode titleSource）：只覆盖 default，生成后置 generated。
+    let meta: SessionMetaState = { title: session.title, titleSource: session.titleSource };
+    if (session.titleSource === "default") {
+      const nextTitle = deriveTitle(text);
+      this.deps.sessions.setAutoTitle(sessionId, nextTitle);
+      meta = { title: nextTitle, titleSource: "generated" };
+    }
+
+    this.deps.sessions.setPhase(sessionId, "running", null);
+
+    const provider = this.deps.createProvider({
+      providerId: model.providerId,
+      modelId: model.modelId,
+      baseUrl: providerConfig.baseUrl,
+      apiKey: providerConfig.apiKey,
+      kind: providerConfig.kind,
+    });
+
+    // 行投影独立于编排：runtime 只管事件，投影决定行怎么变。
+    // 工具行缓存随投影 per-turn 持有，跨轮复用会让上一轮的行被本轮覆盖。
+    const projection = new TurnProjection({
+      append: (partial) => this.appendRow(sessionId, turnId, partial),
+      update: (row, op) => this.updateRow(sessionId, row, op),
+    });
+    this.activeTurns.set(sessionId, { abort, turnId, projection, stopping: false });
+
+    this.broadcastState(sessionId, { control: this.controlFor(sessionId), meta });
+
+    let outcome: ConversationRowOf<"turnHeader">["state"] = "completedSuccess";
+    let lastError: SessionErrorInfo | null = null;
 
     try {
-      // 1) 用户输入行：先落库再广播，保证"看到的"与"存下的"一致。
-      this.appendRow(sessionId, turnId, { kind: "userInput", text });
-
-      const nextTitle =
-        !session.titleLocked && session.title === DEFAULT_SESSION_TITLE
-          ? deriveTitle(text)
-          : session.title;
-      if (nextTitle !== session.title) {
-        this.deps.sessions.patch(sessionId, { title: nextTitle });
-      }
-      this.deps.sessions.setStatus(sessionId, "running");
-      this.broadcastStatus(sessionId, "running", nextTitle);
-
-      // 2) turn 分隔行：让时间线能显示本轮状态与用量。
-      const divider = this.appendRow(sessionId, turnId, {
-        kind: "turnDivider",
-        state: "running",
-        modelLabel: modelLabel(model),
-        inputTokens: null,
-        outputTokens: null,
-      }) as ConversationRowOf<"turnDivider">;
-
-      const provider = this.deps.createProvider({
-        providerId: model.providerId,
-        modelId: model.modelId,
-        baseUrl: providerConfig.baseUrl,
-        apiKey: providerConfig.apiKey,
-        kind: providerConfig.kind,
+      await runTurn({
+        sessionId,
+        turnId,
+        rootPath: project.rootPath,
+        systemPrompt: buildSystemPrompt(project.rootPath),
+        history,
+        userInput: text,
+        provider,
+        tools: this.buildToolRegistry(),
+        permissions: this.permissionBroker,
+        readFileState: this.readStateFor(sessionId),
+        signal: abort.signal,
+        events: projection,
       });
 
-      const history = toChatHistory(this.deps.sessions.readRows(sessionId));
-      let streamingRow: ConversationRowOf<"assistantText"> | null = null;
-      let usage: { inputTokens: number | null; outputTokens: number | null } = {
-        inputTokens: null,
-        outputTokens: null,
-      };
-
-      try {
-        await runTurn({
-          sessionId,
-          turnId,
-          rootPath: project.rootPath,
-          systemPrompt: buildSystemPrompt(project.rootPath),
-          history,
-          userInput: text,
-          provider,
-          tools: new ToolRegistry(defaultTools),
-          permissions: this.permissionBroker,
-          signal: abort.signal,
-          events: {
-            onTextDelta: (delta) => {
-              if (streamingRow === null) {
-                streamingRow = this.appendRow(sessionId, turnId, {
-                  kind: "assistantText",
-                  text: delta,
-                  streaming: true,
-                }) as ConversationRowOf<"assistantText">;
-                return;
-              }
-              const next: ConversationRowOf<"assistantText"> = {
-                ...streamingRow,
-                text: streamingRow.text + delta,
-              };
-              streamingRow = next;
-              this.updateRow(sessionId, next, {
-                op: "row.delta",
-                rowId: next.rowId,
-                append: delta,
-              });
-            },
-            onReasoningDelta: () => {
-              // 推理内容暂不入行：先保证主文本与工具调用正确，推理展示后续再开。
-            },
-            onRowAppended: (row) => {
-              const persisted = this.appendRow(sessionId, turnId, {
-                kind: "toolCall",
-                toolCallId: row.toolCallId,
-                toolName: row.toolName,
-                status: "inputStreaming",
-                inputText: row.inputText,
-                input: null,
-                output: null,
-                error: null,
-                startedAt: nowMs(),
-                endedAt: null,
-              }) as ConversationRowOf<"toolCall">;
-              toolRows.set(row.toolCallId, persisted);
-            },
-            onRowUpdated: (row) => {
-              const existing = toolRows.get(row.toolCallId);
-              if (!existing) return;
-              const next: ConversationRowOf<"toolCall"> = {
-                ...existing,
-                ...row,
-                rowId: existing.rowId,
-              };
-              toolRows.set(row.toolCallId, next);
-              this.updateRow(sessionId, next, { op: "row.upserted", row: next });
-            },
-            onUsage: (next) => {
-              usage = next;
-            },
-          },
-        });
-
-        // 收尾：把流式行标记为完成，避免 UI 一直显示"正在输入"。
-        if (streamingRow !== null) {
-          const settled: ConversationRowOf<"assistantText"> = {
-            ...(streamingRow as ConversationRowOf<"assistantText">),
-            streaming: false,
-          };
-          this.updateRow(sessionId, settled, { op: "row.upserted", row: settled });
-        }
-
-        this.finalizeTurn(sessionId, divider.rowId, "completed", usage);
-        this.deps.sessions.setStatus(sessionId, "idle");
-        this.broadcastStatus(sessionId, "idle", nextTitle);
-      } catch (error) {
-        if (isAbort(error)) {
-          this.finalizeTurn(sessionId, divider.rowId, "cancelled", usage);
-          this.deps.sessions.setStatus(sessionId, "cancelled");
-          this.broadcastStatus(sessionId, "cancelled", nextTitle);
-          return;
-        }
-        const message = error instanceof Error ? error.message : String(error);
-        this.appendRow(sessionId, turnId, { kind: "notice", level: "error", text: message });
-        this.finalizeTurn(sessionId, divider.rowId, "failed", usage);
-        this.deps.sessions.setStatus(sessionId, "error");
-        this.broadcastStatus(sessionId, "error", nextTitle);
+      // 收尾：把流式行标记为完成，避免 UI 一直显示"正在输入"。
+      projection.settle("complete");
+    } catch (error) {
+      if (isAbort(error)) {
+        // 用户停止：终态是 completedInterrupted，不是"失败"。
+        outcome = "completedInterrupted";
+        projection.settle("interrupted");
+      } else {
+        outcome = "failed";
+        lastError = {
+          code: "fault.turnFailed",
+          message: error instanceof Error ? error.message : String(error),
+          recoverable: true,
+          at: nowMs(),
+          source: "runtime",
+        };
+        // 错误进控制面（control.lastError），不再往时间线塞一条自造的 notice 行。
+        projection.settle("failed");
       }
     } finally {
+      this.finalizeTurn(sessionId, header.rowId, outcome, projection.currentUsage());
       this.activeTurns.delete(sessionId);
-      this.permissionBroker.forgetSession(sessionId);
       this.resolvePendingPermissions(sessionId, "deny");
+      this.permissionBroker.forgetSession(sessionId);
+      this.recordUsage(sessionId, projection.currentUsage());
+      // 行终态用 turnHeader 的闭集（failed），会话阶段用 phase 的闭集（error）：
+      // 两者是同一事实的两个投影，但不能共用枚举 —— 阶段里没有 "failed"，
+      // 行的状态里没有 "error"。
+      this.deps.sessions.setPhase(
+        sessionId,
+        outcome === "failed" ? "error" : outcome,
+        lastError,
+      );
+      this.broadcastState(sessionId, {
+        control: this.controlFor(sessionId),
+        usage: this.state.usageFor(sessionId),
+      });
     }
   }
 
   cancel(sessionId: string): void {
-    this.activeTurns.get(sessionId)?.abort.abort();
+    const active = this.activeTurns.get(sessionId);
+    if (!active || active.stopping) {
+      active?.abort.abort();
+      return;
+    }
+    // 先进入 stopping 再 abort：UI 需要立刻看到"正在停止"，
+    // 而不是等整轮收口后直接跳到终态。
+    active.stopping = true;
+    this.broadcastState(sessionId, { control: this.controlFor(sessionId) });
+    active.abort.abort();
   }
 
-  respondPermission(requestId: string, decision: PermissionDecision): void {
-    const pending = this.pendingPermissions.get(requestId);
-    if (!pending) throw new Error("permission.not-found");
-    this.pendingPermissions.delete(requestId);
+  /**
+   * 会话被删除后的运行时清理。
+   *
+   * 调用方必须先确认会话没有在跑（`isRunning`）：删除运行中的会话会让
+   * 正在写入的行撞上外键约束，表现为一个只在删除时出现的偶发失败。
+   */
+  forgetSession(sessionId: string): void {
+    this.cancel(sessionId);
+    this.readFileStates.delete(sessionId);
+    for (const entry of this.state.pendingEntriesFor(sessionId)) {
+      this.state.deletePending(entry.interaction.interactionId);
+      entry.resolve("deny");
+    }
+    this.state.deleteSession(sessionId);
+    const emitter = this.emitters.get(sessionId);
+    emitter?.dispose();
+    this.emitters.delete(sessionId);
+    this.permissionBroker.forgetSession(sessionId);
+  }
+
+  /**
+   * 回应用户裁决。
+   *
+   * `sessionPermissionUpdates` 是"本会话始终允许"的协议表达（照 ZCode
+   * `sessionPermissionUpdates`）：裁决仍是 `allow`，额外规则由 broker 记住。
+   * 只有 allow 行为会生效 —— deny/ask 的会话规则属于策略层，当前没有消费方。
+   */
+  respondPermission(
+    sessionId: string,
+    interactionId: string,
+    decision: PermissionDecision,
+    sessionPermissionUpdates: readonly PermissionUpdate[] = [],
+  ): void {
+    const pending = this.state.getPending(interactionId);
+    // 按会话校验：interactionId 全局唯一，但调用方仍必须证明它属于该会话，
+    // 避免一个窗口代答另一个会话的授权请求。
+    if (!pending || pending.sessionId !== sessionId) {
+      throw new Error("permission.not-found");
+    }
+
+    const allowRules = sessionPermissionUpdates.flatMap((update) =>
+      update.behavior === "allow" ? update.rules : [],
+    );
+    if (allowRules.length > 0) {
+      this.permissionBroker.applySessionRules(pending.sessionId, allowRules);
+    }
     pending.resolve(decision);
   }
 
@@ -339,11 +369,38 @@ export class SessionRuntime {
     this.activeTurns.clear();
     for (const emitter of this.emitters.values()) emitter.dispose();
     this.emitters.clear();
-    this.pendingPermissions.clear();
-    this.permissionEmitter.dispose();
+    this.readFileStates.clear();
+    this.state.clear();
   }
 
   // -------------------------------------------------------------------------
+
+  /**
+   * 组装本轮工具表：内置工具 + 当前已连接的 MCP 工具。
+   *
+   * MCP 工具的重名会在注册期抛错（配置错误应当显式失败），而单个服务器
+   * 断开时它的工具自然从清单里消失 —— 这正是"配置是权威来源"的表现。
+   */
+  private buildToolRegistry(): ToolRegistry {
+    const registry = new ToolRegistry(defaultTools);
+    if (this.deps.mcp) {
+      registerMcpTools(registry, this.deps.mcp, this.deps.mcp.listTools());
+    }
+    return registry;
+  }
+
+  private readStateFor(sessionId: string): ReadFileStateMap {
+    let state = this.readFileStates.get(sessionId);
+    if (!state) {
+      state = new Map();
+      this.readFileStates.set(sessionId, state);
+    }
+    return state;
+  }
+
+  private recordUsage(sessionId: string, turnUsage: TurnUsage): void {
+    this.state.recordUsage(sessionId, turnUsage);
+  }
 
   private requestPermission(
     request: RuntimePermissionRequest,
@@ -351,23 +408,60 @@ export class SessionRuntime {
   ): Promise<PermissionDecision> {
     return new Promise<PermissionDecision>((resolve) => {
       const settle = (decision: PermissionDecision): void => {
-        this.pendingPermissions.delete(request.requestId);
+        this.state.deletePending(request.requestId);
         signal.removeEventListener("abort", onAbort);
+        this.broadcastPendingInteractions(request.sessionId);
         resolve(decision);
       };
       const onAbort = (): void => settle("deny");
       signal.addEventListener("abort", onAbort, { once: true });
 
-      this.pendingPermissions.set(request.requestId, { request, resolve: settle });
-      this.permissionEmitter.fire({ request, resolve: settle });
+      // 先投影行的等待态，再登记交互：用户看到"正在等待授权"与审批条出现
+      // 必须是同一时刻。对齐 ZCode `onPermissionRequested`：按 toolCallId
+      // 找到工具行并置 `pendingApproval`，授权结束后由 ToolCallStarted
+      // 推进到 running。
+      const active = this.activeTurns.get(request.sessionId);
+      active?.projection.markToolRowWaitingApproval(request.toolCallId);
+
+      const interaction: PendingInteraction = {
+        interactionId: request.requestId,
+        kind: "permission",
+        anchorRowId: active?.projection.toolRowId(request.toolCallId) ?? null,
+        createdAt: nowMs(),
+        payload: {
+          kind: "permission",
+          toolCallId: request.toolCallId,
+          toolName: request.toolName,
+          summary: request.reason,
+          detail: request.input,
+        },
+      };
+
+      this.state.addPending({
+        sessionId: request.sessionId,
+        interaction,
+        resolve: settle,
+      });
+      this.broadcastPendingInteractions(request.sessionId);
     });
   }
 
+  private broadcastPendingInteractions(sessionId: string): void {
+    this.broadcastState(sessionId, {
+      pendingInteractions: this.state.pendingInteractionsFor(sessionId),
+    });
+  }
+
+  /**
+   * 会话被中止/删除时撤销全部挂起交互。
+   *
+   * 不撤销的话，UI 审批条会一直挂着、输入框一直禁用，用户完全不知道
+   * 轮次已经结束。撤销本身通过状态 patch 下发，不需要额外通知通道。
+   */
   private resolvePendingPermissions(sessionId: string, decision: PermissionDecision): void {
-    for (const [requestId, pending] of [...this.pendingPermissions]) {
-      if (pending.request.sessionId !== sessionId) continue;
-      this.pendingPermissions.delete(requestId);
-      pending.resolve(decision);
+    for (const entry of this.state.pendingEntriesFor(sessionId)) {
+      this.state.deletePending(entry.interaction.interactionId);
+      entry.resolve(decision);
     }
   }
 
@@ -375,21 +469,22 @@ export class SessionRuntime {
     sessionId: string,
     turnId: string,
     partial: NewRowPartial,
-  ): ConversationRow {
+  ): WireConversationRow {
     const rowId = this.deps.sessions.allocateRowId(sessionId);
     const row = {
       rowId,
-      sessionId,
       turnId,
       createdAt: nowMs(),
       ...partial,
-    } as ConversationRow;
+    } as WireConversationRow;
     const seq = this.deps.sessions.appendRow(sessionId, row);
     this.broadcast(sessionId, seq, [{ op: "row.appended", row }]);
     return row;
   }
 
   private updateRow(sessionId: string, row: ConversationRow, op: DeltaOp): void {
+    // 只有 wire 行会被写回存储；unreadable 占位行只存在于消费端。
+    if (row.kind === "unreadable") return;
     const seq = this.deps.sessions.replaceRow(sessionId, row);
     this.broadcast(sessionId, seq, [op]);
   }
@@ -397,27 +492,69 @@ export class SessionRuntime {
   private finalizeTurn(
     sessionId: string,
     rowId: number,
-    state: ConversationRowOf<"turnDivider">["state"],
-    usage: { inputTokens: number | null; outputTokens: number | null },
+    state: ConversationRowOf<"turnHeader">["state"],
+    usage: TurnUsage,
   ): void {
     const rows = this.deps.sessions.readRows(sessionId);
-    const divider = rows.find((row) => row.rowId === rowId);
-    if (!divider || divider.kind !== "turnDivider") return;
+    const header = rows.find((row) => row.rowId === rowId);
+    if (!header || header.kind !== "turnHeader") return;
 
-    const next: ConversationRowOf<"turnDivider"> = {
-      ...divider,
+    const next: ConversationRowOf<"turnHeader"> = {
+      ...header,
       state,
-      inputTokens: usage.inputTokens,
-      outputTokens: usage.outputTokens,
+      endedAt: nowMs(),
+      ...(usage.outputTokens !== null ? { outputTokens: usage.outputTokens } : {}),
     };
     this.updateRow(sessionId, next, { op: "row.upserted", row: next });
   }
 
-  private broadcastStatus(sessionId: string, status: SessionStatus, title: string): void {
+  /**
+   * 控制面快照。
+   *
+   * `phase` 来自持久化状态；`canStop` / `stopState` / `stopTargetKind`
+   * 来自运行中的 turn。`lastError` 每次从库里读 —— 它属于持久事实，
+   * 不是本进程的临时变量（Host 重启后界面仍要能解释上一个错误）。
+   */
+  private controlFor(sessionId: string): SessionControl {
+    const session = this.deps.sessions.findById(sessionId);
+    const active = this.activeTurns.get(sessionId);
+    return projectControl({
+      session,
+      active: active === undefined ? undefined : { stopping: active.stopping },
+      lastError: this.deps.sessions.readLastError(sessionId),
+    });
+  }
+
+  private buildSnapshot(sessionId: string): ConversationFrame | null {
+    const session = this.deps.sessions.findById(sessionId);
+    if (!session) return null;
+
+    return buildSnapshotFrame({
+      session,
+      rows: this.deps.sessions.readRows(sessionId),
+      seq: this.deps.sessions.currentSeq(sessionId),
+      control: this.controlFor(sessionId),
+      usage: this.state.usageFor(sessionId),
+      pendingInteractions: this.state.pendingInteractionsFor(sessionId),
+    });
+  }
+
+  /**
+   * 广播状态补丁。
+   *
+   * 状态变化必须**推进 seq**：客户端只在 fromSeq === 本地 seq 时应用。
+   * 曾经复用 currentSeq，导致每个状态转换都被判成断档并整轮 resync。
+   *
+   * `revision` 与 seq 同源：Vela 只有一条帧流，没有 ZCode 那种"帧序号 +
+   * 状态版本"两条独立计数器，用一个单调序号同时表达两者不会产生歧义。
+   */
+  private broadcastState(sessionId: string, patch: StatePatch): void {
+    // 会话可能已被删除（删除后到达的收尾 patch）：不对不存在的会话推进序号。
+    if (!this.deps.sessions.findById(sessionId)) return;
+    this.deps.sessions.bumpSeq(sessionId);
     const seq = this.deps.sessions.currentSeq(sessionId);
     this.broadcast(sessionId, seq, [
-      { op: "session.status", status },
-      { op: "session.title", title },
+      { op: "state.updated", patch: { ...patch, revision: seq } },
     ]);
   }
 
@@ -425,87 +562,26 @@ export class SessionRuntime {
    * 广播增量。
    *
    * 只有存在监听者时才构造并投递：`Emitter.listenerCount()` 为 0 时直接返回，
-   * 避免"没人看也在算帧"的浪费。这一检查与 ZCode 的 `Emitter` 懒语义一致。
+   * 避免"没人看也在算帧"的浪费（与 ZCode 的 `Emitter` 懒语义一致）。
+   *
+   * 帧大小上限照 ZCode `PROTOCOL_V4_LIMITS.maxFrameBytes`：超限帧直接丢弃，
+   * 客户端靠 seq 断档 resync。绝不发送半截帧——那会让客户端解析失败，
+   * 进而停在一个更糟的状态。
    */
   private broadcast(sessionId: string, seq: number, deltas: DeltaOp[]): void {
     const emitter = this.emitters.get(sessionId);
     if (!emitter || emitter.listenerCount() === 0) return;
 
-    emitter.fire({
+    const frame: ConversationFrame = {
       subscriptionId: sessionId,
       fromSeq: seq - 1,
       toSeq: seq,
       payload: { kind: "deltas", deltas },
-    });
+    };
+    if (Buffer.byteLength(JSON.stringify(frame), "utf8") > PROTOCOL_LIMITS.maxFrameBytes) {
+      return;
+    }
+    emitter.fire(frame);
   }
 }
 
-export const DEFAULT_SESSION_TITLE = "New session";
-
-type NewRowPartial =
-  | { kind: "userInput"; text: string }
-  | { kind: "assistantText"; text: string; streaming: boolean }
-  | {
-      kind: "toolCall";
-      toolCallId: string;
-      toolName: string;
-      status: ConversationRowOf<"toolCall">["status"];
-      inputText: string;
-      input: unknown;
-      output: string | null;
-      error: string | null;
-      startedAt: number | null;
-      endedAt: number | null;
-    }
-  | {
-      kind: "turnDivider";
-      state: ConversationRowOf<"turnDivider">["state"];
-      modelLabel: string | null;
-      inputTokens: number | null;
-      outputTokens: number | null;
-    }
-  | { kind: "notice"; level: "info" | "warning" | "error"; text: string };
-
-function isAbort(error: unknown): boolean {
-  return error instanceof DOMException && error.name === "AbortError";
-}
-
-function modelLabel(model: ModelSelection): string {
-  return model.providerId + "/" + model.modelId;
-}
-
-function deriveTitle(text: string): string {
-  const single = text.replace(/\s+/g, " ").trim();
-  if (single.length <= 60) return single;
-  return single.slice(0, 57) + "...";
-}
-
-function buildSystemPrompt(rootPath: string): string {
-  return [
-    "You are Vela, an AI coding agent running on the user's desktop.",
-    "You have tools to read, write, and edit files, search the workspace, and run shell commands.",
-    "All file paths may be given relative to the workspace root.",
-    "Be concise. Prefer doing over explaining. Verify your changes when practical.",
-    "",
-    "Workspace root: " + rootPath,
-  ].join("\n");
-}
-
-/**
- * 把持久化的行还原成模型可见的对话历史。
- *
- * 只取 userInput 与 assistantText：工具调用行不重建，原因是工具结果属于
- * "上一轮执行的证据"，重新喂给模型既浪费 token，也可能让它误以为工具刚刚执行过。
- * 与 ZCode 一致——它的 history hydrator 同样只挑 provider-visible 的内容。
- */
-function toChatHistory(rows: readonly ConversationRow[]): ChatMessage[] {
-  const history: ChatMessage[] = [];
-  for (const row of rows) {
-    if (row.kind === "userInput") {
-      history.push({ role: "user", content: row.text });
-    } else if (row.kind === "assistantText" && row.text.trim().length > 0) {
-      history.push({ role: "assistant", content: row.text });
-    }
-  }
-  return history;
-}

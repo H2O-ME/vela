@@ -1,21 +1,32 @@
 import { z } from "zod";
-import { idSchema, timestampSchema } from "../ids.js";
+import { timestampSchema } from "../ids.js";
 
 /**
  * 会话内容以"行（row）"为最小单位持久化，而不是可变的消息树。
  *
- * 设计约束（借鉴 ZCode v4 projection）：
+ * 形状逐字对齐 ZCode `zcode-protocol-v4/rows.ts`：
  * - 行自包含：渲染一行所需字段全在该行内，不需要回溯其他行。
  * - 文本增长用 append 语义（row.delta），结构变化才整行替换（row.upserted）。
- * - turn 是行的标签，不是行的容器，避免深层嵌套与重排。
+ * - turn 是行的标签，不是行的容器。
+ *
+ * 行类型集合是 ZCode 的**子集**，不是自造集合：
+ * - 已实现：`turnHeader` / `userInput` / `assistantText` / `reasoning` / `toolCall` /
+ *   `timelineMarker`。
+ * - ZCode 另有 `artifact` / `subagent` / `hookInvocation`，对应能力（产物、子代理、
+ *   hooks）在 Vela 尚未实现，落地时按 ZCode 的形状追加，不要新造行类型。
+ *
+ * 曾经的 `turnDivider` / `notice` 是自造类型，已按 ZCode 替换：
+ * - turn 边界与终态属于 `turnHeader`（`state` 闭集 `completedSuccess` /
+ *   `completedInterrupted`）；
+ * - 运行期错误属于会话状态 `control.lastError`，不是一行文本。
  */
 export const rowKindSchema = z.enum([
+  "turnHeader",
   "userInput",
   "assistantText",
   "reasoning",
   "toolCall",
-  "turnDivider",
-  "notice",
+  "timelineMarker",
 ]);
 
 export type RowKind = z.infer<typeof rowKindSchema>;
@@ -31,13 +42,42 @@ export const toolCallStatusSchema = z.enum([
 
 export type ToolCallStatus = z.infer<typeof toolCallStatusSchema>;
 
+/**
+ * RowBase。
+ *
+ * 照 ZCode：`sessionId` 不在行上——帧本身属于某个会话，行再带一次只会出现
+ * "行说 A、帧说 B"的分叉。ZCode 的 `entityId` / `productTurnId` / `createdAtSeq` /
+ * `actions` 服务于 fork、编辑重跑与分页，Vela 尚未实现这些能力，暂不引入。
+ */
 export const rowBaseSchema = z.object({
   rowId: z.number().int().nonnegative(),
-  sessionId: idSchema,
   turnId: z.string().min(1),
   kind: rowKindSchema,
   createdAt: timestampSchema,
 });
+
+export const turnHeaderOriginSchema = z.enum([
+  "userInput",
+  "backgroundResult",
+  "goalContinuation",
+  "editRerun",
+  "workflowLaunch",
+]);
+
+export type TurnHeaderOrigin = z.infer<typeof turnHeaderOriginSchema>;
+
+export const turnHeaderRowSchema = rowBaseSchema.extend({
+  kind: z.literal("turnHeader"),
+  origin: turnHeaderOriginSchema,
+  /** 终态闭集照 ZCode：`cancelled` 不是独立状态，中断收口为 completedInterrupted。 */
+  state: z.enum(["running", "completedSuccess", "completedInterrupted", "failed"]),
+  startedAt: timestampSchema,
+  endedAt: timestampSchema.optional(),
+  outputTokens: z.number().int().nonnegative().optional(),
+  modelDurationMs: z.number().nonnegative().optional(),
+});
+
+export type TurnHeaderRow = z.infer<typeof turnHeaderRowSchema>;
 
 export const userInputRowSchema = rowBaseSchema.extend({
   kind: z.literal("userInput"),
@@ -47,14 +87,59 @@ export const userInputRowSchema = rowBaseSchema.extend({
 export const assistantTextRowSchema = rowBaseSchema.extend({
   kind: z.literal("assistantText"),
   text: z.string(),
-  streaming: z.boolean(),
+  /**
+   * 照 ZCode 的 `state` 闭集，取代自造的 `streaming: boolean`。
+   * 追加只能进 `state="streaming"` 的行；中断与失败必须可区分——
+   * 布尔值把"正常说完"和"被停止"压成同一种终态，UI 无法如实展示。
+   */
+  state: z.enum(["streaming", "complete", "interrupted", "failed"]),
 });
+
+export type AssistantTextRow = z.infer<typeof assistantTextRowSchema>;
 
 export const reasoningRowSchema = rowBaseSchema.extend({
   kind: z.literal("reasoning"),
   text: z.string(),
-  streaming: z.boolean(),
+  state: z.enum(["streaming", "complete", "interrupted"]),
+  durationMs: z.number().nonnegative().optional(),
 });
+
+export type ReasoningRow = z.infer<typeof reasoningRowSchema>;
+
+/**
+ * 工具行的错误载荷。
+ *
+ * 照 ZCode `toolCallRowSchema.error`：`{ code, message }` 两个字段都必有。
+ * 不采用裸字符串的原因：`code` 是机器可判的分支依据（例如 `permission_denied`
+ * 与 `execution_failed` 在 UI 与模型两侧的处理完全不同），而 `message` 仅供人读。
+ */
+export const toolCallErrorSchema = z
+  .object({
+    code: z.string().min(1),
+    message: z.string(),
+  })
+  .strict();
+
+export type ToolCallError = z.infer<typeof toolCallErrorSchema>;
+
+/**
+ * 工具终态 output。
+ *
+ * 照 ZCode `toolOutputSchema`：文本与截断信息是**对象**，不是裸字符串。
+ * `truncated` 存在时 `ref` 指向按需拉取的完整内容（Vela 尚未实现 range 拉取，
+ * 但形状先对齐：裸字符串没有位置再塞截断元数据，只能再改一次协议）。
+ */
+export const toolOutputSchema = z.object({
+  text: z.string(),
+  truncated: z
+    .object({
+      totalBytes: z.number(),
+      ref: z.string(),
+    })
+    .optional(),
+});
+
+export type ToolOutput = z.infer<typeof toolOutputSchema>;
 
 export const toolCallRowSchema = rowBaseSchema.extend({
   kind: z.literal("toolCall"),
@@ -62,36 +147,114 @@ export const toolCallRowSchema = rowBaseSchema.extend({
   toolName: z.string().min(1),
   status: toolCallStatusSchema,
   inputText: z.string(),
-  input: z.unknown().nullable(),
-  output: z.string().nullable(),
-  error: z.string().nullable(),
-  startedAt: timestampSchema.nullable(),
-  endedAt: timestampSchema.nullable(),
+  /** 参数定稿后才有；缺席 = 仍在流式产出参数（ZCode 同形）。 */
+  input: z.unknown().optional(),
+  output: toolOutputSchema.optional(),
+  /** status=error 时必带（ZCode 同约束）。 */
+  error: toolCallErrorSchema.optional(),
+  startedAt: timestampSchema.optional(),
+  endedAt: timestampSchema.optional(),
 });
 
-export const turnDividerRowSchema = rowBaseSchema.extend({
-  kind: z.literal("turnDivider"),
-  state: z.enum(["running", "completed", "failed", "cancelled"]),
-  modelLabel: z.string().nullable(),
-  inputTokens: z.number().int().nonnegative().nullable(),
-  outputTokens: z.number().int().nonnegative().nullable(),
+export type ToolCallRow = z.infer<typeof toolCallRowSchema>;
+
+/**
+ * 时间线标记。
+ *
+ * 照 ZCode `timelineMarkerRowSchema`：会话域事件（压缩、fork、模型切换）是标记行，
+ * 不是 assistant 文本，也不是自造的 `notice`。
+ *
+ * Vela 目前只声明 `compact`：上下文压缩尚未实现，行不会产出；协议先行是为了让
+ * 压缩落地时不必再改行模型。ZCode 的其余 marker（forkNotice / modelChange /
+ * goalSet …）随对应能力追加。
+ */
+export const timelineMarkerPayloadSchema = z.object({
+  type: z.literal("compact"),
+  origin: z.enum(["manual", "auto"]),
+  status: z.enum(["running", "success", "failed", "noop", "cancelled"]),
+  tokensBefore: z.number().optional(),
+  tokensAfter: z.number().optional(),
 });
 
-export const noticeRowSchema = rowBaseSchema.extend({
-  kind: z.literal("notice"),
-  level: z.enum(["info", "warning", "error"]),
-  text: z.string(),
+export type TimelineMarkerPayload = z.infer<typeof timelineMarkerPayloadSchema>;
+
+export const timelineMarkerRowSchema = rowBaseSchema.extend({
+  kind: z.literal("timelineMarker"),
+  /** 泳道语义由投影裁决，UI 不按 marker type 反推（ZCode 同规则）。 */
+  lane: z.enum(["assistantWork", "turnTailBoundary", "lightBoundary"]).optional(),
+  marker: timelineMarkerPayloadSchema,
 });
 
+export type TimelineMarkerRow = z.infer<typeof timelineMarkerRowSchema>;
+
+/**
+ * wire 上的行。deltas（`row.appended` / `row.upserted`）用它，
+ * 解析失败必须拒帧——丢一条行变更会让客户端投影与权威发散。
+ */
 export const conversationRowSchema = z.discriminatedUnion("kind", [
+  turnHeaderRowSchema,
   userInputRowSchema,
   assistantTextRowSchema,
   reasoningRowSchema,
   toolCallRowSchema,
-  turnDividerRowSchema,
-  noticeRowSchema,
+  timelineMarkerRowSchema,
 ]);
 
-export type ConversationRow = z.infer<typeof conversationRowSchema>;
+export type WireConversationRow = z.infer<typeof conversationRowSchema>;
 
-export type ConversationRowOf<K extends RowKind> = Extract<ConversationRow, { kind: K }>;
+/**
+ * 「这一行读不懂」的占位行（照 ZCode 10-protocol-spec §4.4.9）。
+ * **发送端永远不产出它**，由消费端合成。
+ *
+ * 存在理由：旧数据里可能有已删除的行类型（`turnDivider` / `notice`），
+ * 新客户端如果因一行解析失败就拒掉整帧，会话会永久打不开。
+ * 逐行降级让快照永远可读，只有真正读不懂的那一行退化成占位。
+ *
+ * 只保留 RowBase 里最稳定的字段：rowId/turnId 决定身份与排序，createdAt 决定时间轴位置。
+ */
+export interface UnreadableConversationRow {
+  kind: "unreadable";
+  rowId: number;
+  turnId: string;
+  createdAt: number;
+  /** 原帧里那一行自报的 kind，用于区分"未知行类型"与"已知类型但字段偏斜"。 */
+  sourceKind: string;
+}
+
+export const unreadableRowSchema = z
+  .object({
+    rowId: z.number(),
+    turnId: z.string(),
+    createdAt: timestampSchema,
+    kind: z.string(),
+  })
+  .transform(
+    (row): UnreadableConversationRow => ({
+      kind: "unreadable",
+      rowId: row.rowId,
+      turnId: row.turnId,
+      createdAt: row.createdAt,
+      sourceKind: row.kind,
+    }),
+  );
+
+/**
+ * 展示用的行：先按严格 union 解析，失败才退到占位行。
+ * 只用于 snapshot 与历史回补，不用于 deltas（封闭规则：delta 解析失败必须拒帧）。
+ *
+ * union 的顺序是语义的一部分：严格成员必须排在前面。
+ */
+export const displayConversationRowSchema = z.union([
+  conversationRowSchema,
+  unreadableRowSchema,
+]);
+
+/** 消费端能持有的行。渲染侧的 switch 必须覆盖 `unreadable`。 */
+export type ConversationRow = WireConversationRow | UnreadableConversationRow;
+
+export type ConversationRowOf<K extends RowKind> = Extract<WireConversationRow, { kind: K }>;
+
+/** 窄化到 wire 行。分享导出、fork 目标等只能作用于真正读得懂的行。 */
+export function isWireConversationRow(row: ConversationRow): row is WireConversationRow {
+  return row.kind !== "unreadable";
+}

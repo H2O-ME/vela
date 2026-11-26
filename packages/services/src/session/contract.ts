@@ -1,5 +1,5 @@
 import { ServiceChannels } from "@vela/shared";
-import type { ConversationRow, Session } from "@vela/shared";
+import type { ConversationRow, Session, SessionPermissionMode } from "@vela/shared";
 import { createServiceDescriptor } from "../descriptors.js";
 
 /**
@@ -19,6 +19,8 @@ export interface ISessionService {
     title?: string;
     archived?: boolean;
     model?: { providerId: string; modelId: string } | null;
+    /** 权限轴三档（ZCode `ZCODE_AGENT_MODE_OPTIONS` 的 build/guarded/yolo）。 */
+    permissionMode?: SessionPermissionMode;
   }): Promise<Session>;
   remove(input: { sessionId: string }): Promise<{ ok: true }>;
   /** 全量行列表：首屏与 resync 都走这里。 */

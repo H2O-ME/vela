@@ -2,10 +2,14 @@ import { openDatabase } from "@vela/db";
 import { createProvider, providerPresets } from "@vela/provider";
 import { ChannelServer, RpcPeer, type Transport } from "@vela/rpc";
 import {
-  conversationRowSchema,
+  displayConversationRowSchema,
   permissionDecisionSchema,
+  permissionUpdateSchema,
   projectSchema,
   providerViewSchema,
+  sessionCreateInputSchema,
+  sessionListQuerySchema,
+  sessionPatchInputSchema,
   sessionSchema,
   ServiceChannels,
 } from "@vela/shared";
@@ -36,6 +40,8 @@ import { FileSystemService } from "#src/filesystem-service.js";
 import { GitService } from "#src/git-service.js";
 import { TerminalService } from "#src/terminal-service.js";
 import { loadOrCreateSecret, resolveAppPaths } from "#src/app-paths.js";
+import { McpAdapter } from "#src/mcp-adapter.js";
+import { loadMcpConfig } from "#src/mcp-config.js";
 
 /**
  * Host：把仓储、运行时与协议装配成一个可运行的 RPC 端点。
@@ -73,7 +79,6 @@ export interface VelaHost {
 // ---------------------------------------------------------------------------
 
 const id = z.string().min(1);
-const modelSelection = z.object({ providerId: id, modelId: id }).strict();
 const okResult = z.object({ ok: z.literal(true) }).strict();
 
 const schemas = {
@@ -83,29 +88,22 @@ const schemas = {
     .strict(),
   projectId: z.object({ projectId: id }).strict(),
 
-  sessionList: z
-    .object({ projectId: id.optional(), includeArchived: z.boolean().optional() })
-    .strict(),
-  sessionCreate: z
-    .object({
-      projectId: id,
-      title: z.string().optional(),
-      model: modelSelection.nullable().optional(),
-    })
-    .strict(),
-  sessionPatch: z
-    .object({
-      sessionId: id,
-      title: z.string().min(1).optional(),
-      archived: z.boolean().optional(),
-      model: modelSelection.nullable().optional(),
-    })
-    .strict(),
+  // 会话输入直接复用 `@vela/shared` 的协议 schema：Host 手里再写一份，
+  // 新增字段（例如 permissionMode）时就会漏掉 RPC 校验，表现为 UI 调用被
+  // "Unrecognized key" 拒绝而服务层其实已经支持。
+  sessionList: sessionListQuerySchema,
+  sessionCreate: sessionCreateInputSchema,
+  sessionPatch: sessionPatchInputSchema,
   sessionId: z.object({ sessionId: id }).strict(),
 
   agentSend: z.object({ sessionId: id, text: z.string().min(1) }).strict(),
   agentPermission: z
-    .object({ sessionId: id, requestId: id, decision: permissionDecisionSchema })
+    .object({
+      sessionId: id,
+      interactionId: id,
+      decision: permissionDecisionSchema,
+      sessionPermissionUpdates: z.array(permissionUpdateSchema).optional(),
+    })
     .strict(),
 
   providerUpsert: z
@@ -132,10 +130,21 @@ const schemas = {
     .strict(),
   providerId: z.object({ providerId: id }).strict(),
 
-  fileList: z
-    .object({ rootPath: id, relativePath: z.string(), depth: z.number().int().min(1).max(3) })
+  fileReaddir: z
+    .object({
+      rootPath: id,
+      relativePath: z.string(),
+      includeHidden: z.boolean().optional(),
+    })
     .strict(),
-  fileRead: z.object({ rootPath: id, relativePath: z.string() }).strict(),
+  fileText: z
+    .object({
+      rootPath: id,
+      relativePath: z.string().min(1),
+      offset: z.number().int().nonnegative().optional(),
+      length: z.number().int().positive().optional(),
+    })
+    .strict(),
 
   gitStatus: z.object({ rootPath: id }).strict(),
   gitDiff: z.object({ rootPath: id, path: z.string().optional() }).strict(),
@@ -164,6 +173,10 @@ export async function createHost(transport: Transport, options: HostOptions): Pr
   const providersRepo = new ProviderRepository(database.sqlite, new SecretBox(secret));
   providersRepo.seedDefaults(providerPresets);
 
+  // 上次进程可能被强杀，数据库里残留 running/prewarming：
+  // 不在这里收口，UI 会显示一个永远不会结束的会话。
+  sessionsRepo.resetInterruptedStatuses();
+
   const peer = new RpcPeer(transport, {
     onError: (error, context) => {
       // Host 侧错误只出现在主进程日志里；不把堆栈经 RPC 回传 renderer，
@@ -176,11 +189,29 @@ export async function createHost(transport: Transport, options: HostOptions): Pr
   const git = new GitService();
   const terminal = new TerminalService();
 
+  // MCP：配置是权威来源，启动时连接一次。
+  // 单个服务器失败不会拖垮 Host —— 适配器把它记成 failed 状态，其余服务器照常工作。
+  const mcpConfig = loadMcpConfig(paths.mcpFile);
+  if (mcpConfig.error) {
+    console.warn("[vela-host] mcp config invalid", mcpConfig.error);
+  }
+  const mcp = new McpAdapter({
+    // 适配器内部按白名单过滤，Host 只交出自己的环境；不把整个 process.env
+    // 直接塞进子进程（与 bash 工具同一套边界）。
+    env: process.env,
+    logger: {
+      info: (message, data) => console.info("[vela-mcp]", message, data ?? ""),
+      warn: (message, data) => console.warn("[vela-mcp]", message, data ?? ""),
+    },
+  });
+  await mcp.connectConfiguredServers(mcpConfig.servers);
+
   const runtime = new SessionRuntime({
     sessions: sessionsRepo,
     projects: projectsRepo,
     createProvider: (input) => createProvider(input),
     resolveProviderConfig: (providerId) => providersRepo.resolveConfig(providerId),
+    mcp,
   });
 
   const collection = new ServiceCollection()
@@ -191,14 +222,14 @@ export async function createHost(transport: Transport, options: HostOptions): Pr
       remove: { params: schemas.projectId, result: okResult },
       open: { params: schemas.projectId, result: projectSchema },
     })
-    .register(ISessionService, new SessionService(sessionsRepo), {
+    .register(ISessionService, new SessionService(sessionsRepo, runtime), {
       list: { params: schemas.sessionList, result: z.array(sessionSchema) },
       create: { params: schemas.sessionCreate, result: sessionSchema },
       patch: { params: schemas.sessionPatch, result: sessionSchema },
       remove: { params: schemas.sessionId, result: okResult },
-      rows: { params: schemas.sessionId, result: z.array(conversationRowSchema) },
+      rows: { params: schemas.sessionId, result: z.array(displayConversationRowSchema) },
     })
-    .register(IAgentService, new AgentService(runtime, sessionsRepo), {
+    .register(IAgentService, new AgentService(runtime), {
       send: { params: schemas.agentSend, result: okResult },
       cancel: { params: schemas.sessionId, result: okResult },
       respondPermission: { params: schemas.agentPermission, result: okResult },
@@ -209,8 +240,8 @@ export async function createHost(transport: Transport, options: HostOptions): Pr
       remove: { params: schemas.providerId, result: okResult },
     })
     .register(IFileService, new FileService(filesystem), {
-      listDirectory: { params: schemas.fileList },
-      readText: { params: schemas.fileRead },
+      readdir: { params: schemas.fileReaddir },
+      readTextFile: { params: schemas.fileText },
     })
     .register(IGitService, new GitServiceImpl(git), {
       status: { params: schemas.gitStatus },
@@ -227,25 +258,9 @@ export async function createHost(transport: Transport, options: HostOptions): Pr
   const channelServer = new ChannelServer(peer, "local");
   collection.exposeOnChannelServer(channelServer);
 
-  // 权限提示：runtime 不认识 RPC，由 Host 订阅它的 Event 后反向请求渲染进程。
-  // 这是"运行时与协议解耦"的唯一接线点。
-  const permissionSubscription = runtime.events.onDidRequestPermission((prompt) => {
-    void peer
-      .call("permission.request", {
-        requestId: prompt.request.requestId,
-        sessionId: prompt.request.sessionId,
-        toolCallId: prompt.request.toolCallId,
-        toolName: prompt.request.toolName,
-        reason: prompt.request.reason,
-        input: prompt.request.input,
-        createdAt: Date.now(),
-      })
-      .catch(() => {
-        // 渲染进程可能已关闭：此时没有裁决者，权限请求必须默认拒绝。
-        // 与 runtime 的 abort 语义一致（见 SessionRuntime.requestPermission）。
-        prompt.resolve("deny");
-      });
-  });
+  // 权限提示不再需要 Host 级接线：它是会话状态（`pendingInteractions`），
+  // 由 runtime 通过 `state.updated` 推送，重连后也从快照恢复。
+  // 原先的 `permission.request` 反向请求 / `permission.dismiss` 通知已删除。
 
   const services: IServiceAccessor = {
     projectService: collection.get(IProjectService),
@@ -268,9 +283,9 @@ export async function createHost(transport: Transport, options: HostOptions): Pr
     services,
     collection,
     dispose: () => {
-      permissionSubscription.dispose();
       runtime.dispose();
       terminal.disposeAll();
+      void mcp.close();
       channelServer.dispose();
       peer.dispose();
       database.close();

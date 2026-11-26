@@ -1,8 +1,11 @@
-import type { ConversationFrame, PermissionDecision } from "@vela/shared";
+import type {
+  ConversationFrame,
+  PermissionDecision,
+  PermissionUpdate,
+} from "@vela/shared";
 import type { Event } from "@vela/rpc";
 import type { IAgentService } from "#src/agent/contract.js";
 import type { SessionRuntime } from "#src/session-runtime.js";
-import type { SessionRepository } from "#src/session-repository.js";
 
 /**
  * AgentService 实现。
@@ -33,10 +36,7 @@ export class AgentService implements IAgentService {
    */
   private readonly sessionEvents = new Map<string, Event<ConversationFrame>>();
 
-  constructor(
-    private readonly runtime: SessionRuntime,
-    private readonly sessions: SessionRepository,
-  ) {}
+  constructor(private readonly runtime: SessionRuntime) {}
 
   onDynamicSessionEvent(params: {
     sessionId: string;
@@ -70,16 +70,16 @@ export class AgentService implements IAgentService {
 
   respondPermission(input: {
     sessionId: string;
-    requestId: string;
+    interactionId: string;
     decision: PermissionDecision;
+    sessionPermissionUpdates?: PermissionUpdate[];
   }): Promise<{ ok: true }> {
-    this.runtime.respondPermission(input.requestId, input.decision);
+    this.runtime.respondPermission(
+      input.sessionId,
+      input.interactionId,
+      input.decision,
+      input.sessionPermissionUpdates ?? [],
+    );
     return Promise.resolve({ ok: true } as const);
-  }
-
-  /** 供 Host 在删除会话前调用，确保运行中的 turn 已停止。 */
-  prepareRemove(sessionId: string): void {
-    this.runtime.cancel(sessionId);
-    void this.sessions;
   }
 }

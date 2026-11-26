@@ -8,6 +8,7 @@ import { join } from "node:path";
  * 目录布局（位于 Electron userData 下）：
  *   vela.db      会话 / 项目 / Provider 配置
  *   secret.key   加密 Provider 密钥的本地材料
+ *   mcp.json     MCP 服务器配置（mcpServers 形状，可手工编辑）
  *
  * 材料与密文分离存放是刻意设计：备份或同步数据库文件时不会连带泄漏密钥。
  * 它不是"用户密钥"，因此不做密码学派生，只要求足够熵。
@@ -17,6 +18,7 @@ export interface AppPaths {
   userDataDir: string;
   databaseFile: string;
   secretFile: string;
+  mcpFile: string;
 }
 
 export function resolveAppPaths(userDataDir: string): AppPaths {
@@ -24,6 +26,7 @@ export function resolveAppPaths(userDataDir: string): AppPaths {
     userDataDir,
     databaseFile: join(userDataDir, "vela.db"),
     secretFile: join(userDataDir, "secret.key"),
+    mcpFile: join(userDataDir, "mcp.json"),
   };
 }
 

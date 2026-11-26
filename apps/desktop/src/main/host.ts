@@ -49,6 +49,10 @@ async function bootstrap(port: MessagePortLike): Promise<void> {
     // 打出已注册的频道名：这是"服务确实暴露到了 RPC 层"的唯一启动期证据。
     // 只打数量会让"注册了 8 个但全是错的频道名"这种问题继续隐身。
     console.log("[vela-host] ready; channels:", host.collection.channelNames().join(","));
+    // 通知主进程：可以把这个端口交给 renderer 了。
+    // 之前主进程 spawn 后立刻投递端口，renderer 的首个 RPC 可能在
+    // `createHost` 完成之前到达，撞上"未知频道"超时。
+    process.parentPort.postMessage({ type: "host-ready" });
   } catch (error) {
     // 启动失败必须让进程退出并让主进程感知：否则窗口会一直停在"连接中"。
     console.error("[vela-host] startup failed", error);
@@ -57,11 +61,16 @@ async function bootstrap(port: MessagePortLike): Promise<void> {
 }
 
 process.on("uncaughtException", (error) => {
+  // 未捕获异常后进程状态不可信：继续运行会以"半死"状态响应请求，
+  // 用户看到的是随机失败而不是明确崩溃。照 ZCode：记录后立即退出，
+  // 由主进程感知并提示重启。
   console.error("[vela-host] uncaught exception", error);
+  process.exit(1);
 });
 
 process.on("unhandledRejection", (reason) => {
   console.error("[vela-host] unhandled rejection", reason);
+  process.exit(1);
 });
 
 // 退出前释放数据库与 PTY，避免 WAL 文件残留与孤儿 shell 进程。

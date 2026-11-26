@@ -21,6 +21,12 @@ declare global {
     /** Host 进程生命周期事件。 */
     velaHostEvents?: VelaHostEvents;
   }
+
+  // Vite 注入的 import.meta.env 类型声明（ZCode `test-actions.ts` 同款做法）。
+  // ui 包不依赖 vite/client 类型包，只在用到的字段上声明最小形状。
+  interface ImportMeta {
+    readonly env?: { readonly BASE_URL?: string } & Record<string, unknown>;
+  }
 }
 
 export {};

@@ -23,6 +23,15 @@ import { setServiceAccess, useWorkbench, type WorkbenchActions, type WorkbenchSt
  */
 export const StoreContext = createContext<typeof useWorkbench | null>(null);
 
+/**
+ * 服务访问器 Context。
+ *
+ * 会话数据走 store（增量流），但文件树、终端这类"请求/响应 + 自有事件流"
+ * 的域直接拿服务访问器更合适：把它们塞进全局 store 会让每个终端输出
+ * 都触发整个工作台重渲染。ZCode 同样通过 context 暴露远端服务。
+ */
+const ServicesContext = createContext<ServiceAccess | null>(null);
+
 export function StoreProvider({
   services,
   children,
@@ -37,7 +46,20 @@ export function StoreProvider({
     injectedRef.current = true;
   }
 
-  return <StoreContext.Provider value={useWorkbench}>{children}</StoreContext.Provider>;
+  return (
+    <ServicesContext.Provider value={services}>
+      <StoreContext.Provider value={useWorkbench}>{children}</StoreContext.Provider>
+    </ServicesContext.Provider>
+  );
+}
+
+/** 取服务访问器。组件用它调用不属于会话投影的服务（file / terminal / git）。 */
+export function useVelaServices(): ServiceAccess {
+  const services = useContext(ServicesContext);
+  if (!services) {
+    throw new Error("useVelaServices 必须在 StoreProvider 内使用");
+  }
+  return services;
 }
 
 /**

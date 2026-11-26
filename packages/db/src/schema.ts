@@ -35,10 +35,18 @@ export const sessions = sqliteTable(
       .notNull()
       .references(() => projects.id, { onDelete: "cascade" }),
     title: text("title").notNull(),
+    /** 旧列：标题是否被用户锁定。新语义见 `titleSource`，此列只为匹配 0001 迁移保留。 */
     titleLocked: integer("title_locked").notNull().default(0),
-    status: text("status").notNull().default("idle"),
+    /** default | generated | custom（ZCode `sessionMetaStateSchema.titleSource`）。 */
+    titleSource: text("title_source").notNull().default("default"),
+    /** 会话阶段（ZCode `sessionPhaseSchema`）。 */
+    status: text("status").notNull().default("draft"),
+    /** 最近一次失败的 `SessionErrorInfo`（JSON）；成功开始时清空。 */
+    lastError: text("last_error"),
     providerId: text("provider_id"),
     modelId: text("model_id"),
+    /** build | guarded | yolo（ZCode 权限轴三档，见 `sessionPermissionModeSchema`）。 */
+    permissionMode: text("permission_mode").notNull().default("build"),
     archived: integer("archived").notNull().default(0),
     seq: integer("seq").notNull().default(0),
     createdAt: integer("created_at").notNull(),

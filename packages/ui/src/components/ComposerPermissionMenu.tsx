@@ -1,0 +1,140 @@
+import { useRef, useState } from "react";
+import {
+  Check,
+  ChevronDown,
+  Hand,
+  ShieldAlert,
+  ShieldCheck,
+  type LucideIcon,
+} from "lucide-react";
+import type { SessionPermissionMode } from "@vela/shared";
+import { useVelaStore } from "../store/StoreProvider.js";
+import { cn } from "../lib/cn.js";
+import { t, type MessageId } from "../i18n/messages.js";
+import { MenuPopover } from "./ui/menu-popover.js";
+
+/**
+ * composer 左下角的权限模式菜单。
+ *
+ * 逐条对齐 ZCode `V4ComposerModeSwitch`（`v4/composer/V4ComposerModeControls.tsx`）：
+ * - 触发器是 ghost 按钮：图标 + 当前模式名 + chevron，高 28px；
+ * - 菜单向上展开，w-64，单选；每项 `min-h-13`、图标 + 名称 + 描述，选中项右侧打勾；
+ * - 自主模式（guarded）用 icon-blue，完全访问（yolo）用 warning 着色。
+ *
+ * ZCode 的模式目录还有 `plan`（拆成独立勾选项）与历史档 `default` / `edit`；
+ * Vela 没有计划模式，也不保留历史值，只暴露真正能改变裁决的三档。
+ */
+const MODE_OPTIONS: readonly {
+  id: SessionPermissionMode;
+  label: MessageId;
+  description: MessageId;
+  icon: LucideIcon;
+}[] = [
+  {
+    id: "build",
+    label: "mode.label.glm.build",
+    description: "mode.description.glm.build",
+    icon: Hand,
+  },
+  {
+    id: "guarded",
+    label: "mode.label.glm.guarded",
+    description: "mode.description.glm.guarded",
+    icon: ShieldCheck,
+  },
+  {
+    id: "yolo",
+    label: "mode.label.glm.yolo",
+    description: "mode.description.glm.yolo",
+    icon: ShieldAlert,
+  },
+];
+
+/** 照 ZCode `modeTriggerColor`：高权限模式必须有持续可见的颜色提示。 */
+function triggerTone(mode: SessionPermissionMode): string {
+  if (mode === "guarded") {
+    return "text-[var(--color-icon-blue)] hover:text-[var(--color-icon-blue)]";
+  }
+  if (mode === "yolo") return "text-[var(--color-warning)] hover:text-[var(--color-warning)]";
+  return "text-[var(--color-foreground-subtle)] hover:text-[var(--color-foreground)]";
+}
+
+export function ComposerPermissionMenu() {
+  const sessionId = useVelaStore((state) => state.activeSessionId);
+  const mode = useVelaStore(
+    (state) =>
+      state.sessions.find((entry) => entry.id === state.activeSessionId)?.permissionMode ??
+      "build",
+  );
+  const setSessionPermissionMode = useVelaStore((state) => state.patchActiveSession);
+
+  const [open, setOpen] = useState(false);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+
+  const selected = MODE_OPTIONS.find((option) => option.id === mode) ?? MODE_OPTIONS[0]!;
+  const SelectedIcon = selected.icon;
+  const disabled = !sessionId;
+
+  return (
+    <div className="relative flex min-w-0 items-center">
+      <button
+        ref={triggerRef}
+        type="button"
+        disabled={disabled}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-label={t("chat.toolbar.mode.label")}
+        title={t("chat.toolbar.mode.label")}
+        onClick={() => setOpen((value) => !value)}
+        className={cn(
+          "flex h-7 min-w-0 items-center gap-1 rounded-lg px-2 text-ui-base transition-colors hover:bg-[var(--color-surface-hover)] disabled:pointer-events-none disabled:opacity-50",
+          triggerTone(mode),
+        )}
+      >
+        <SelectedIcon className="size-4 shrink-0" strokeWidth={1.8} />
+        <span className="truncate">{t(selected.label)}</span>
+        <ChevronDown className="size-3.5 shrink-0" strokeWidth={1.8} />
+      </button>
+
+      <MenuPopover
+        open={open}
+        onClose={() => setOpen(false)}
+        anchorRef={triggerRef}
+        align="start"
+        className="w-64"
+      >
+        {MODE_OPTIONS.map((option) => {
+          const Icon = option.icon;
+          const active = option.id === mode;
+          return (
+            <button
+              key={option.id}
+              type="button"
+              role="menuitemradio"
+              aria-checked={active}
+              onClick={() => {
+                setOpen(false);
+                if (!active) void setSessionPermissionMode({ permissionMode: option.id });
+              }}
+              className="relative flex min-h-13 w-full items-start gap-3 rounded-md py-2 pl-2 pr-8 text-left text-ui-base text-[var(--color-foreground)] transition-colors hover:bg-[var(--color-surface-hover)]"
+            >
+              <Icon className="mt-0.5 size-4.5 shrink-0" strokeWidth={1.8} />
+              <span className="flex min-w-0 flex-col gap-0.5">
+                <span>{t(option.label)}</span>
+                <span className="text-ui-sm text-[var(--color-foreground-subtle)]">
+                  {t(option.description)}
+                </span>
+              </span>
+              {active ? (
+                <Check
+                  className="absolute right-2 top-1/2 size-4 -translate-y-1/2 text-[var(--color-foreground-subtle)]"
+                  strokeWidth={2}
+                />
+              ) : null}
+            </button>
+          );
+        })}
+      </MenuPopover>
+    </div>
+  );
+}

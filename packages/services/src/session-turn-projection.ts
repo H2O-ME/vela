@@ -1,0 +1,285 @@
+import type {
+  AssistantTextRow,
+  ConversationRow,
+  ConversationRowOf,
+  DeltaOp,
+  ReasoningRow,
+  ToolCallError,
+} from "@vela/shared";
+import { nowMs } from "@vela/shared";
+import { TOOL_CANCELLED_CODE, type AgentLoopEvents } from "@vela/agent-core";
+
+/**
+ * 会话投影：把 Agent 事件翻译成会话行增量。
+ *
+ * 对齐 ZCode `bootstrap/src/zcode-protocol-v4/product-projection.ts` 的分工：
+ * runtime 只负责"发生了什么"（模型流事实、四类工具事件），本类负责
+ * "这对行意味着什么"。
+ *
+ * 两条结构性不变量（ZCode rows.ts 注释）：
+ * - **追加只能进 `state="streaming"` 的行。** 新模型 response 必然新 rowId；
+ *   曾经整轮复用同一个文本行，于是"工具调用前后的两段话"被合并成一行，
+ *   重放与编辑分支都无从对它操作。
+ * - **结构变化换整行（row.upserted），文本增长用 append（row.delta）。**
+ *   `output` 是对象（`ToolOutput`），不再是裸字符串。
+ *
+ * **行归本类所有，会话状态归 SessionRuntime 所有。** 本类不直接改 phase，
+ * 通过 writer 通知 runtime——避免同一条状态两处写。
+ */
+
+export type NewRowPartial =
+  | {
+      kind: "turnHeader";
+      origin: ConversationRowOf<"turnHeader">["origin"];
+      state: ConversationRowOf<"turnHeader">["state"];
+      startedAt: number;
+      outputTokens?: number;
+    }
+  | { kind: "userInput"; text: string }
+  | { kind: "assistantText"; text: string; state: AssistantTextRow["state"] }
+  | { kind: "reasoning"; text: string; state: ReasoningRow["state"] }
+  | {
+      kind: "toolCall";
+      toolCallId: string;
+      toolName: string;
+      status: ConversationRowOf<"toolCall">["status"];
+      inputText: string;
+      input?: unknown;
+    };
+
+export interface TurnProjectionWriter {
+  /** 追加一行并广播 `row.appended`。 */
+  append(partial: NewRowPartial): ConversationRow;
+  /** 整行替换并广播（op 由调用方决定 delta 或 upsert）。 */
+  update(row: ConversationRow, op: DeltaOp): void;
+}
+
+export interface TurnUsage {
+  inputTokens: number | null;
+  outputTokens: number | null;
+}
+
+export class TurnProjection implements AgentLoopEvents {
+  private readonly toolRows = new Map<string, ConversationRowOf<"toolCall">>();
+  private streamingText: AssistantTextRow | null = null;
+  private streamingReasoning: ReasoningRow | null = null;
+  private usage: TurnUsage = { inputTokens: null, outputTokens: null };
+
+  constructor(private readonly writer: TurnProjectionWriter) {}
+
+  currentUsage(): TurnUsage {
+    return this.usage;
+  }
+
+  /** 工具行号：权限交互的 `anchorRowId` 指向它（null = 找不到行）。 */
+  toolRowId(toolCallId: string): number | null {
+    return this.toolRows.get(toolCallId)?.rowId ?? null;
+  }
+
+  /**
+   * 收尾：把仍在流式的行标记为终态。
+   *
+   * 三种终态必须分开：`complete`（模型说完了）、`interrupted`（用户停止）、
+   * `failed`（执行出错）。布尔 `streaming:false` 把三者压成一种，
+   * UI 只能猜——而猜错的表现就是"被停止的回答看起来像正常结束"。
+   */
+  settle(outcome: "complete" | "interrupted" | "failed"): void {
+    this.settleReasoning(outcome === "complete" ? "complete" : "interrupted");
+    if (this.streamingText === null) return;
+    const settled: AssistantTextRow = { ...this.streamingText, state: outcome };
+    this.streamingText = settled;
+    this.writer.update(settled, { op: "row.upserted", row: settled });
+  }
+
+  /**
+   * 把某个工具行置为 `pendingApproval`。
+   *
+   * 由权限请求驱动（ZCode `onPermissionRequested` 同形），不是工具执行事件：
+   * 授权等待属于交互，不属于执行。找不到行时静默返回。
+   */
+  markToolRowWaitingApproval(toolCallId: string): void {
+    const existing = this.toolRows.get(toolCallId);
+    if (!existing) return;
+    const next: ConversationRowOf<"toolCall"> = { ...existing, status: "pendingApproval" };
+    this.toolRows.set(toolCallId, next);
+    this.writer.update(next, { op: "row.upserted", row: next });
+  }
+
+  // ── 模型流事实 ────────────────────────────────────────────────────────────
+
+  onTextDelta(delta: string): void {
+    // 正文开始 ⇒ 同一 response 的思考已结束（ZCode：思考与正文是不同的行）。
+    this.settleReasoning("complete");
+
+    if (this.streamingText === null) {
+      this.streamingText = this.writer.append({
+        kind: "assistantText",
+        text: delta,
+        state: "streaming",
+      }) as AssistantTextRow;
+      return;
+    }
+    const next: AssistantTextRow = {
+      ...this.streamingText,
+      text: this.streamingText.text + delta,
+    };
+    this.streamingText = next;
+    this.writer.update(next, { op: "row.delta", rowId: next.rowId, path: "text", append: delta });
+  }
+
+  onReasoningDelta(text: string): void {
+    if (this.streamingReasoning === null) {
+      this.streamingReasoning = this.writer.append({
+        kind: "reasoning",
+        text,
+        state: "streaming",
+      }) as ReasoningRow;
+      return;
+    }
+    const next: ReasoningRow = {
+      ...this.streamingReasoning,
+      text: this.streamingReasoning.text + text,
+    };
+    this.streamingReasoning = next;
+    this.writer.update(next, { op: "row.delta", rowId: next.rowId, path: "text", append: text });
+  }
+
+  // ── 工具入参流（ZCode canonical fact `tool_input_*`）────────────────────────
+
+  onToolInputStart(event: { toolCallId: string; toolName: string }): void {
+    // 新的模型 response 开始了工具调用 ⇒ 之前的正文/思考都是完整的一段。
+    this.settleReasoning("complete");
+    this.settleText("complete");
+
+    // 行在参数开始流式时就建立，让用户尽早看到"Agent 正在准备调用哪个工具"。
+    const row = this.writer.append({
+      kind: "toolCall",
+      toolCallId: event.toolCallId,
+      toolName: event.toolName,
+      status: "inputStreaming",
+      inputText: "",
+    }) as ConversationRowOf<"toolCall">;
+    this.toolRows.set(event.toolCallId, row);
+  }
+
+  onToolInputDelta(event: { toolCallId: string; delta: string }): void {
+    const existing = this.toolRows.get(event.toolCallId);
+    if (!existing) return;
+    // 参数文本增长走 row.delta（append 语义），与 ZCode 的
+    // `appendStreamingToolInput` 一致：结构没变，只是文本变长。
+    const next: ConversationRowOf<"toolCall"> = {
+      ...existing,
+      inputText: existing.inputText + event.delta,
+    };
+    this.toolRows.set(event.toolCallId, next);
+    this.writer.update(next, {
+      op: "row.delta",
+      rowId: next.rowId,
+      path: "inputText",
+      append: event.delta,
+    });
+  }
+
+  onToolInputEnd(): void {
+    // 参数流结束时无需改写行：定稿在 onToolCallScheduled 里一次完成，
+    // 这样 inputText 与解析后的 input 不会出现"一半新一半旧"的中间态。
+  }
+
+  // ── 执行器事实（ToolCallScheduled / Started / Result / Error）──────────────
+
+  onToolCallScheduled(event: { toolCallId: string; toolName: string; input: unknown }): void {
+    const existing = this.toolRows.get(event.toolCallId);
+    if (!existing) return;
+    const next: ConversationRowOf<"toolCall"> = {
+      ...existing,
+      toolName: event.toolName,
+      input: event.input,
+    };
+    this.toolRows.set(event.toolCallId, next);
+    this.writer.update(next, { op: "row.upserted", row: next });
+  }
+
+  onToolCallStarted(event: { toolCallId: string; startedAt: number }): void {
+    const existing = this.toolRows.get(event.toolCallId);
+    if (!existing) return;
+    const next: ConversationRowOf<"toolCall"> = {
+      ...existing,
+      status: "running",
+      startedAt: event.startedAt,
+    };
+    this.toolRows.set(event.toolCallId, next);
+    this.writer.update(next, { op: "row.upserted", row: next });
+  }
+
+  onToolCallResult(event: {
+    toolCallId: string;
+    result: { success: boolean; content: string; error?: { type: string; message: string } };
+    duration: number;
+  }): void {
+    const existing = this.toolRows.get(event.toolCallId);
+    if (!existing) return;
+    // 结果与错误分成两条路径，与 ZCode 的 onToolCallResult / onToolCallError 一致：
+    // result 带 output（对象），error 带 error，两者字段不互相妥协。
+    const next: ConversationRowOf<"toolCall"> = {
+      ...existing,
+      status: event.result.success ? "success" : "error",
+      output: { text: event.result.content },
+      error: event.result.success
+        ? undefined
+        : {
+            code: event.result.error?.type ?? "tool_failed",
+            message: event.result.error?.message ?? "Tool execution failed.",
+          },
+      endedAt: nowMs(),
+    };
+    this.toolRows.set(event.toolCallId, next);
+    this.writer.update(next, { op: "row.upserted", row: next });
+  }
+
+  onToolCallError(event: {
+    toolCallId: string;
+    error: { type: string; message: string; code?: string };
+  }): void {
+    const existing = this.toolRows.get(event.toolCallId);
+    if (!existing) return;
+    // 中止与权限拒绝都不是"失败"：
+    // - TOOL_CANCELLED：用户点了停止；
+    // - permission_denied：用户拒绝授权，工具从未执行。
+    // 照 ZCode：两者都收口为 cancelled 并清空 error；画成红色 error 会让用户
+    // 以为自己操作错了。
+    const cancelled =
+      event.error.code === TOOL_CANCELLED_CODE || event.error.code === "permission_denied";
+    const error: ToolCallError | undefined = cancelled
+      ? undefined
+      : { code: event.error.code ?? event.error.type, message: event.error.message };
+    const next: ConversationRowOf<"toolCall"> = {
+      ...existing,
+      status: cancelled ? "cancelled" : "error",
+      error,
+      endedAt: nowMs(),
+    };
+    this.toolRows.set(event.toolCallId, next);
+    this.writer.update(next, { op: "row.upserted", row: next });
+  }
+
+  onUsage(usage: TurnUsage): void {
+    this.usage = usage;
+  }
+
+  // -------------------------------------------------------------------------
+
+  private settleText(state: AssistantTextRow["state"]): void {
+    if (this.streamingText === null || this.streamingText.state !== "streaming") return;
+    const settled: AssistantTextRow = { ...this.streamingText, state };
+    this.streamingText = settled;
+    this.writer.update(settled, { op: "row.upserted", row: settled });
+  }
+
+  private settleReasoning(state: ReasoningRow["state"]): void {
+    if (this.streamingReasoning === null) return;
+    if (this.streamingReasoning.state !== "streaming") return;
+    const settled: ReasoningRow = { ...this.streamingReasoning, state };
+    this.streamingReasoning = settled;
+    this.writer.update(settled, { op: "row.upserted", row: settled });
+  }
+}

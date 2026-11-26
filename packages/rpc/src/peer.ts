@@ -9,6 +9,7 @@ import {
   type JsonRpcRequest,
   type RequestId,
 } from "@vela/shared/protocol";
+import { RpcVerbs } from "./channels.shared.js";
 import type { Transport } from "./transport.js";
 
 export type MethodHandler = (params: unknown, signal: AbortSignal) => Promise<unknown> | unknown;
@@ -25,7 +26,6 @@ interface PendingRequest {
   resolve: (value: unknown) => void;
   reject: (reason: unknown) => void;
   timer?: ReturnType<typeof setTimeout>;
-  abort: AbortController;
 }
 
 /**
@@ -40,6 +40,13 @@ export class RpcPeer {
   private readonly handlers = new Map<string, MethodHandler>();
   private readonly notificationHandlers = new Map<string, NotificationHandler>();
   private readonly pending = new Map<string, PendingRequest>();
+  /**
+   * 服务端正在处理的请求 → 取消控制器。
+   *
+   * 对端发来 `rpc.cancel` 时中止对应控制器，handler 收到的 AbortSignal 因此
+   * 变成"已取消"。这是 ZCode `ChannelServer.activeRequests` 的对应物。
+   */
+  private readonly activeRequests = new Map<string, AbortController>();
   private readonly unsubscribers: Array<() => void> = [];
   private nextId = 1;
   private closed = false;
@@ -50,6 +57,10 @@ export class RpcPeer {
     this.transport = transport;
     this.requestTimeoutMs = options.requestTimeoutMs ?? 0;
     this.onError = options.onError;
+
+    // `rpc.cancel` 是协议内建通知（ZCode 的 RequestType.PromiseCancel），
+    // 由内核处理，业务层不应注册同名方法。
+    this.notificationHandlers.set(RpcVerbs.Cancel, (params) => this.handleCancel(params));
 
     this.unsubscribers.push(transport.onMessage((msg) => this.handleMessage(msg)));
     if (transport.onClose) {
@@ -91,28 +102,31 @@ export class RpcPeer {
     if (this.closed) {
       throw new RpcError(RpcErrorCode.InternalError, "RPC peer is closed");
     }
+    // 已经取消的调用连请求都不发（ZCode 在 ChannelClient 里做同样判断）。
+    if (signal?.aborted) {
+      throw new RpcError(RpcErrorCode.RequestCancelled, "Cancelled");
+    }
+
     const id = this.nextId++;
-    const abort = new AbortController();
-    const onOuterAbort = () => abort.abort();
-    signal?.addEventListener("abort", onOuterAbort, { once: true });
+    const key = String(id);
 
     const promise = new Promise<unknown>((resolve, reject) => {
-      const pending: PendingRequest = { resolve, reject, abort };
+      const pending: PendingRequest = { resolve, reject };
       if (this.requestTimeoutMs > 0) {
         pending.timer = setTimeout(() => {
-          this.pending.delete(String(id));
+          this.pending.delete(key);
           reject(
             new RpcError(RpcErrorCode.InternalError, `RPC call timed out: ${method}`),
           );
         }, this.requestTimeoutMs);
       }
-      this.pending.set(String(id), pending);
+      this.pending.set(key, pending);
     });
 
-    if (abort.signal.aborted) {
-      this.settleReject(String(id), new RpcError(RpcErrorCode.RequestCancelled, "Cancelled"));
-      throw new RpcError(RpcErrorCode.RequestCancelled, "Cancelled");
-    }
+    // 取消必须**通知对端**，而不只是本地拒掉 Promise：
+    // 否则服务端会继续跑一段没人要的长任务（ZCode 的 PromiseCancel 语义）。
+    const onOuterAbort = (): void => this.cancelCall(key, id);
+    signal?.addEventListener("abort", onOuterAbort, { once: true });
 
     this.transport.send({
       jsonrpc: "2.0",
@@ -148,6 +162,7 @@ export class RpcPeer {
       pending.reject(new RpcError(RpcErrorCode.InternalError, "RPC peer disposed"));
       this.pending.delete(id);
     }
+    this.abortActiveRequests();
     this.handlers.clear();
     this.notificationHandlers.clear();
   }
@@ -230,6 +245,8 @@ export class RpcPeer {
     }
 
     const abort = new AbortController();
+    const key = String(request.id);
+    this.activeRequests.set(key, abort);
     try {
       const result = await handler(request.params, abort.signal);
       // result 为 undefined 时必须写成 null：JSON-RPC 2.0 要求响应必备 result 字段。
@@ -241,6 +258,8 @@ export class RpcPeer {
     } catch (error) {
       this.onError?.(error, { method: request.method });
       this.sendError(request.id, toErrorObject(error));
+    } finally {
+      this.activeRequests.delete(key);
     }
   }
 
@@ -249,12 +268,26 @@ export class RpcPeer {
     this.transport.send({ jsonrpc: "2.0", id, error });
   }
 
-  private settleReject(key: string, error: unknown): void {
+  /**
+   * 本地拒绝 + 通知对端停止。
+   *
+   * 顺序有意为之：先从 pending 摘除（迟到的响应会被静默忽略），再发通知，
+   * 最后 reject。这样即使 notify 抛错（传输已关闭），调用方也能收到取消结果。
+   */
+  private cancelCall(key: string, id: number): void {
     const pending = this.pending.get(key);
     if (!pending) return;
     this.pending.delete(key);
     clearTimeout(pending.timer);
-    pending.reject(error);
+    this.notify(RpcVerbs.Cancel, { id });
+    pending.reject(new RpcError(RpcErrorCode.RequestCancelled, "Cancelled"));
+  }
+
+  /** 对端取消：中止对应请求的 AbortSignal（ZCode 的 `cts.cancel()`）。 */
+  private handleCancel(params: unknown): void {
+    const id = (params as { id?: RequestId } | undefined)?.id;
+    if (id === undefined || id === null) return;
+    this.activeRequests.get(String(id))?.abort();
   }
 
   private handleClose(reason?: string): void {
@@ -267,6 +300,13 @@ export class RpcPeer {
       );
       this.pending.delete(id);
     }
+    this.abortActiveRequests();
+  }
+
+  /** 连接/进程收尾：让所有在途 handler 看到取消，而不是悄悄泄漏。 */
+  private abortActiveRequests(): void {
+    for (const controller of this.activeRequests.values()) controller.abort();
+    this.activeRequests.clear();
   }
 }
 

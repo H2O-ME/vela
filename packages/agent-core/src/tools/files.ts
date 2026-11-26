@@ -1,23 +1,35 @@
 import { readFile, stat, writeFile } from "node:fs/promises";
-import type { AgentTool, ToolContext, ToolResult } from "../tool.js";
+import type { AgentTool } from "../tool.js";
 import { resolveInsideWorkspace, toDisplayPath } from "./path.js";
+import { errorResult, optionalInteger, parseArgs, requireString } from "./input.js";
+import { listFilesTool, searchFilesTool } from "./search.js";
+import { checkFileFreshness, createReadStateEntry, setReadState } from "../read-state.js";
 
 /**
- * 内置工具：read / write / edit / glob / grep / bash。
+ * 文件读写工具：Read / Write / Edit。
  *
- * 输入字段名对齐 ZCode（`file_path`、`old_string`、`new_string`、`replace_all`、
- * `offset`、`limit`），因为模型对这套字段名有大量既有训练分布，
- * 改名只会降低工具调用成功率。
+ * 命名与输入字段**逐字对齐 ZCode**（`tool/handlers/*.ts` 与
+ * `contracts/src/tools/*.ts`）：
+ *
+ * - 工具名首字母大写：`Read` / `Write` / `Edit`。
+ *   曾经写成小写，模型对这套名字的训练分布与 ZCode 不一致，
+ *   UI 上也无法与 ZCode 的工具行一一对应。
+ * - Read：`file_path` / `offset` / `limit`，offset 是**行号**（1 起），
+ *   输出 `行号\t内容`，截断时附分页提示。
+ * - Write/Edit 受 `read-state` 约束：已存在的文件必须先完整 Read。
+ *
+ * 搜索类工具（Glob/Grep）在 `search.ts`，共用同一套入参辅助。
  */
 
 const MAX_READ_BYTES = 256 * 1024;
-const DEFAULT_READ_LINES = 2000;
+const DEFAULT_READ_LINES = 2_000;
 
 export const readFileTool: AgentTool = {
-  name: "read",
+  name: "Read",
   description:
     "Read a file from the workspace. Returns numbered lines. Use offset/limit for large files.",
   sideEffect: "read",
+  needsApproval: false,
   inputSchema: {
     type: "object",
     properties: {
@@ -28,12 +40,14 @@ export const readFileTool: AgentTool = {
       offset: {
         type: "integer",
         minimum: 0,
-        description: "Zero-based line offset to start reading from",
+        description:
+          "The line number to start reading from. Only provide if the file is too large to read at once.",
       },
       limit: {
         type: "integer",
         minimum: 1,
-        description: "Maximum number of lines to read",
+        description:
+          "The number of lines to read. Only provide if the file is too large to read at once.",
       },
     },
     required: ["file_path"],
@@ -50,31 +64,74 @@ export const readFileTool: AgentTool = {
     if (stats.isDirectory()) {
       return errorResult("Path is a directory, not a file");
     }
-    if (stats.size > MAX_READ_BYTES) {
-      return errorResult("File is too large to read in full; use offset and limit");
+
+    const requestedOffset = optionalInteger(input, "offset") ?? 0;
+    const limit = optionalInteger(input, "limit") ?? DEFAULT_READ_LINES;
+    if (stats.size > MAX_READ_BYTES && input.offset === undefined && input.limit === undefined) {
+      // 照 ZCode：整文件过大时引导分页，而不是直接拒绝整个读取。
+      return errorResult(
+        "File content exceeds the maximum allowed size. Use offset and limit to read specific portions.",
+      );
     }
 
     const raw = await readFile(absolute, "utf8");
     const lines = raw.split("\n");
-    const offset = optionalInteger(input, "offset") ?? 0;
-    const limit = optionalInteger(input, "limit") ?? DEFAULT_READ_LINES;
-    const slice = lines.slice(offset, offset + limit);
+    // ZCode 的 offset 是行号（1 起），0 与 1 都表示从头读。
+    // 曾经按 0 起解释，导致截断提示里的 "offset=下一页行号" 会多读一行。
+    const startLine = requestedOffset <= 1 ? 1 : requestedOffset;
+    const slice = lines.slice(startLine - 1, startLine - 1 + limit);
 
-    // 行号从 1 开始、按 offset 偏移：模型需要真实行号才能随后做精确编辑。
+    if (raw.length === 0) {
+      setReadState(
+        context.readFileState,
+        createReadStateEntry({
+          path: absolute,
+          mtimeMs: stats.mtimeMs,
+          sizeBytes: stats.size,
+          isPartialView: false,
+        }),
+      );
+      return { text: "<system-reminder>Warning: the file exists but the contents are empty.</system-reminder>" };
+    }
+
+    // 行号格式照 ZCode `addReadLineNumbers`：`${lineNumber}\t${line}`。
     const numbered = slice
-      .map((line, index) => String(offset + index + 1).padStart(6, " ") + ": " + line)
+      .map((line, index) => String(startLine + index) + "\t" + line)
       .join("\n");
 
-    const display = toDisplayPath(context.rootPath, absolute);
-    const header = lines.length > slice.length ? describeTruncation(lines.length, slice.length) : "";
-    return { text: [display, header, numbered].filter(Boolean).join("\n") };
+    const lastShown = startLine + slice.length - 1;
+    const banner =
+      lastShown < lines.length
+        ? formatTruncationBanner({
+            display: toDisplayPath(context.rootPath, absolute),
+            startLine,
+            lastShown,
+            totalLines: lines.length,
+            nextLimit: slice.length,
+          })
+        : "";
+
+    // 记录已读状态：Write/Edit 依赖它判断"是否读过、是否过期"。
+    // 只读了部分视图时标记 isPartialView —— 部分视图不足以支撑安全的整文件替换。
+    setReadState(
+      context.readFileState,
+      createReadStateEntry({
+        path: absolute,
+        mtimeMs: stats.mtimeMs,
+        sizeBytes: stats.size,
+        isPartialView: startLine > 1 || slice.length < lines.length,
+      }),
+    );
+
+    return { text: [banner, numbered].filter(Boolean).join("\n\n") };
   },
 };
 
 export const writeFileTool: AgentTool = {
-  name: "write",
+  name: "Write",
   description: "Create or overwrite a file in the workspace with the given content.",
   sideEffect: "write",
+  needsApproval: true,
   inputSchema: {
     type: "object",
     properties: {
@@ -96,18 +153,35 @@ export const writeFileTool: AgentTool = {
     });
     const content = requireString(input, "content", true);
 
-    const existed = await stat(absolute).then(
-      () => true,
-      () => false,
-    );
+    const existing = await stat(absolute).catch(() => null);
+    if (existing !== null) {
+      // 已存在的文件必须先完整读过：否则模型可能用几分钟前的认知覆盖
+      // 用户或 linter 刚刚做过的修改（ZCode 同款 read-before-write 约束）。
+      const freshness = checkFileFreshness(context.readFileState, absolute, {
+        mtimeMs: existing.mtimeMs,
+        sizeBytes: existing.size,
+      });
+      if (!freshness.ok) return errorResult(freshness.message);
+    }
+
     await writeFile(absolute, content, "utf8");
+    const written = await stat(absolute);
+    setReadState(
+      context.readFileState,
+      createReadStateEntry({
+        path: absolute,
+        mtimeMs: written.mtimeMs,
+        sizeBytes: written.size,
+        isPartialView: false,
+      }),
+    );
 
     const display = toDisplayPath(context.rootPath, absolute);
     const bytes = Buffer.byteLength(content, "utf8");
     return {
       text: JSON.stringify({
         filePath: display,
-        changeType: existed ? "update" : "create",
+        changeType: existing !== null ? "update" : "create",
         bytes,
       }),
     };
@@ -115,10 +189,11 @@ export const writeFileTool: AgentTool = {
 };
 
 export const editFileTool: AgentTool = {
-  name: "edit",
+  name: "Edit",
   description:
     "Replace an exact string in a file. old_string must match exactly and uniquely unless replace_all is set.",
   sideEffect: "write",
+  needsApproval: true,
   inputSchema: {
     type: "object",
     properties: {
@@ -143,6 +218,13 @@ export const editFileTool: AgentTool = {
     const newString = requireString(input, "new_string", true);
     const replaceAll = input.replace_all === true;
 
+    const stats = await stat(absolute);
+    const freshness = checkFileFreshness(context.readFileState, absolute, {
+      mtimeMs: stats.mtimeMs,
+      sizeBytes: stats.size,
+    });
+    if (!freshness.ok) return errorResult(freshness.message);
+
     const original = await readFile(absolute, "utf8");
     const occurrences = countOccurrences(original, oldString);
 
@@ -160,6 +242,16 @@ export const editFileTool: AgentTool = {
       ? original.split(oldString).join(newString)
       : original.replace(oldString, newString);
     await writeFile(absolute, updated, "utf8");
+    const written = await stat(absolute);
+    setReadState(
+      context.readFileState,
+      createReadStateEntry({
+        path: absolute,
+        mtimeMs: written.mtimeMs,
+        sizeBytes: written.size,
+        isPartialView: false,
+      }),
+    );
 
     return {
       text: JSON.stringify({
@@ -169,116 +261,6 @@ export const editFileTool: AgentTool = {
     };
   },
 };
-
-export const listFilesTool: AgentTool = {
-  name: "glob",
-  description: "List files in the workspace matching a glob pattern such as src/**/*.ts.",
-  sideEffect: "read",
-  inputSchema: {
-    type: "object",
-    properties: {
-      pattern: { type: "string", description: "Glob pattern relative to the workspace root" },
-      max_results: { type: "integer", minimum: 1, description: "Maximum number of paths to return" },
-    },
-    required: ["pattern"],
-    additionalProperties: false,
-  },
-  async invoke(args, context) {
-    const input = parseArgs(args);
-    const pattern = requireString(input, "pattern");
-    const limit = optionalInteger(input, "max_results") ?? 200;
-    const matches = await globWorkspace(context.rootPath, pattern, limit);
-    return { text: matches.length > 0 ? matches.join("\n") : "(no matches)" };
-  },
-};
-
-export const searchFilesTool: AgentTool = {
-  name: "grep",
-  description: "Search file contents in the workspace using a regular expression.",
-  sideEffect: "read",
-  inputSchema: {
-    type: "object",
-    properties: {
-      pattern: { type: "string", description: "Regular expression to search for" },
-      include: { type: "string", description: "Optional glob limiting which files are searched" },
-      max_results: { type: "integer", minimum: 1 },
-    },
-    required: ["pattern"],
-    additionalProperties: false,
-  },
-  async invoke(args, context) {
-    const input = parseArgs(args);
-    const source = requireString(input, "pattern");
-    const limit = optionalInteger(input, "max_results") ?? 100;
-
-    let regex: RegExp;
-    try {
-      regex = new RegExp(source);
-    } catch (error) {
-      return errorResult("Invalid regular expression: " + describeError(error));
-    }
-
-    const include = typeof input.include === "string" ? input.include : "**/*";
-    const files = await globWorkspace(context.rootPath, include, 2000);
-    const hits: string[] = [];
-
-    for (const relative of files) {
-      if (hits.length >= limit) break;
-      const absolute = resolveInsideWorkspace({ rootPath: context.rootPath, inputPath: relative });
-      const content = await readFile(absolute, "utf8").catch(() => null);
-      if (content === null) continue;
-
-      const lines = content.split("\n");
-      for (let index = 0; index < lines.length && hits.length < limit; index += 1) {
-        const line = lines[index] ?? "";
-        if (regex.test(line)) hits.push(relative + ":" + String(index + 1) + ": " + line.trim());
-      }
-    }
-
-    return { text: hits.length > 0 ? hits.join("\n") : "(no matches)" };
-  },
-};
-
-// ---------------------------------------------------------------------------
-// 辅助
-// ---------------------------------------------------------------------------
-
-function parseArgs(args: unknown): Record<string, unknown> {
-  if (typeof args !== "object" || args === null || Array.isArray(args)) {
-    throw new Error("Tool arguments must be a JSON object");
-  }
-  return args as Record<string, unknown>;
-}
-
-function requireString(
-  input: Record<string, unknown>,
-  key: string,
-  allowEmpty = false,
-): string {
-  const value = input[key];
-  if (typeof value !== "string") throw new Error("Missing required string field: " + key);
-  if (!allowEmpty && value.trim().length === 0) {
-    throw new Error("Field must not be empty: " + key);
-  }
-  return value;
-}
-
-function optionalInteger(input: Record<string, unknown>, key: string): number | undefined {
-  const value = input[key];
-  if (value === undefined || value === null) return undefined;
-  if (typeof value !== "number" || !Number.isInteger(value) || value < 0) {
-    throw new Error("Field must be a non-negative integer: " + key);
-  }
-  return value;
-}
-
-function errorResult(message: string): ToolResult {
-  return { text: message, isError: true };
-}
-
-function describeError(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
 
 function countOccurrences(haystack: string, needle: string): number {
   if (needle.length === 0) return 0;
@@ -291,81 +273,27 @@ function countOccurrences(haystack: string, needle: string): number {
   return count;
 }
 
-function describeTruncation(totalLines: number, returnedLines: number): string {
-  return "(showing " + String(returnedLines) + " of " + String(totalLines) + " lines)";
-}
-
-/**
- * 极简 glob：把模式编译成正则后在目录树中匹配。
- *
- * 不引第三方 glob 库的原因：内置工具需要可预测的行为与零额外依赖，
- * 而模型实际用到的模式基本是 `**\/*.ts`、`src/**\/*` 这类形态。
- * 需要更复杂的能力（ignore 文件、符号链接策略）时再替换为成熟实现。
- */
-async function globWorkspace(root: string, pattern: string, limit: number): Promise<string[]> {
-  const { readdir } = await import("node:fs/promises");
-  const matcher = compileGlob(pattern);
-  const results: string[] = [];
-
-  async function walk(relativeDir: string): Promise<void> {
-    if (results.length >= limit) return;
-    const absoluteDir = resolveInsideWorkspace({
-      rootPath: root,
-      inputPath: relativeDir === "" ? "." : relativeDir,
-    });
-    const entries = await readdir(absoluteDir, { withFileTypes: true }).catch(() => null);
-    if (entries === null) return;
-
-    for (const entry of entries) {
-      if (results.length >= limit) return;
-      if (entry.name === "node_modules" || entry.name === ".git") continue;
-
-      const relativePath = relativeDir === "" ? entry.name : relativeDir + "/" + entry.name;
-      if (entry.isDirectory()) {
-        await walk(relativePath);
-      } else if (matcher.test(relativePath)) {
-        results.push(relativePath);
-      }
-    }
-  }
-
-  await walk("");
-  return results;
-}
-
-function compileGlob(pattern: string): RegExp {
-  const normalized = pattern.replaceAll("\\", "/").replace(/^\.\//, "");
-  let source = "";
-  let index = 0;
-
-  while (index < normalized.length) {
-    const char = normalized[index]!;
-    if (char === "*") {
-      if (normalized[index + 1] === "*") {
-        // `**/` 匹配零或多级目录，`**` 单独出现匹配任意字符。
-        if (normalized[index + 2] === "/") {
-          source += "(?:.*/)?";
-          index += 3;
-          continue;
-        }
-        source += ".*";
-        index += 2;
-        continue;
-      }
-      source += "[^/]*";
-      index += 1;
-      continue;
-    }
-    if (char === "?") {
-      source += "[^/]";
-      index += 1;
-      continue;
-    }
-    source += char.replace(/[.+^${}()|[\]\\]/g, "\\$&");
-    index += 1;
-  }
-
-  return new RegExp("^" + source + "$");
+/** 截断提示照 ZCode `read-text.ts` 的分页措辞：模型据此能直接发起下一页读取。 */
+function formatTruncationBanner(input: {
+  display: string;
+  startLine: number;
+  lastShown: number;
+  totalLines: number;
+  nextLimit: number;
+}): string {
+  return [
+    "[Truncated: PARTIAL view — " + input.display + ": showing lines ",
+    String(input.startLine),
+    "-",
+    String(input.lastShown),
+    " of ",
+    String(input.totalLines),
+    " total. Call Read with offset=",
+    String(input.lastShown + 1),
+    " limit=",
+    String(input.nextLimit),
+    " for the next page.]",
+  ].join("");
 }
 
 export const builtinTools: AgentTool[] = [

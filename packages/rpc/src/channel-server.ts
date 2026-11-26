@@ -25,13 +25,21 @@ import { toDisposable, type IDisposable } from "./foundation.js";
  * 2. `registerChannel` 可以晚于调用到达（先挂起、注册后回放）。
  * 3. 事件走 `listen`，`Emitter` 的懒订阅才能真正生效。
  */
+/** 未知频道挂起的上限。照 ZCode `channelServer.ts` 的 `timeoutDelay = 1000`。 */
+const UNKNOWN_CHANNEL_TIMEOUT_MS = 1_000;
+
+interface DeferredRequest<TContext> {
+  timer: ReturnType<typeof setTimeout>;
+  resume(channel: IServerChannel<TContext>): void;
+}
+
 export class ChannelServer<TContext = string> implements IChannelServer<TContext>, IDisposable {
   private readonly peer: RpcPeer;
   private readonly ctx: TContext;
   private readonly channels = new Map<string, IServerChannel<TContext>>();
   private readonly subscriptions = new Map<string, IDisposable>();
   /** 频道尚未注册时挂起的调用，按频道名分组；注册后回放。 */
-  private readonly deferred = new Map<string, Array<(channel: IServerChannel<TContext>) => void>>();
+  private readonly deferred = new Map<string, Array<DeferredRequest<TContext>>>();
   private disposed = false;
 
   constructor(peer: RpcPeer, ctx: TContext) {
@@ -50,19 +58,13 @@ export class ChannelServer<TContext = string> implements IChannelServer<TContext
   }
 
   registerChannel(channelName: string, channel: IServerChannel<TContext>): void {
-    if (this.channels.has(channelName)) {
-      throw new Error("RPC channel already registered: " + channelName);
-    }
+    // 照 ZCode：重复注册直接覆盖，不抛错。
+    // Vela 曾经抛错 —— 那是自造策略：HMR、重新挂载、测试重建 collection
+    // 都会因为"频道已存在"而把 Host 启动打断，而覆盖的语义是明确的。
     this.channels.set(channelName, channel);
-
-    // ZCode 的 collectPendingRequest/flushPendingRequests 同一个目的：
-    // 频道可能在客户端已发出请求之后才注册。这里回放挂起的调用，
-    // 避免"注册晚一步就永久 method not found"。
-    const waiters = this.deferred.get(channelName);
-    if (waiters) {
-      this.deferred.delete(channelName);
-      for (const resume of waiters) resume(channel);
-    }
+    // 异步回放：注册期间可能还有后续初始化，立即回放会让新频道在
+    // 自身构造完成前收到调用（ZCode 同样用 setTimeout 0）。
+    setTimeout(() => this.flushDeferred(channelName), 0);
   }
 
   has(channelName: string): boolean {
@@ -76,34 +78,42 @@ export class ChannelServer<TContext = string> implements IChannelServer<TContext
       subscription.dispose();
     }
     this.subscriptions.clear();
+    for (const waiters of this.deferred.values()) {
+      for (const waiter of waiters) {
+        clearTimeout(waiter.timer);
+      }
+    }
     this.deferred.clear();
   }
 
-  private handleCall(request: CallRequest, signal: AbortSignal): Promise<unknown> {
+  private async handleCall(request: CallRequest, signal: AbortSignal): Promise<unknown> {
+    if (this.disposed) throw new Error("RPC channel server is disposed");
+
     const channel = this.channels.get(request.channel);
     if (channel) {
       return channel.call(this.ctx, request.command, request.arg, toToken(signal));
     }
 
-    // 未知频道不是"方法不存在"，而是"频道还没注册"。挂起请求本身，
-    // 不返回占位错误，也不发明兜底超时——超时策略属于调用方。
-    return new Promise<unknown>((resolve, reject) => {
-      const pending = this.deferred.get(request.channel) ?? [];
-      pending.push((registered: IServerChannel<TContext>) => {
-        registered
-          .call(this.ctx, request.command, request.arg, toToken(signal))
-          .then(resolve, reject);
-      });
-      this.deferred.set(request.channel, pending);
-    });
+    // 未知频道不是"方法不存在"，而是"频道还没注册"：挂起并在注册后回放。
+    // 必须有超时 —— 否则频道永远不会注册时，调用方的 Promise 永久悬挂。
+    return this.defer(request.channel, (registered) =>
+      registered.call(this.ctx, request.command, request.arg, toToken(signal)),
+    );
   }
 
-  private handleListen(request: ListenRequest): { subscriptionId: string } {
-    const channel = this.channels.get(request.channel);
-    if (!channel) {
-      throw new Error("RPC channel not registered: " + request.channel);
-    }
+  private async handleListen(request: ListenRequest): Promise<{ subscriptionId: string }> {
+    if (this.disposed) throw new Error("RPC channel server is disposed");
 
+    const channel = this.channels.get(request.channel);
+    if (channel) return this.subscriptionFor(channel, request);
+
+    return this.defer(request.channel, (registered) => this.subscriptionFor(registered, request));
+  }
+
+  private subscriptionFor(
+    channel: IServerChannel<TContext>,
+    request: ListenRequest,
+  ): { subscriptionId: string } {
     // 订阅 id 由客户端分配（照 ZCode 的 lastRequestId 递增），服务端只回显。
     // 这样客户端可以先把 handler 挂上再发请求，不存在"回包先到、handler 还没建"的窗口。
     const { subscriptionId } = request;
@@ -117,12 +127,71 @@ export class ChannelServer<TContext = string> implements IChannelServer<TContext
   }
 
   private handleDispose(request: { subscriptionId: string }): { ok: true } {
+    if (this.disposed) throw new Error("RPC channel server is disposed");
+
     const subscription = this.subscriptions.get(request.subscriptionId);
     if (subscription) {
       subscription.dispose();
       this.subscriptions.delete(request.subscriptionId);
     }
     return { ok: true };
+  }
+
+  private defer<T>(
+    channelName: string,
+    run: (channel: IServerChannel<TContext>) => Promise<T> | T,
+  ): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.removeDeferred(channelName, timer);
+        reject(
+          new Error(
+            "Channel name '" +
+              channelName +
+              "' timed out after " +
+              String(UNKNOWN_CHANNEL_TIMEOUT_MS) +
+              "ms",
+          ),
+        );
+      }, UNKNOWN_CHANNEL_TIMEOUT_MS);
+
+      const waiter: DeferredRequest<TContext> = {
+        timer,
+        resume: (channel) => {
+          clearTimeout(timer);
+          // 频道的方法可能同步抛错；统一成 Promise 语义，避免在回放循环里中断。
+          Promise.resolve()
+            .then(() => run(channel))
+            .then(resolve, reject);
+        },
+      };
+
+      const waiters = this.deferred.get(channelName) ?? [];
+      waiters.push(waiter);
+      this.deferred.set(channelName, waiters);
+    });
+  }
+
+  private flushDeferred(channelName: string): void {
+    if (this.disposed) return;
+    const waiters = this.deferred.get(channelName);
+    if (!waiters) return;
+    this.deferred.delete(channelName);
+
+    const channel = this.channels.get(channelName);
+    if (!channel) return;
+    for (const waiter of waiters) {
+      clearTimeout(waiter.timer);
+      waiter.resume(channel);
+    }
+  }
+
+  private removeDeferred(channelName: string, timer: ReturnType<typeof setTimeout>): void {
+    const waiters = this.deferred.get(channelName);
+    if (!waiters) return;
+    const remaining = waiters.filter((waiter) => waiter.timer !== timer);
+    if (remaining.length === 0) this.deferred.delete(channelName);
+    else this.deferred.set(channelName, remaining);
   }
 }
 

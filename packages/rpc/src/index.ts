@@ -26,7 +26,8 @@ export {
   type IDisposable,
   toDisposable,
   DisposableStore,
-  type Event,
+  // Event 是 interface + namespace 合并：导出值之后 `Event.None` 等工具才可用。
+  Event,
   Emitter,
   Relay,
   EventMultiplexer,

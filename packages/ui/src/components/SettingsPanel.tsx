@@ -4,6 +4,7 @@ import type { ProviderView } from "@vela/shared";
 import { useVelaStore } from "../store/StoreProvider.js";
 import { Button } from "./ui/button.js";
 import { cn } from "../lib/cn.js";
+import { t } from "../i18n/messages.js";
 
 /**
  * 设置面板。
@@ -30,16 +31,17 @@ export function SettingsPanel({ onClose }: { onClose(): void }) {
         )}
       >
         <header className="flex flex-none items-center justify-between border-b border-[var(--color-border)] px-4 py-3">
-          <h2 className="text-ui-lg font-semibold text-[var(--color-foreground)]">Settings</h2>
-          <Button variant="ghost" size="icon" onClick={onClose} title="Close">
+          <h2 className="text-ui-lg font-semibold text-[var(--color-foreground)]">
+            {t("settings.title")}
+          </h2>
+          <Button variant="ghost" size="icon" onClick={onClose} title={t("common.close")}>
             <X className="size-4" strokeWidth={1.8} />
           </Button>
         </header>
 
         <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
-          <p className="mb-3 text-ui-sm leading-relaxed text-[var(--color-foreground-muted)]">
-            API keys are encrypted before they are written to disk and never leave this machine
-            except in requests to the provider you configure.
+          <p className="mb-3 text-ui-sm leading-relaxed text-[var(--color-foreground-subtle)]">
+            {t("vela.settings.description")}
           </p>
 
           <div className="flex flex-col gap-2">
@@ -58,11 +60,14 @@ export function SettingsPanel({ onClose }: { onClose(): void }) {
         </div>
 
         <footer className="flex flex-none items-center justify-between border-t border-[var(--color-border)] px-4 py-2.5">
-          <span className="text-ui-xs text-[var(--color-foreground-faint)]">
-            {providers.filter((entry) => entry.hasApiKey).length} of {providers.length} configured
+          <span className="text-ui-xs text-[var(--color-foreground-subtlest)]">
+            {t("vela.settings.configuredCount", {
+              configured: providers.filter((entry) => entry.hasApiKey).length,
+              total: providers.length,
+            })}
           </span>
           <Button variant="secondary" size="sm" onClick={() => void loadProviders()}>
-            Refresh
+            {t("vela.settings.refresh")}
           </Button>
         </footer>
       </div>
@@ -124,35 +129,37 @@ function ProviderRow({
         <span className="text-ui-base font-medium text-[var(--color-foreground)]">
           {provider.name}
         </span>
-        <span className="font-mono text-ui-xs text-[var(--color-foreground-faint)]">
+        <span className="font-mono text-ui-xs text-[var(--color-foreground-subtlest)]">
           {provider.kind}
         </span>
         {provider.hasApiKey ? (
           <span className="flex items-center gap-1 text-ui-xs text-[var(--color-success)]">
             <Check className="size-2.5" strokeWidth={3} />
-            configured
+            {t("vela.settings.configured")}
           </span>
         ) : (
-          <span className="text-ui-xs text-[var(--color-warning)]">needs key</span>
+          <span className="text-ui-xs text-[var(--color-warning)]">
+            {t("vela.settings.needsKey")}
+          </span>
         )}
         <div className="flex-1" />
         {!editing ? (
           <Button variant="ghost" size="xs" onClick={onEdit}>
-            {provider.hasApiKey ? "Edit" : "Configure"}
+            {provider.hasApiKey ? t("common.edit") : t("vela.settings.configure")}
           </Button>
         ) : null}
       </div>
 
       {editing ? (
         <div className="flex flex-col gap-2 border-t border-[var(--color-border)] px-2.5 py-2">
-          <Field label="Display name">
+          <Field label={t("vela.settings.displayName")}>
             <input
               value={name}
               onChange={(event) => setName(event.target.value)}
               className={inputClass}
             />
           </Field>
-          <Field label="Base URL">
+          <Field label={t("vela.settings.baseUrl")}>
             <input
               value={baseUrl}
               onChange={(event) => setBaseUrl(event.target.value)}
@@ -164,13 +171,15 @@ function ProviderRow({
               className={inputClass}
             />
           </Field>
-          <Field label="API key">
+          <Field label={t("vela.settings.apiKey")}>
             <input
               value={apiKey}
               onChange={(event) => setApiKey(event.target.value)}
               type="password"
               autoComplete="off"
-              placeholder={provider.hasApiKey ? "Leave blank to keep the current key" : "sk-..."}
+              placeholder={
+                provider.hasApiKey ? t("vela.settings.keepKeyHint") : "sk-..."
+              }
               className={inputClass}
             />
           </Field>
@@ -179,10 +188,10 @@ function ProviderRow({
           ) : null}
           <div className="flex justify-end gap-1.5 pt-1">
             <Button variant="ghost" size="sm" onClick={onCancel} disabled={saving}>
-              Cancel
+              {t("common.cancel")}
             </Button>
             <Button variant="primary" size="sm" onClick={() => void save()} disabled={saving}>
-              {saving ? "Saving…" : "Save"}
+              {saving ? t("vela.settings.saving") : t("common.save")}
             </Button>
           </div>
         </div>
@@ -193,14 +202,14 @@ function ProviderRow({
 
 const inputClass = cn(
   "h-7 w-full rounded-md border border-[var(--color-input-border)] bg-[var(--color-input)] px-2",
-  "text-ui-sm text-[var(--color-foreground)] placeholder:text-[var(--color-foreground-faint)]",
-  "outline-none focus:border-[var(--color-input-border-focus)]",
+  "text-ui-sm text-[var(--color-foreground)] placeholder:text-[var(--color-foreground-subtlest)]",
+  "outline-none focus:border-[var(--color-input-border-focused)]",
 );
 
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <label className="flex flex-col gap-1">
-      <span className="text-ui-xs font-medium text-[var(--color-foreground-muted)]">{label}</span>
+      <span className="text-ui-xs font-medium text-[var(--color-foreground-subtle)]">{label}</span>
       {children}
     </label>
   );

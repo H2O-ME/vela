@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { pickChildProcessEnv } from "@vela/shared";
 import type { AgentTool } from "../tool.js";
 
 /**
@@ -18,10 +19,11 @@ const MAX_OUTPUT_BYTES = 1_000_000;
 const KILL_GRACE_MS = 2_000;
 
 export const bashTool: AgentTool = {
-  name: "bash",
+  name: "Bash",
   description:
     "Run a shell command in the workspace. Returns combined stdout and stderr. Requires user approval.",
   sideEffect: "execute",
+  needsApproval: true,
   inputSchema: {
     type: "object",
     properties: {
@@ -123,20 +125,16 @@ export const bashTool: AgentTool = {
 };
 
 /**
- * 子进程环境：剔除可能干扰的注入变量，保留 PATH 等必要项。
+ * 子进程环境：白名单继承（列表在 `@vela/shared`，与 MCP / runProcess 共用）。
  *
  * 不继承全部父进程环境的原因：Host 进程里可能存在仅内部使用的令牌类变量，
  * 让任意命令都能读到它们等于绕过权限系统。
  */
 function buildEnv(): NodeJS.ProcessEnv {
-  const allowed = ["PATH", "PATHEXT", "SystemRoot", "windir", "TEMP", "TMP", "HOME", "USERPROFILE", "COMSPEC", "SHELL"];
-  const env: NodeJS.ProcessEnv = {};
-  for (const key of allowed) {
-    const value = process.env[key];
-    if (value !== undefined) env[key] = value;
-  }
-  return env;
-}function clampTimeout(value: unknown): number {
+  return pickChildProcessEnv(process.env);
+}
+
+function clampTimeout(value: unknown): number {
   if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) return DEFAULT_TIMEOUT_MS;
   return Math.min(Math.trunc(value), MAX_TIMEOUT_MS);
 }

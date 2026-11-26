@@ -1,5 +1,4 @@
 import { ChannelClient, RpcPeer, type Transport } from "@vela/rpc";
-import { permissionRequestSchema, type PermissionRequest } from "@vela/shared";
 import { ServiceAccess } from "#src/serviceAccess.js";
 
 /**
@@ -15,12 +14,15 @@ import { ServiceAccess } from "#src/serviceAccess.js";
  *
  * 与 ZCode 的差异只有传输：ZCode 用二进制通道，Vela 用 JSON-RPC 2.0
  * （见 `@vela/rpc` 的 `RpcVerbs`）。
+ *
+ * 权限提示**没有**反向请求通道：它是会话状态（`pendingInteractions`），
+ * 随快照与 `state.updated` 到达。一次性请求在重连后就丢了，而审批条
+ * 必须能从快照恢复。
  */
 export class VelaClient {
   private readonly peer: RpcPeer;
   private readonly channelClient: ChannelClient;
   private readonly access: ServiceAccess;
-  private readonly unsubscribers: Array<() => void> = [];
 
   constructor(transport: Transport) {
     this.peer = new RpcPeer(transport, {
@@ -37,28 +39,9 @@ export class VelaClient {
     return this.access;
   }
 
-  /**
-   * 反向请求：Host 请求用户裁决权限。
-   *
-   * 这是双向 RPC 的用途——不是"客户端只有一个 call 出口"，
-   * 而是两侧都可能发起请求。Host 侧对应 `peer.call("permission.request")`。
-   */
-  onPermissionRequest(handler: (request: PermissionRequest) => void): () => void {
-    return this.peer.onNotification("permission.request", (params) => {
-      // 坏帧不应该让整个订阅崩溃，因此解析失败只丢弃，不抛出。
-      const parsed = permissionRequestSchema.safeParse(params);
-      if (!parsed.success) return;
-      handler(parsed.data);
-    });
-  }
-
   dispose(): void {
-    for (const off of this.unsubscribers) off();
-    this.unsubscribers.length = 0;
     this.access.dispose();
     this.channelClient.dispose();
     this.peer.dispose();
   }
 }
-
-export type { PermissionRequest };

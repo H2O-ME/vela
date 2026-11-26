@@ -1,3 +1,4 @@
+import type { FileEntry, FileTextSlice } from "@vela/shared";
 import type { IFileService } from "#src/file/contract.js";
 import type { FileSystemService } from "#src/filesystem-service.js";
 
@@ -10,11 +11,20 @@ import type { FileSystemService } from "#src/filesystem-service.js";
 export class FileService implements IFileService {
   constructor(private readonly files: FileSystemService) {}
 
-  listDirectory(input: { rootPath: string; relativePath: string; depth: number }) {
-    return this.files.listDirectory(input);
+  readdir(input: {
+    rootPath: string;
+    relativePath: string;
+    includeHidden?: boolean;
+  }): Promise<FileEntry[]> {
+    return this.files.readdir(input);
   }
 
-  readText(input: { rootPath: string; relativePath: string }) {
-    return this.files.readText(input);
+  readTextFile(input: {
+    rootPath: string;
+    relativePath: string;
+    offset?: number;
+    length?: number;
+  }): Promise<FileTextSlice> {
+    return this.files.readTextFile(input);
   }
 }

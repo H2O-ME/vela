@@ -86,7 +86,10 @@ try {
 
   // 5. 会话创建
   const session = await sessionService.create({ projectId: project.id });
-  assert.equal(session.status, "idle");
+  // 阶段模型照 ZCode：新会话是 draft，不是旧的 idle。
+  assert.equal(session.phase, "draft");
+  assert.equal(session.sessionEnded, false);
+  assert.equal(session.titleSource, "default");
   assert.equal((await sessionService.list({ projectId: project.id })).length, 1);
   assert.deepEqual(await sessionService.rows({ sessionId: session.id }), []);
 
@@ -101,6 +104,15 @@ try {
   const snapshot = frames[0];
   assert.ok(snapshot, "snapshot frame must arrive");
   assert.equal(snapshot.payload.kind, "snapshot");
+  if (snapshot.payload.kind === "snapshot") {
+    // 快照 A 区/B 区的形状是协议契约：字段缺一，客户端就不得不猜。
+    assert.equal(snapshot.payload.protocolVersion, 1);
+    assert.equal(snapshot.payload.control.phase, "draft");
+    assert.equal(snapshot.payload.rows.totalCount, 0);
+    assert.equal(snapshot.payload.rows.firstRowId, null);
+    assert.deepEqual(snapshot.payload.pendingInteractions, []);
+    assert.ok(snapshot.payload.logEpoch.length > 0);
+  }
 
   // 7. 未配置模型时 send 必须同步失败，不能静默吞掉
   await assert.rejects(

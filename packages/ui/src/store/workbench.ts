@@ -4,12 +4,19 @@ import type {
   ConversationFrame,
   ConversationRow,
   DeltaOp,
-  PermissionRequest,
+  PendingInteraction,
+  PermissionUpdate,
   Project,
   ProviderView,
   Session,
+  SessionControl,
+  SessionMetaState,
+  SessionPermissionMode,
+  SessionUsageState,
 } from "@vela/shared";
+import { emptySessionUsage } from "@vela/shared";
 import type { ServiceAccess } from "@vela/client";
+import { t } from "../i18n/messages.js";
 
 /**
  * 工作台状态。
@@ -18,11 +25,37 @@ import type { ServiceAccess } from "@vela/client";
  * 只通过 service 发意图，然后等 store 被推送更新。
  * 这样"界面上看到的"与"服务端权威状态"不会分叉——分叉是这类应用最难查的 bug。
  *
+ * 投影形状照 ZCode `zcode-protocol-v4`：
+ * - 内容面是 `rows`（有界尾部窗口）+ `totalCount` / `firstRowId`；
+ * - 状态面是 `control` / `meta` / `usage` / `pendingInteractions`；
+ * - 两者都随 `state.updated` 键级整体替换，绝不深合并。
+ *
  * 为什么不用 TanStack Query：会话内容是长连接增量流（snapshot + delta），
- * 不是可缓存的请求/响应。用 query 缓存反而要额外做失效与合并逻辑，
- * 而这里 delta 的合并规则由协议本身定义，直接实现更简单也更准确。
- * Query 仍然适合 settings / provider 列表这类真正的请求/响应（见页面级 hook）。
+ * 不是可缓存的请求/响应。Query 仍然适合 settings / provider 列表这类真正的请求/响应。
  */
+
+/** 客户端投影切片：applyDelta 的输入与输出，便于纯函数测试。 */
+interface ProjectionState {
+  rows: ConversationRow[];
+  totalCount: number;
+  firstRowId: number | null;
+  control: SessionControl;
+  meta: SessionMetaState;
+  usage: SessionUsageState;
+  pendingInteractions: PendingInteraction[];
+  revision: number;
+}
+
+export const EMPTY_CONTROL: SessionControl = {
+  phase: "draft",
+  sessionEnded: false,
+  canStop: false,
+  stopState: "idle",
+  stopTargetKind: "unknown",
+  lastError: null,
+};
+
+const EMPTY_META: SessionMetaState = { title: "", titleSource: "default" };
 
 export interface WorkbenchState {
   // 连接
@@ -36,14 +69,19 @@ export interface WorkbenchState {
   activeProjectId: string | null;
   activeSessionId: string | null;
 
-  // 当前会话的投影
+  // 当前会话的投影（B 区）
   rows: ConversationRow[];
-  sessionStatus: string;
+  totalCount: number;
+  firstRowId: number | null;
+
+  // 当前会话的投影（A 区）
+  control: SessionControl;
+  meta: SessionMetaState;
+  usage: SessionUsageState;
+  pendingInteractions: PendingInteraction[];
+  revision: number;
   /** 已收到的最大 seq，用于检测 delta 断档。 */
   seq: number;
-
-  // 权限
-  pendingPermission: PermissionRequest | null;
 
   // UI
   composerText: string;
@@ -72,17 +110,26 @@ export interface WorkbenchActions {
   createSession(): Promise<void>;
   selectSession(sessionId: string): Promise<void>;
   removeSession(sessionId: string): Promise<void>;
+  /** 修改当前会话的模型 / 权限模式；服务端返回的会话整体替换本地条目。 */
+  patchActiveSession(patch: {
+    model?: { providerId: string; modelId: string };
+    permissionMode?: SessionPermissionMode;
+  }): Promise<void>;
 
   sendMessage(text: string): Promise<void>;
   cancelRun(): Promise<void>;
-  respondPermission(decision: "allow" | "allow_session" | "deny"): Promise<void>;
+  respondPermission(input: {
+    interactionId: string;
+    decision: "allow" | "deny";
+    /** "本会话始终允许"：裁决仍是 allow，规则由 Host 的 broker 记住。 */
+    sessionPermissionUpdates?: PermissionUpdate[];
+  }): Promise<void>;
 
   setComposerText(text: string): void;
   clearError(): void;
   setError(message: string): void;
 
   applyFrame(frame: ConversationFrame): void;
-  setPermissionRequest(request: PermissionRequest | null): void;
   /** 释放当前会话的事件订阅。由 StoreProvider 在卸载时调用。 */
   disposeSubscription(): void;
 }
@@ -128,10 +175,15 @@ export const useWorkbench = create<WorkbenchState & WorkbenchActions>((set, get)
   activeSessionId: null,
 
   rows: EMPTY_ROWS,
-  sessionStatus: "idle",
-  seq: 0,
+  totalCount: 0,
+  firstRowId: null,
 
-  pendingPermission: null,
+  control: EMPTY_CONTROL,
+  meta: EMPTY_META,
+  usage: emptySessionUsage(),
+  pendingInteractions: [],
+  revision: 0,
+  seq: 0,
 
   composerText: "",
   errorMessage: null,
@@ -224,7 +276,7 @@ export const useWorkbench = create<WorkbenchState & WorkbenchActions>((set, get)
       : null;
 
     if (model && !model.modelId) {
-      set({ errorMessage: "The selected provider has no models configured." });
+      set({ errorMessage: t("vela.providerNoModels") });
       return;
     }
 
@@ -238,8 +290,7 @@ export const useWorkbench = create<WorkbenchState & WorkbenchActions>((set, get)
 
       if (!model) {
         set({
-          errorMessage:
-            "No provider has an API key yet. Add one in Settings before sending a message.",
+          errorMessage: t("vela.providerNoApiKey"),
         });
       }
     } catch (error) {
@@ -257,9 +308,14 @@ export const useWorkbench = create<WorkbenchState & WorkbenchActions>((set, get)
     set({
       activeSessionId: sessionId,
       rows: EMPTY_ROWS,
+      totalCount: 0,
+      firstRowId: null,
+      control: EMPTY_CONTROL,
+      meta: EMPTY_META,
+      usage: emptySessionUsage(),
+      pendingInteractions: [],
+      revision: 0,
       seq: 0,
-      sessionStatus: "idle",
-      pendingPermission: null,
     });
 
     subscribeToSession(services, sessionId);
@@ -271,6 +327,21 @@ export const useWorkbench = create<WorkbenchState & WorkbenchActions>((set, get)
     await services.sessionService.remove({ sessionId });
     const projectId = get().activeProjectId;
     if (projectId) await get().loadSessions(projectId);
+  },
+
+  async patchActiveSession(patch) {
+    const services = requireServices();
+    const sessionId = get().activeSessionId;
+    if (!sessionId) return;
+    try {
+      const session = await services.sessionService.patch({ sessionId, ...patch });
+      // 用服务端返回的会话整体替换，避免本地拼出一个与库里不一致的对象。
+      set((state) => ({
+        sessions: state.sessions.map((entry) => (entry.id === sessionId ? session : entry)),
+      }));
+    } catch (error) {
+      set({ errorMessage: describe(error) });
+    }
   },
 
   async sendMessage(text) {
@@ -293,22 +364,26 @@ export const useWorkbench = create<WorkbenchState & WorkbenchActions>((set, get)
     await services.agentService.cancel({ sessionId }).catch(() => undefined);
   },
 
-  async respondPermission(decision) {
+  async respondPermission(input) {
     const services = requireServices();
-    const request = get().pendingPermission;
     const sessionId = get().activeSessionId;
-    if (!request || !sessionId) return;
+    if (!sessionId) return;
 
-    set({ pendingPermission: null });
     await services.agentService
-      .respondPermission({ sessionId, requestId: request.requestId, decision })
+      .respondPermission({
+        sessionId,
+        interactionId: input.interactionId,
+        decision: input.decision,
+        ...(input.sessionPermissionUpdates
+          ? { sessionPermissionUpdates: input.sessionPermissionUpdates }
+          : {}),
+      })
       .catch((error: unknown) => set({ errorMessage: describe(error) }));
   },
 
   setComposerText: (text) => set({ composerText: text }),
   clearError: () => set({ errorMessage: null }),
   setError: (message) => set({ errorMessage: message }),
-  setPermissionRequest: (request) => set({ pendingPermission: request }),
 
   /**
    * 应用一帧增量。
@@ -321,10 +396,17 @@ export const useWorkbench = create<WorkbenchState & WorkbenchActions>((set, get)
     const state = get();
 
     if (frame.payload.kind === "snapshot") {
+      const snapshot = frame.payload;
       set({
-        rows: frame.payload.rows,
+        rows: snapshot.rows.window,
+        totalCount: snapshot.rows.totalCount,
+        firstRowId: snapshot.rows.firstRowId,
+        control: snapshot.control,
+        meta: snapshot.meta,
+        usage: snapshot.usage,
+        pendingInteractions: snapshot.pendingInteractions,
+        revision: snapshot.revision,
         seq: frame.toSeq,
-        sessionStatus: frame.payload.status,
       });
       return;
     }
@@ -334,23 +416,40 @@ export const useWorkbench = create<WorkbenchState & WorkbenchActions>((set, get)
       return;
     }
 
-    let rows = state.rows;
-    let status = state.sessionStatus;
-
+    let next: ProjectionState = {
+      rows: state.rows,
+      totalCount: state.totalCount,
+      firstRowId: state.firstRowId,
+      control: state.control,
+      meta: state.meta,
+      usage: state.usage,
+      pendingInteractions: state.pendingInteractions,
+      revision: state.revision,
+    };
     for (const delta of frame.payload.deltas) {
-      const applied = applyDelta(rows, delta, status);
-      rows = applied.rows;
-      status = applied.status;
+      next = applyDelta(next, delta);
     }
 
-    set({ rows, seq: frame.toSeq, sessionStatus: status });
+    set({ ...next, seq: frame.toSeq });
   },
 
   disposeSubscription() {
     subscription?.dispose();
     subscription = null;
+    // 递增代际：重连/切会话后，旧订阅仍在途的帧必须被丢弃。
+    subscriptionGeneration += 1;
   },
 }));
+
+/**
+ * 订阅代际。
+ *
+ * Host 的帧里没有可用的"这是第几次订阅"标识（subscriptionId 目前等于 sessionId），
+ * 而 `dispose` 是异步 RPC：切会话后旧订阅仍可能推来一帧。代际在客户端闭环解决
+ * —— 旧代际的回调直接丢弃，绝不把 A 会话的行写进 B 会话。
+ */
+let subscriptionGeneration = 0;
+let resyncInFlight = false;
 
 /**
  * 建立某个会话的事件订阅。
@@ -361,60 +460,123 @@ export const useWorkbench = create<WorkbenchState & WorkbenchActions>((set, get)
  */
 function subscribeToSession(services: ServiceAccess, sessionId: string): void {
   const event = services.agentService.onDynamicSessionEvent({ sessionId });
-  subscription = event((frame) => useWorkbench.getState().applyFrame(frame));
+  const generation = ++subscriptionGeneration;
+  subscription = event((frame) => {
+    if (generation !== subscriptionGeneration) return;
+    useWorkbench.getState().applyFrame(frame);
+  });
 }
 
 /**
  * 重新订阅以拿新快照（seq 断档时）。
  *
  * 先解旧订阅：否则旧订阅继续推送，与新的快照互相覆盖。
+ * 同一时刻只允许一个 resync：两帧 gap 连续到达时，两个并发订阅
+ * 只有最后一个句柄被保留，前一个会泄漏并重复推送。
  */
 async function resync(): Promise<void> {
-  const state = useWorkbench.getState();
-  const sessionId = state.activeSessionId;
-  if (!sessionId) return;
+  if (resyncInFlight) return;
+  resyncInFlight = true;
+  try {
+    const state = useWorkbench.getState();
+    const sessionId = state.activeSessionId;
+    if (!sessionId) return;
 
-  state.disposeSubscription();
-  subscribeToSession(requireServices(), sessionId);
+    state.disposeSubscription();
+    subscribeToSession(requireServices(), sessionId);
+  } finally {
+    resyncInFlight = false;
+  }
 }
 
-function applyDelta(
-  rows: ConversationRow[],
-  delta: DeltaOp,
-  status: string,
-): { rows: ConversationRow[]; status: string } {
+/**
+ * 纯函数：应用单条 delta。
+ *
+ * 语义是 ZCode `zcode-protocol-v4/apply.ts` 的宿主化改写，不得引入额外分支：
+ * - 未加载 rowId 的 upsert/delta 是 no-op（不"复活"被逐出的行）；
+ * - `row.removed` 删除 fromRowId 及之后的全部行；
+ * - `state.updated` 键级整体替换，绝不深合并。
+ */
+export function applyDelta(state: ProjectionState, delta: DeltaOp): ProjectionState {
   switch (delta.op) {
     case "row.appended": {
-      const row = delta.row;
       // 去重：重连后可能收到重叠帧，重复 append 会让同一行出现两次。
-      if (rows.some((entry) => entry.rowId === row.rowId)) return { rows, status };
-      return { rows: [...rows, row], status };
+      if (state.rows.some((entry) => entry.rowId === delta.row.rowId)) return state;
+      return {
+        ...state,
+        rows: [...state.rows, delta.row],
+        totalCount: state.totalCount + 1,
+        firstRowId: state.firstRowId ?? delta.row.rowId,
+      };
     }
     case "row.upserted": {
-      const row = delta.row;
-      const index = rows.findIndex((entry) => entry.rowId === row.rowId);
-      if (index === -1) return { rows: [...rows, row], status };
-      const next = [...rows];
-      next[index] = row;
-      return { rows: next, status };
+      const index = state.rows.findLastIndex((entry) => entry.rowId === delta.row.rowId);
+      if (index === -1) return state;
+      const rows = [...state.rows];
+      rows[index] = delta.row;
+      return { ...state, rows };
     }
     case "row.delta": {
-      const index = rows.findIndex((entry) => entry.rowId === delta.rowId);
-      if (index === -1) return { rows, status };
-      const target = rows[index];
-      if (!target || (target.kind !== "assistantText" && target.kind !== "reasoning")) {
-        return { rows, status };
-      }
-      const next = [...rows];
-      next[index] = { ...target, text: target.text + delta.append };
-      return { rows: next, status };
+      const index = state.rows.findLastIndex((entry) => entry.rowId === delta.rowId);
+      const target = index === -1 ? undefined : state.rows[index];
+      if (target === undefined) return state;
+      const rows = [...state.rows];
+      rows[index] = appendToRow(target, delta.path, delta.append);
+      return { ...state, rows };
     }
-    case "row.removed":
-      return { rows: rows.filter((entry) => entry.rowId !== delta.rowId), status };
-    case "session.status":
-      return { rows, status: delta.status };
-    case "session.title":
-      return { rows, status };
+    case "row.removed": {
+      const rows = state.rows.filter((entry) => entry.rowId < delta.fromRowId);
+      const removed = state.rows.length - rows.length;
+      const removesEntireActiveBranch =
+        state.firstRowId !== null && delta.fromRowId <= state.firstRowId;
+      return {
+        ...state,
+        rows,
+        totalCount: removesEntireActiveBranch
+          ? 0
+          : Math.max(0, state.totalCount - removed),
+        firstRowId: removesEntireActiveBranch ? null : state.firstRowId,
+      };
+    }
+    case "state.updated": {
+      const patch = delta.patch;
+      return {
+        ...state,
+        control: patch.control ?? state.control,
+        meta: patch.meta ?? state.meta,
+        usage: patch.usage ?? state.usage,
+        pendingInteractions: patch.pendingInteractions ?? state.pendingInteractions,
+        revision: patch.revision ?? state.revision,
+      };
+    }
+  }
+}
+
+/** 流式追加：路径不存在或行类型不匹配时 no-op（协议保证不会发生）。 */
+function appendToRow(
+  row: ConversationRow,
+  path: "text" | "inputText" | "output.text" | "summaryText",
+  append: string,
+): ConversationRow {
+  switch (path) {
+    case "text":
+      if (row.kind === "assistantText" || row.kind === "reasoning") {
+        return { ...row, text: row.text + append };
+      }
+      return row;
+    case "inputText":
+      if (row.kind === "toolCall") {
+        return { ...row, inputText: row.inputText + append };
+      }
+      return row;
+    case "output.text":
+      if (row.kind === "toolCall" && row.output) {
+        return { ...row, output: { ...row.output, text: row.output.text + append } };
+      }
+      return row;
+    case "summaryText":
+      // subagent 行（ZCode 的 summaryText 宿主）尚未实现。
+      return row;
   }
 }
 

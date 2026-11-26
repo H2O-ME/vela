@@ -2,6 +2,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { VelaClient } from "@vela/client";
 import { createMessagePortTransport } from "@vela/rpc";
+import { PlatformChannels } from "@vela/shared/channels";
 import { App } from "@vela/ui";
 import "@vela/ui/styles.css";
 
@@ -23,22 +24,28 @@ if (!container) throw new Error("Root container missing");
 const root = createRoot(container);
 root.render(
   <StrictMode>
-    <BootScreen message="Starting Vela…" />
+    <BootScreen message="正在启动 Vela…" />
   </StrictMode>,
 );
 
 void boot();
 
 async function boot(): Promise<void> {
+  // 平台标记必须在首帧前落到 <html>：工作区面板圆角/外沿留白按平台切换
+  // （Windows 6px，macOS/Linux 12px），晚一帧会出现圆角跳变。
+  const platform = window.vela?.platform ?? "web";
+  document.documentElement.classList.add(`platform-${platform}`, "platform-desktop");
+
   await applyTheme();
 
   let port: MessagePort;
   try {
-    port = await waitForServicePort(10_000);
+    // Host 要完成 DB 迁移与 MCP 连接才投递端口；30s 与主进程的 ready 超时一致。
+    port = await waitForServicePort(30_000);
   } catch {
     root.render(
       <StrictMode>
-        <BootScreen message="Could not connect to the Vela host process. Please restart the app." />
+        <BootScreen message="无法连接 Vela 后台进程，请重启应用。" />
       </StrictMode>,
     );
     return;
@@ -51,7 +58,7 @@ async function boot(): Promise<void> {
   window.velaHostEvents?.onExited(() => {
     root.render(
       <StrictMode>
-        <BootScreen message="The agent host stopped unexpectedly. Please restart Vela." />
+        <BootScreen message="Agent 后台进程意外退出，请重启 Vela。" />
       </StrictMode>,
     );
   });
@@ -77,8 +84,11 @@ function waitForServicePort(timeoutMs: number): Promise<MessagePort> {
     }, timeoutMs);
 
     const onMessage = (event: MessageEvent): void => {
-      // 主进程用 `webContents.postMessage('vela:service-port', null, [port2])` 投递，
-      // port 出现在 event.ports 而不是 event.data 里。
+      // 只接受**本窗口**投递、且带约定标记的消息。
+      // 之前接受任意 message 事件里的第一个 port：任意 frame / opener
+      // 都能抢先投递自己的端口，冒充 Host 回应所有 RPC。
+      if (event.source !== window) return;
+      if (event.data !== PlatformChannels.ServicePort) return;
       const port = event.ports[0];
       if (!port) return;
       clearTimeout(timer);
@@ -87,6 +97,9 @@ function waitForServicePort(timeoutMs: number): Promise<MessagePort> {
     };
 
     window.addEventListener("message", onMessage);
+    // 通知 preload 监听已就绪：端口可能早已到达并被 preload 缓冲，
+    // 不发这个信号就只能等 30s 超时。
+    window.postMessage(PlatformChannels.ServicePortReady, "*");
   });
 }
 

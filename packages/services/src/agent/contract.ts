@@ -1,5 +1,5 @@
 import { ServiceChannels } from "@vela/shared";
-import type { ConversationFrame, PermissionDecision } from "@vela/shared";
+import type { ConversationFrame, PermissionDecision, PermissionUpdate } from "@vela/shared";
 import type { Event } from "@vela/rpc";
 import { createServiceDescriptor } from "../descriptors.js";
 
@@ -44,8 +44,18 @@ export interface IAgentService {
   cancel(input: { sessionId: string }): Promise<{ ok: true }>;
   respondPermission(input: {
     sessionId: string;
-    requestId: string;
+    /**
+     * 挂起交互 id（= 快照 `pendingInteractions[].interactionId`）。
+     * 权限请求不再走 Host → renderer 的一次性 RPC 请求，因此客户端是从状态里
+     * 拿到这个 id，而不是从请求回调里。
+     */
+    interactionId: string;
     decision: PermissionDecision;
+    /**
+     * 会话级规则更新（例如"本会话始终允许 Write"）。
+     * 形状照 ZCode `PermissionUpdate`；当前只消费 `behavior: "allow"`。
+     */
+    sessionPermissionUpdates?: PermissionUpdate[];
   }): Promise<{ ok: true }>;
 }
 

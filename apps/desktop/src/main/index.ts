@@ -1,5 +1,6 @@
 import { app, BrowserWindow, dialog, ipcMain, nativeTheme, shell } from "electron";
 import { join } from "node:path";
+import { PlatformChannels } from "@vela/shared/channels";
 
 /**
  * Electron 主进程。
@@ -25,30 +26,35 @@ function createMainWindow(): BrowserWindow {
     minWidth: 720,
     minHeight: 480,
     show: false,
-    backgroundColor: nativeTheme.shouldUseDarkColors ? "#131313" : "#f8f8f8",
+    backgroundColor: nativeTheme.shouldUseDarkColors ? "#262626" : "#e5e5e5",
     // 无边框 + 自绘标题区：与 ZCode 的桌面外观一致，也让侧边栏能延伸到窗口顶部。
+    // Windows/Linux 不再使用原生 titleBarOverlay：窗控由 renderer 按 ZCode 的
+    // Side Header / WorkspaceHeader 布局自绘，避免系统按钮浮在 Files 标签栏上。
     titleBarStyle: process.platform === "darwin" ? "hiddenInset" : "hidden",
-    ...(process.platform !== "darwin"
-      ? {
-          titleBarOverlay: {
-            color: nativeTheme.shouldUseDarkColors ? "#131313" : "#f8f8f8",
-            symbolColor: nativeTheme.shouldUseDarkColors ? "#ececec" : "#171717",
-            height: 44,
-          },
-        }
-      : {}),
     webPreferences: {
       preload: join(__dirname, "../preload/index.cjs"),
-      // 三件套必须保持：隔离上下文、禁用 node 集成、开启沙箱。
+      // 安全三件套全部开启：隔离上下文、禁用 node 集成、启用沙箱。
       // 任何一项放宽都会让 renderer 里的第三方代码（含模型输出渲染）获得原生权限。
+      // 沙箱下的 preload 仍可使用 `electron` 的 contextBridge / ipcRenderer
+      // 与只读的 `process.platform`，因此不需要关掉它。
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: false, // preload 需要 electron 模块；仍由 contextIsolation 隔离。
+      sandbox: true,
       webSecurity: true,
     },
   });
 
   window.once("ready-to-show", () => window.show());
+
+  // 自绘窗控需要知道最大化状态才能切换图标；跟随窗口事件推送。
+  const sendWindowState = (): void => {
+    if (window.isDestroyed()) return;
+    window.webContents.send(PlatformChannels.WindowStateChanged, {
+      maximized: window.isMaximized(),
+    });
+  };
+  window.on("maximize", sendWindowState);
+  window.on("unmaximize", sendWindowState);
 
   // 所有外链一律交给系统浏览器：应用内导航会让 renderer 脱离我们控制的安全上下文。
   window.webContents.setWindowOpenHandler(({ url }) => {
@@ -57,12 +63,10 @@ function createMainWindow(): BrowserWindow {
   });
 
   window.webContents.on("will-navigate", (event, url) => {
-    const devUrl = process.env.ELECTRON_RENDERER_URL;
-    const allowed = devUrl ? url.startsWith(devUrl) : url.startsWith("file://");
-    if (!allowed) {
-      event.preventDefault();
-      void shell.openExternal(url);
-    }
+    if (isAllowedNavigation(url, process.env.ELECTRON_RENDERER_URL)) return;
+    event.preventDefault();
+    // 只把 http(s) 交给系统浏览器；file: / 自定义 scheme 一律丢弃。
+    if (url.startsWith("https://") || url.startsWith("http://")) void shell.openExternal(url);
   });
 
   const devUrl = process.env.ELECTRON_RENDERER_URL;
@@ -77,6 +81,23 @@ function createMainWindow(): BrowserWindow {
   });
 
   return window;
+}
+
+/**
+ * 允许的应用内导航。
+ *
+ * 不能用 `url.startsWith(devUrl)`：`http://localhost:5173.evil.com`
+ * 也会通过前缀检查。按 origin 精确比较，再要求 pathname 在 dev 根路径下。
+ */
+function isAllowedNavigation(url: string, devUrl: string | undefined): boolean {
+  if (!devUrl) return url.startsWith("file://");
+  try {
+    const target = new URL(url);
+    const dev = new URL(devUrl);
+    return target.origin === dev.origin && target.pathname.startsWith(dev.pathname);
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -102,11 +123,21 @@ if (!app.requestSingleInstanceLock()) {
     // out/main/chunks/，基于 __dirname 拼出的路径会指向 chunks/host.js，
     // 而真实产物是 out/main/host.js。
     const { startHostProcess } = await import("./host-process.js");
-    await startHostProcess(mainWindow, {
-      hostEntryPath: join(app.getAppPath(), "out", "main", "host.js"),
-      userDataDir: app.getPath("userData"),
-      version: app.getVersion(),
-    });
+    try {
+      await startHostProcess(mainWindow, {
+        hostEntryPath: join(app.getAppPath(), "out", "main", "host.js"),
+        userDataDir: app.getPath("userData"),
+        version: app.getVersion(),
+      });
+    } catch (error) {
+      // 启动失败必须让用户看到明确原因，而不是停在一个"连接中"的窗口。
+      dialog.showErrorBox(
+        "Vela host failed to start",
+        error instanceof Error ? error.message : String(error),
+      );
+      app.quit();
+      return;
+    }
 
     app.on("activate", () => {
       if (BrowserWindow.getAllWindows().length === 0) mainWindow = createMainWindow();
@@ -121,11 +152,12 @@ if (!app.requestSingleInstanceLock()) {
 /**
  * 平台能力 IPC。
  *
- * 只有两个通道，且都要求"用户主动触发"：目录选择与主题读取。
+ * 目录选择与主题读取要求"用户主动触发"；窗控只作用于请求方窗口本身
+ * （最小化/最大化/关闭），无法触达其他窗口或文件系统。
  * 刻意不暴露任意文件读写——那些必须经 Host 的权限裁决。
  */
 function registerPlatformHandlers(): void {
-  ipcMain.handle("vela:pick-directory", async () => {
+  ipcMain.handle(PlatformChannels.PickDirectory, async () => {
     if (!mainWindow) return null;
     const result = await dialog.showOpenDialog(mainWindow, {
       properties: ["openDirectory", "createDirectory"],
@@ -135,5 +167,23 @@ function registerPlatformHandlers(): void {
     return result.filePaths[0] ?? null;
   });
 
-  ipcMain.handle("vela:get-theme", () => (nativeTheme.shouldUseDarkColors ? "dark" : "light"));
+  ipcMain.handle(PlatformChannels.GetTheme, () =>
+    nativeTheme.shouldUseDarkColors ? "dark" : "light",
+  );
+
+  ipcMain.on(PlatformChannels.WindowMinimize, (event) => {
+    BrowserWindow.fromWebContents(event.sender)?.minimize();
+  });
+  ipcMain.on(PlatformChannels.WindowToggleMaximize, (event) => {
+    const window = BrowserWindow.fromWebContents(event.sender);
+    if (!window) return;
+    if (window.isMaximized()) window.unmaximize();
+    else window.maximize();
+  });
+  ipcMain.on(PlatformChannels.WindowClose, (event) => {
+    BrowserWindow.fromWebContents(event.sender)?.close();
+  });
+  ipcMain.handle(PlatformChannels.WindowGetState, (event) => ({
+    maximized: BrowserWindow.fromWebContents(event.sender)?.isMaximized() ?? false,
+  }));
 }

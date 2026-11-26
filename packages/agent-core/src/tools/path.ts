@@ -68,5 +68,8 @@ export function toDisplayPath(root: string, absolutePath: string): string {
   const target = normalize(absolutePath);
   if (!isInside(rootNormalized, target)) return target;
   if (target === rootNormalized) return ".";
-  return target.slice(rootNormalized.length + 1);
+  // 对齐 ZCode `glob.ts` / `grep.ts` 的 `toDisplayPath`：相对路径统一用 `/`。
+  // 模型看到的路径不应随宿主平台变化，否则同一条 Grep 结果在 Windows 上
+  // 是 `src\a.ts`、在 macOS 上是 `src/a.ts`，跨平台会话无法复用。
+  return target.slice(rootNormalized.length + 1).split(sep).join("/");
 }

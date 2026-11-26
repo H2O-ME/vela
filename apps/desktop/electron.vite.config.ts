@@ -44,7 +44,11 @@ export default defineConfig({
     },
   },
   preload: {
-    plugins: [externalizeDepsPlugin()],
+    plugins: [
+      // 与 main 同理：workspace 包的 exports 指向 .ts 源码，外置后 preload 的 CJS
+      // require 会报 "module not found"。preload 只用到 channels 里的常量，打进产物。
+      externalizeDepsPlugin({ exclude: ["@vela/shared"] }),
+    ],
     build: {
       outDir: "out/preload",
       rollupOptions: {

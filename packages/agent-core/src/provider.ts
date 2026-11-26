@@ -37,6 +37,13 @@ export interface ChatMessage {
   /** role=tool 时必填，用于把结果匹配回发起调用。 */
   toolCallId?: string;
   toolName?: string;
+  /**
+   * role=tool 时标记失败结果。
+   *
+   * 照 ZCode `isErrorForToolResult` → provider 侧映射为 `error-text`：
+   * 模型需要能区分"工具成功但输出难看"与"工具失败"，只靠 JSON 文本猜不可靠。
+   */
+  isError?: boolean;
 }
 
 export type StreamEvent =
@@ -44,9 +51,20 @@ export type StreamEvent =
   | { type: "reasoning.delta"; text: string }
   | { type: "toolCall.start"; toolCallId: string; toolName: string }
   | { type: "toolCall.delta"; toolCallId: string; inputTextDelta: string }
+  /**
+   * SDK 校验/修复后的最终入参。
+   *
+   * 不能只靠 `toolCall.delta` 的文本拼接：部分 Provider 只给最终 tool-call
+   * 对象而不给增量，或由 SDK 修复了截断的 JSON。照 ZCode：
+   * 以最终 `tool-call` chunk 的 input 为准，不从增量文本反推。
+   */
+  | { type: "toolCall.input"; toolCallId: string; input: unknown }
   | { type: "toolCall.end"; toolCallId: string }
   | { type: "usage"; inputTokens: number | null; outputTokens: number | null }
-  | { type: "finish"; reason: "stop" | "toolUse" | "length" | "error" };
+  | {
+      type: "finish";
+      reason: "stop" | "toolUse" | "length" | "error" | "content-filter";
+    };
 
 export interface StreamChatParams {
   messages: ChatMessage[];

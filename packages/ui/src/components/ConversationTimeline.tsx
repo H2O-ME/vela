@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Check, ChevronDown, ChevronRight, Loader2, Terminal, X } from "lucide-react";
 import type { ConversationRow, ConversationRowOf } from "@vela/shared";
 import { cn } from "../lib/cn.js";
+import { t } from "../i18n/messages.js";
 
 /**
  * 会话时间线。
@@ -15,12 +16,14 @@ export function ConversationTimeline({
   emptyState,
 }: {
   rows: ConversationRow[];
-  emptyState: React.ReactNode;
+  /** 仅在 rows 为空时渲染。草稿首页由 Workbench 的 hero 布局接管，可为 null。 */
+  emptyState?: React.ReactNode;
 }) {
   const scroller = useStickToBottom(rows);
   const grouped = useMemo(() => groupRows(rows), [rows]);
 
   if (rows.length === 0) {
+    if (!emptyState) return null;
     return <div className="flex min-h-0 flex-1 items-center justify-center">{emptyState}</div>;
   }
 
@@ -79,18 +82,25 @@ function groupRows(rows: ConversationRow[]): TimelineEntry[] {
 
 function RowView({ row }: { row: ConversationRow }) {
   switch (row.kind) {
+    case "turnHeader":
+      return <TurnHeader row={row} />;
     case "userInput":
       return <UserMessage text={row.text} />;
     case "assistantText":
-      return <AssistantMessage text={row.text} streaming={row.streaming} />;
+      return <AssistantMessage text={row.text} state={row.state} />;
     case "reasoning":
-      return null;
+      return <ReasoningBlock text={row.text} state={row.state} />;
     case "toolCall":
       return <ToolCallCard row={row} />;
-    case "turnDivider":
-      return <TurnDivider row={row} />;
-    case "notice":
-      return <Notice level={row.level} text={row.text} />;
+    case "timelineMarker":
+      return <TimelineMarker row={row} />;
+    case "unreadable":
+      // 逐行降级：读不懂的行只影响它自己，不影响整份快照（ZCode 同规则）。
+      return (
+        <div className="rounded-lg border border-dashed border-[var(--color-border)] px-3 py-2 text-ui-xs text-[var(--color-foreground-subtlest)]">
+          {t("chat.row.unreadable", { kind: row.sourceKind })}
+        </div>
+      );
   }
 }
 
@@ -104,12 +114,42 @@ function UserMessage({ text }: { text: string }) {
   );
 }
 
-function AssistantMessage({ text, streaming }: { text: string; streaming: boolean }) {
+function AssistantMessage({
+  text,
+  state,
+}: {
+  text: string;
+  state: ConversationRowOf<"assistantText">["state"];
+}) {
   return (
     <div className="flex flex-col gap-1">
       <div className="whitespace-pre-wrap break-words text-ui-base leading-relaxed text-[var(--color-foreground)] select-text">
         {text}
-        {streaming ? <StreamingCaret /> : null}
+        {state === "streaming" ? <StreamingCaret /> : null}
+      </div>
+      {state === "interrupted" || state === "failed" ? (
+        <span className="text-ui-xs text-[var(--color-foreground-subtlest)]">
+          {state === "interrupted" ? t("chat.status.interrupted") : t("chat.status.failed")}
+        </span>
+      ) : null}
+    </div>
+  );
+}
+
+function ReasoningBlock({
+  text,
+  state,
+}: {
+  text: string;
+  state: ConversationRowOf<"reasoning">["state"];
+}) {
+  return (
+    <div className="flex flex-col gap-1 border-l-2 border-[var(--color-border)] pl-3">
+      <span className="text-ui-xs font-medium uppercase tracking-wide text-[var(--color-foreground-subtlest)]">
+        {t("chat.reasoning.thought")}{state === "streaming" ? "…" : ""}
+      </span>
+      <div className="whitespace-pre-wrap break-words text-ui-sm leading-relaxed text-[var(--color-foreground-subtle)] select-text">
+        {text}
       </div>
     </div>
   );
@@ -118,33 +158,31 @@ function AssistantMessage({ text, streaming }: { text: string; streaming: boolea
 function StreamingCaret() {
   return (
     <span
-      className="ml-0.5 inline-block h-[1em] w-[2px] translate-y-[2px] animate-pulse bg-[var(--color-foreground-muted)]"
+      className="ml-0.5 inline-block h-[1em] w-[2px] translate-y-[2px] animate-pulse bg-[var(--color-foreground-subtle)]"
       aria-hidden="true"
     />
   );
 }
 
-function TurnDivider({ row }: { row: ConversationRowOf<"turnDivider"> }) {
+/** turn 边界。状态闭集照 ZCode：completedSuccess / completedInterrupted / failed。 */
+function TurnHeader({ row }: { row: ConversationRowOf<"turnHeader"> }) {
   const label =
     row.state === "running"
-      ? "Working"
-      : row.state === "completed"
-        ? "Done"
-        : row.state === "cancelled"
-          ? "Stopped"
-          : "Failed";
+      ? t("chat.turn.running")
+      : row.state === "completedSuccess"
+        ? t("chat.turn.completedSuccess")
+        : row.state === "completedInterrupted"
+          ? t("chat.turn.completedInterrupted")
+          : t("chat.turn.failed");
 
   return (
-    <div className="flex items-center gap-2 py-0.5 text-ui-xs text-[var(--color-foreground-faint)]">
+    <div className="flex items-center gap-2 py-0.5 text-ui-xs text-[var(--color-foreground-subtlest)]">
       <span className="h-px flex-1 bg-[var(--color-border)]" />
       <span className="flex items-center gap-1.5">
         {row.state === "running" ? <Loader2 className="size-3 animate-spin" strokeWidth={2} /> : null}
         <span>{label}</span>
-        {row.modelLabel ? <span className="opacity-60">{row.modelLabel}</span> : null}
-        {row.inputTokens !== null || row.outputTokens !== null ? (
-          <span className="opacity-60">
-            {String(row.inputTokens ?? 0)}↑ {String(row.outputTokens ?? 0)}↓
-          </span>
+        {row.outputTokens !== undefined ? (
+          <span className="opacity-60">{String(row.outputTokens)}↓</span>
         ) : null}
       </span>
       <span className="h-px flex-1 bg-[var(--color-border)]" />
@@ -152,18 +190,47 @@ function TurnDivider({ row }: { row: ConversationRowOf<"turnDivider"> }) {
   );
 }
 
+function TimelineMarker({ row }: { row: ConversationRowOf<"timelineMarker"> }) {
+  const marker = row.marker;
+  if (marker.type !== "compact") return null;
+
+  const label =
+    marker.status === "running"
+      ? t("chat.contextCompaction.started")
+      : marker.status === "success"
+        ? t("chat.contextCompaction.completed")
+        : marker.status === "noop"
+          ? t("chat.contextCompaction.skipped")
+          : marker.status === "cancelled"
+            ? t("chat.contextCompaction.interrupted")
+            : t("chat.contextCompaction.failed");
+
+  return (
+    <div className="flex items-center gap-2 py-0.5 text-ui-xs text-[var(--color-foreground-subtlest)]">
+      <span className="h-px flex-1 bg-[var(--color-border)]" />
+      <span className="flex items-center gap-1.5">
+        {marker.status === "running" ? (
+          <Loader2 className="size-3 animate-spin" strokeWidth={2} />
+        ) : null}
+        <span>{label}</span>
+      </span>
+      <span className="h-px flex-1 bg-[var(--color-border)]" />
+    </div>
+  );
+}
+
 const STATUS_LABEL: Record<string, string> = {
-  inputStreaming: "preparing",
-  pendingApproval: "waiting",
-  running: "running",
-  success: "done",
-  error: "error",
-  cancelled: "cancelled",
+  inputStreaming: t("chat.toolCall.status.inputStreaming"),
+  pendingApproval: t("chat.toolCall.status.pendingApproval"),
+  running: t("chat.toolCall.status.running"),
+  success: t("chat.toolCall.status.success"),
+  error: t("chat.toolCall.status.error"),
+  cancelled: t("chat.toolCall.status.cancelled"),
 };
 
 function ToolCallCard({ row }: { row: ConversationRowOf<"toolCall"> }) {
   const [expanded, setExpanded] = useState(false);
-  const Icon = row.toolName === "bash" ? Terminal : ChevronRight;
+  const Icon = row.toolName === "Bash" ? Terminal : ChevronRight;
 
   return (
     <div className="overflow-hidden rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)]">
@@ -173,13 +240,13 @@ function ToolCallCard({ row }: { row: ConversationRowOf<"toolCall"> }) {
         className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--color-surface-hover)]"
       >
         {expanded ? (
-          <ChevronDown className="size-3 flex-none text-[var(--color-foreground-faint)]" strokeWidth={2} />
+          <ChevronDown className="size-3 flex-none text-[var(--color-foreground-subtlest)]" strokeWidth={2} />
         ) : (
-          <ChevronRight className="size-3 flex-none text-[var(--color-foreground-faint)]" strokeWidth={2} />
+          <ChevronRight className="size-3 flex-none text-[var(--color-foreground-subtlest)]" strokeWidth={2} />
         )}
-        <Icon className="size-3.5 flex-none text-[var(--color-foreground-muted)]" strokeWidth={1.8} />
+        <Icon className="size-3.5 flex-none text-[var(--color-foreground-subtle)]" strokeWidth={1.8} />
         <span className="text-ui-sm font-medium text-[var(--color-foreground)]">{row.toolName}</span>
-        <span className="min-w-0 flex-1 truncate font-mono text-ui-xs text-[var(--color-foreground-faint)]">
+        <span className="min-w-0 flex-1 truncate font-mono text-ui-xs text-[var(--color-foreground-subtlest)]">
           {summarizeToolInput(row)}
         </span>
         <ToolStatusBadge status={row.status} />
@@ -187,25 +254,41 @@ function ToolCallCard({ row }: { row: ConversationRowOf<"toolCall"> }) {
 
       {expanded ? (
         <div className="border-t border-[var(--color-border)] px-2.5 py-2">
-          {row.input !== null ? (
-            <Section label="Input">
-              <pre className="overflow-x-auto whitespace-pre-wrap break-all font-mono text-ui-xs leading-relaxed text-[var(--color-foreground-muted)]">
+          {row.input !== undefined ? (
+            <Section label={t("chat.toolCall.input")}>
+              <pre className="overflow-x-auto whitespace-pre-wrap break-all font-mono text-ui-xs leading-relaxed text-[var(--color-foreground-subtle)]">
                 {JSON.stringify(row.input, null, 2)}
               </pre>
             </Section>
           ) : null}
-          {row.output !== null ? (
-            <Section label="Output">
+          {row.output !== undefined ? (
+            <Section label={t("chat.toolCall.output")}>
               <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-words font-mono text-ui-xs leading-relaxed text-[var(--color-foreground)]">
-                {row.output}
+                {row.output.text}
               </pre>
+              {row.output.truncated !== undefined ? (
+                <span className="text-ui-xs text-[var(--color-foreground-subtlest)]">
+                  {t("chat.toolCall.truncatedOutput", {
+                    bytes: String(row.output.truncated.totalBytes),
+                  })}
+                </span>
+              ) : null}
             </Section>
           ) : null}
-          {row.error !== null ? (
-            <Section label="Error">
-              <pre className="whitespace-pre-wrap break-words font-mono text-ui-xs leading-relaxed text-[var(--color-danger)]">
-                {row.error}
-              </pre>
+          {row.error !== undefined ? (
+            <Section label={t("chat.toolCall.error")}>
+              <div className="flex flex-col gap-1">
+                {/* code 与 message 分开呈现：code 是稳定可判的分支标识（可被复制、
+                    可被日志检索），message 是给人读的解释。合成一行会让两者都变模糊。 */}
+                <code className="font-mono text-ui-xs text-[var(--color-danger)]">
+                  {row.error.code}
+                </code>
+                {row.error.message ? (
+                  <pre className="whitespace-pre-wrap break-words font-mono text-ui-xs leading-relaxed text-[var(--color-foreground-subtle)]">
+                    {row.error.message}
+                  </pre>
+                ) : null}
+              </div>
             </Section>
           ) : null}
         </div>
@@ -217,7 +300,7 @@ function ToolCallCard({ row }: { row: ConversationRowOf<"toolCall"> }) {
 function Section({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div className="flex flex-col gap-1 py-1 first:pt-0 last:pb-0">
-      <span className="text-ui-xs font-medium uppercase tracking-wide text-[var(--color-foreground-faint)]">
+      <span className="text-ui-xs font-medium uppercase tracking-wide text-[var(--color-foreground-subtlest)]">
         {label}
       </span>
       {children}
@@ -232,8 +315,8 @@ function ToolStatusBadge({ status }: { status: string }) {
       : status === "error"
         ? "text-[var(--color-danger)]"
         : status === "cancelled"
-          ? "text-[var(--color-foreground-faint)]"
-          : "text-[var(--color-foreground-muted)]";
+          ? "text-[var(--color-foreground-subtlest)]"
+          : "text-[var(--color-foreground-subtle)]";
 
   return (
     <span className={cn("flex flex-none items-center gap-1 text-ui-xs", tone)}>
@@ -264,19 +347,19 @@ function ToolGroup({ rows }: { rows: ConversationRowOf<"toolCall">[] }) {
         className="flex w-full items-center gap-2 rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--color-surface-hover)]"
       >
         {expanded ? (
-          <ChevronDown className="size-3 flex-none text-[var(--color-foreground-faint)]" strokeWidth={2} />
+          <ChevronDown className="size-3 flex-none text-[var(--color-foreground-subtlest)]" strokeWidth={2} />
         ) : (
-          <ChevronRight className="size-3 flex-none text-[var(--color-foreground-faint)]" strokeWidth={2} />
+          <ChevronRight className="size-3 flex-none text-[var(--color-foreground-subtlest)]" strokeWidth={2} />
         )}
         <span className="text-ui-sm text-[var(--color-foreground)]">
-          {String(rows.length)} tool calls
+          {t("chat.toolCall.groupCount", { count: String(rows.length) })}
         </span>
-        <span className="min-w-0 flex-1 truncate font-mono text-ui-xs text-[var(--color-foreground-faint)]">
+        <span className="min-w-0 flex-1 truncate font-mono text-ui-xs text-[var(--color-foreground-subtlest)]">
           {uniqueNames.join(", ")}
         </span>
         {running ? (
           <Loader2
-            className="size-2.5 flex-none animate-spin text-[var(--color-foreground-muted)]"
+            className="size-2.5 flex-none animate-spin text-[var(--color-foreground-subtle)]"
             strokeWidth={2.5}
           />
         ) : null}
@@ -293,24 +376,9 @@ function ToolGroup({ rows }: { rows: ConversationRowOf<"toolCall">[] }) {
   );
 }
 
-function Notice({ level, text }: { level: string; text: string }) {
-  const tone =
-    level === "error"
-      ? "border-[var(--color-danger)]/30 bg-[var(--color-danger-surface)] text-[var(--color-danger)]"
-      : level === "warning"
-        ? "border-[var(--color-warning)]/30 bg-[var(--color-warning-surface)] text-[var(--color-warning)]"
-        : "border-[var(--color-border)] bg-[var(--color-surface)] text-[var(--color-foreground-muted)]";
-
-  return (
-    <div className={cn("rounded-lg border px-3 py-2 text-ui-sm leading-relaxed", tone)}>
-      <span className="whitespace-pre-wrap break-words select-text">{text}</span>
-    </div>
-  );
-}
-
 /** 工具调用的输入摘要：单行，用于折叠态快速识别"它到底在干什么"。 */
 function summarizeToolInput(row: ConversationRowOf<"toolCall">): string {
-  if (row.inputText.trim().length > 0 && row.input === null) return row.inputText;
+  if (row.inputText.trim().length > 0 && row.input === undefined) return row.inputText;
 
   const input = row.input;
   if (typeof input === "object" && input !== null) {

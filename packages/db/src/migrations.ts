@@ -1,23 +1,33 @@
-import type { DatabaseSync } from "node:sqlite";
-
 /**
  * 迁移契约，对齐 ZCode `packages/shared/src/sqlite-migrations/contract.ts`：
  *
  * - `id` 一旦发布不可复用；`previousIds` 用于迁移改号后沿用旧记账。
- * - `fingerprint` 是 checksum 输入。已发布的迁移禁止修改它，否则启动时直接报错，
- *   避免"本地改过 DDL 但记账仍显示已应用"这种最难排查的 schema 漂移。
- * - `apply` 是执行体。ZCode 允许 `apply` 与 `sql` 二选一（用于需要数据回填的迁移）；
- *   Vela 只保留 `apply`：所有语句都是应用内字面量常量，执行统一走 prepared statement，
- *   不把任何运行时文本交给 SQL 引擎。
+ * - `statements` 是 checksum 输入，也是执行体。每条都是**静态字面量**；
+ *   已发布的内容禁止修改，否则启动时直接报错，避免"本地改过 DDL
+ *   但记账仍显示已应用"这种最难排查的 schema 漂移。
+ * - 只允许纯 SQL 迁移。需要数据回填时追加**新**迁移写 SQL，而不是在 apply
+ *   函数里写代码：代码的 checksum 只能靠 `toString()`，而它在不同
+ *   bundler/压缩产物下会变（AGENTS.md 明令禁止），等于没有防线。
+ *
+ * 执行用逐条 `prepare(...).run()` 而不是 `exec(整段)`：
+ * 既避免多语句解析带来的注入面，也让每条 DDL 的错误定位到具体语句。
  *
  * 铁律：已发布的迁移条目永不再改，只允许在末尾追加新条目。
  */
 export interface SqliteMigration {
   readonly id: string;
   readonly previousIds?: readonly string[];
+  /**
+   * 历史 checksum。
+   *
+   * 只用于"迁移内容未变、只是 checksum 算法升级"这一类改动的平滑过渡：
+   * 命中历史值时不报错，而是把记账里的 checksum 更新为当前值。
+   * **不能**用它来掩盖迁移内容真的被改过 —— 那属于 schema 漂移。
+   */
+  readonly previousChecksums?: readonly string[];
   readonly appVersion: string;
-  readonly fingerprint: string;
-  readonly apply: (db: DatabaseSync) => void;
+  /** 迁移语句。必须是字面量，禁止任何运行时拼接。 */
+  readonly statements: readonly string[];
 }
 
 export class MigrationChecksumError extends Error {
@@ -31,9 +41,10 @@ export const migrations: readonly SqliteMigration[] = [
   {
     id: "0001_initial",
     appVersion: "0.1.0",
-    fingerprint: "projects/sessions/rows/providers/settings@v1",
-    apply: (db) => {
-      db.exec(`CREATE TABLE IF NOT EXISTS projects (
+    // 旧实现用语义标签当 checksum；算法改为哈希 DDL 后保留旧值以平滑升级。
+    previousChecksums: ["0b52164705c6108873546ba820006e005fc0d6e4796f48f83b3e5cb7a021d6d9"],
+    statements: [
+      `CREATE TABLE IF NOT EXISTS projects (
         id TEXT PRIMARY KEY,
         name TEXT NOT NULL,
         root_path TEXT NOT NULL,
@@ -43,10 +54,10 @@ export const migrations: readonly SqliteMigration[] = [
         updated_at INTEGER NOT NULL,
         last_opened_at INTEGER,
         deleted_at INTEGER
-      )`);
-      db.exec(`CREATE INDEX IF NOT EXISTS idx_projects_position ON projects(position)`);
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_projects_position ON projects(position)`,
 
-      db.exec(`CREATE TABLE IF NOT EXISTS sessions (
+      `CREATE TABLE IF NOT EXISTS sessions (
         id TEXT PRIMARY KEY,
         project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
         title TEXT NOT NULL,
@@ -58,13 +69,11 @@ export const migrations: readonly SqliteMigration[] = [
         seq INTEGER NOT NULL DEFAULT 0,
         created_at INTEGER NOT NULL,
         updated_at INTEGER NOT NULL
-      )`);
-      db.exec(
-        `CREATE INDEX IF NOT EXISTS idx_sessions_project ON sessions(project_id, updated_at)`,
-      );
-      db.exec(`CREATE INDEX IF NOT EXISTS idx_sessions_updated ON sessions(updated_at)`);
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_sessions_project ON sessions(project_id, updated_at)`,
+      `CREATE INDEX IF NOT EXISTS idx_sessions_updated ON sessions(updated_at)`,
 
-      db.exec(`CREATE TABLE IF NOT EXISTS rows (
+      `CREATE TABLE IF NOT EXISTS rows (
         session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
         row_id INTEGER NOT NULL,
         turn_id TEXT NOT NULL,
@@ -72,10 +81,10 @@ export const migrations: readonly SqliteMigration[] = [
         payload TEXT NOT NULL,
         created_at INTEGER NOT NULL,
         PRIMARY KEY (session_id, row_id)
-      )`);
-      db.exec(`CREATE INDEX IF NOT EXISTS idx_rows_session_row ON rows(session_id, row_id)`);
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_rows_session_row ON rows(session_id, row_id)`,
 
-      db.exec(`CREATE TABLE IF NOT EXISTS providers (
+      `CREATE TABLE IF NOT EXISTS providers (
         id TEXT PRIMARY KEY,
         name TEXT NOT NULL,
         kind TEXT NOT NULL,
@@ -87,13 +96,45 @@ export const migrations: readonly SqliteMigration[] = [
         position INTEGER NOT NULL DEFAULT 0,
         created_at INTEGER NOT NULL,
         updated_at INTEGER NOT NULL
-      )`);
+      )`,
 
-      db.exec(`CREATE TABLE IF NOT EXISTS settings (
+      `CREATE TABLE IF NOT EXISTS settings (
         key TEXT PRIMARY KEY,
         value TEXT NOT NULL,
         updated_at INTEGER NOT NULL
-      )`);
-    },
+      )`,
+    ],
+  },
+  {
+    id: "0002_session_phase_state",
+    appVersion: "0.1.0",
+    /**
+     * 会话状态模型对齐 ZCode：扁平 status → phase + 独立的标题来源与错误载荷。
+     *
+     * 数据回填不做"尽力而为"：旧值里 running/waiting_approval/cancelled 都表示
+     * "上一轮没有正常结束"，统一收口为 completedInterrupted；idle 则按有无行
+     * 区分"从未开始"（draft）与"已完成"（completedSuccess）。
+     */
+    statements: [
+      `ALTER TABLE sessions ADD COLUMN title_source TEXT NOT NULL DEFAULT 'default'`,
+      `ALTER TABLE sessions ADD COLUMN last_error TEXT`,
+      `UPDATE sessions SET title_source = 'custom' WHERE title_locked = 1`,
+      `UPDATE sessions SET status = 'completedInterrupted' WHERE status IN ('running','waiting_approval','cancelled')`,
+      `UPDATE sessions SET status = CASE
+        WHEN EXISTS (SELECT 1 FROM rows WHERE rows.session_id = sessions.id) THEN 'completedSuccess'
+        ELSE 'draft'
+      END WHERE status = 'idle'`,
+    ],
+  },
+  {
+    id: "0003_session_permission_mode",
+    appVersion: "0.1.0",
+    /**
+     * 会话权限模式（ZCode 权限轴三档 build / guarded / yolo）。
+     * 旧会话没有选择过，回填 `build` = 逐次询问，保持升级前的行为。
+     */
+    statements: [
+      `ALTER TABLE sessions ADD COLUMN permission_mode TEXT NOT NULL DEFAULT 'build'`,
+    ],
   },
 ];
