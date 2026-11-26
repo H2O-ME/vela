@@ -8,11 +8,19 @@ export * from "./components/ProjectSidebar.js";
 export * from "./components/ConversationTimeline.js";
 export * from "./components/Composer.js";
 export * from "./components/PermissionBar.js";
-export * from "./components/SettingsPanel.js";
 export * from "./components/TerminalPane.js";
 export * from "./components/WorkspaceSidePane.js";
 export * from "./components/PreviewPane.js";
 export * from "./components/Workbench.js";
+export * from "./components/settings/SettingsPage.js";
 export * from "./workspace-file-tree/WorkspaceFileTree.js";
 export { cn } from "./lib/cn.js";
+export {
+  applyThemePreference,
+  readThemePreference,
+  resolveThemeMode,
+  setThemePreference,
+  watchSystemTheme,
+  type ThemePreference,
+} from "./lib/theme.js";
 export type { VelaBridge, VelaHostEvents } from "./bridge.js";

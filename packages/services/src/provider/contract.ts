@@ -22,6 +22,7 @@ export interface IProviderService {
       name: string;
       contextWindow: number | null;
       supportsTools: boolean;
+      enabled: boolean;
     }>;
     enabled?: boolean;
   }): Promise<ProviderView>;

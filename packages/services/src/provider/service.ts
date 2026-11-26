@@ -27,6 +27,7 @@ export class ProviderService implements IProviderService {
       name: string;
       contextWindow: number | null;
       supportsTools: boolean;
+      enabled: boolean;
     }>;
     enabled?: boolean;
   }): Promise<ProviderView> {

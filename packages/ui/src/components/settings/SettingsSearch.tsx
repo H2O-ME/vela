@@ -1,0 +1,239 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { Search, X } from "lucide-react";
+import { cn } from "../../lib/cn.js";
+import { t } from "../../i18n/messages.js";
+
+export type SettingsSectionId = "general" | "appearance" | "modelProvider";
+
+interface SearchEntry {
+  id: string;
+  section: SettingsSectionId;
+  label: string;
+  sectionLabel: string;
+  keywords: string;
+  /** 分区入口本身：右侧标「设置分类」，避免两列都显示同一个分区名。 */
+  isSection: boolean;
+}
+
+/**
+ * 设置搜索面板。
+ *
+ * 交互照 ZCode `SettingsSearch`：点搜索按钮打开浮层、输入即过滤、结果按
+ * 「设置项 + 所属分区」两列展示、Esc 关闭。ZCode 用 Dialog + Command 原语，
+ * Vela 没有这两个原语，用 portal + 受控输入实现同样的行为。
+ *
+ * 条目是静态索引：Vela 的设置项还少，等分区继续增长时再像 ZCode 那样
+ * 把 `settingsSearchIndex.ts` 独立出去。
+ */
+export function SettingsSearch({
+  open,
+  onClose,
+  onSelect,
+}: {
+  open: boolean;
+  onClose(): void;
+  onSelect(section: SettingsSectionId): void;
+}) {
+  const [query, setQuery] = useState("");
+  const [activeIndex, setActiveIndex] = useState(0);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  const entries = useMemo<SearchEntry[]>(() => {
+    const sectionLabel = (section: SettingsSectionId): string =>
+      section === "general"
+        ? t("settings.systemTitle")
+        : section === "appearance"
+          ? t("settings.appearanceTitle")
+          : t("settings.modelProviderTitle");
+    const items: Array<{
+      id: string;
+      section: SettingsSectionId;
+      label: string;
+      keywords: string;
+      isSection?: boolean;
+    }> = [
+      {
+        id: "general",
+        section: "general",
+        label: t("settings.systemTitle"),
+        keywords: "general 常规 通用 版本 version 平台 platform 数据目录 data directory",
+        isSection: true,
+      },
+      {
+        id: "appearance",
+        section: "appearance",
+        label: t("settings.appearanceTitle"),
+        keywords: "appearance theme 外观 主题 浅色 light 深色 dark 系统 system",
+        isSection: true,
+      },
+      {
+        id: "modelProvider",
+        section: "modelProvider",
+        label: t("settings.modelProviderTitle"),
+        keywords: "model provider 模型 供应商 provider api",
+        isSection: true,
+      },
+      {
+        id: "provider-add",
+        section: "modelProvider",
+        label: t("settings.modelProvider.add"),
+        keywords: "add provider 添加 供应商 新建",
+      },
+      {
+        id: "provider-base-url",
+        section: "modelProvider",
+        label: t("settings.modelProvider.baseUrl"),
+        keywords: "base url endpoint 地址 接口",
+      },
+      {
+        id: "provider-api-format",
+        section: "modelProvider",
+        label: t("settings.modelProvider.apiFormat"),
+        keywords: "api format 格式 chat completions anthropic messages",
+      },
+      {
+        id: "provider-api-key",
+        section: "modelProvider",
+        label: t("settings.modelProvider.apiKey"),
+        keywords: "api key 密钥 凭证 credential",
+      },
+      {
+        id: "provider-models",
+        section: "modelProvider",
+        label: t("settings.modelProvider.models"),
+        keywords: "models 模型列表 model id context window 上下文窗口",
+      },
+      {
+        id: "appearance-theme",
+        section: "appearance",
+        label: t("settings.themeMode"),
+        keywords: "theme mode 界面主题 浅色 深色 跟随系统",
+      },
+      {
+        id: "general-data-dir",
+        section: "general",
+        label: t("settings.about.dataDir"),
+        keywords: "data dir directory 数据目录 存储位置",
+      },
+    ];
+    return items.map((item) => ({
+      ...item,
+      isSection: item.isSection ?? false,
+      sectionLabel: sectionLabel(item.section),
+    }));
+  }, []);
+
+  const results = useMemo(() => {
+    const normalized = query.normalize("NFKC").trim().toLowerCase();
+    if (!normalized) return entries;
+    const tokens = normalized.split(/\s+/).filter(Boolean);
+    return entries.filter((entry) => {
+      const haystack = `${entry.label} ${entry.keywords}`.normalize("NFKC").toLowerCase();
+      return tokens.every((token) => haystack.includes(token));
+    });
+  }, [entries, query]);
+
+  useEffect(() => {
+    if (!open) return;
+    setQuery("");
+    setActiveIndex(0);
+    // 浮层挂载后聚焦输入；ZCode 同样在打开时把焦点交给搜索框。
+    const frame = requestAnimationFrame(() => inputRef.current?.focus());
+    return () => cancelAnimationFrame(frame);
+  }, [open]);
+
+  useEffect(() => {
+    setActiveIndex((index) => (results.length === 0 ? 0 : Math.min(index, results.length - 1)));
+  }, [results.length]);
+
+  if (!open) return null;
+
+  const select = (entry: SearchEntry | undefined): void => {
+    if (!entry) return;
+    onSelect(entry.section);
+    onClose();
+  };
+
+  return createPortal(
+    <div
+      className="fixed inset-0 z-[80] flex items-start justify-center bg-[var(--color-overlay)] p-4 pt-[15vh]"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={t("settings.search.title")}
+        className="flex max-h-[70vh] w-full max-w-xl flex-col overflow-hidden rounded-xl border border-[var(--color-border)] bg-[var(--color-panel)] shadow-[var(--shadow-menu)]"
+      >
+        <div className="flex items-center gap-2 border-b border-[var(--color-border)] px-3">
+          <Search className="size-4 shrink-0 text-[var(--color-foreground-subtlest)]" />
+          <input
+            ref={inputRef}
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Escape") {
+                event.preventDefault();
+                onClose();
+              } else if (event.key === "ArrowDown") {
+                event.preventDefault();
+                setActiveIndex((index) => Math.min(index + 1, results.length - 1));
+              } else if (event.key === "ArrowUp") {
+                event.preventDefault();
+                setActiveIndex((index) => Math.max(index - 1, 0));
+              } else if (event.key === "Enter") {
+                event.preventDefault();
+                select(results[activeIndex]);
+              }
+            }}
+            aria-label={t("settings.search.title")}
+            placeholder={t("vela.settings.search.placeholder")}
+            className="h-11 min-w-0 flex-1 bg-transparent text-ui-base text-[var(--color-foreground)] outline-none placeholder:text-[var(--color-foreground-subtlest)]"
+          />
+          <button
+            type="button"
+            aria-label={t("common.close")}
+            onClick={onClose}
+            className="flex size-6 shrink-0 items-center justify-center rounded-md text-[var(--color-foreground-subtle)] transition-colors hover:bg-[var(--color-surface-hover)]"
+          >
+            <X className="size-3.5" />
+          </button>
+        </div>
+
+        <div className="min-h-0 flex-1 overflow-y-auto p-1.5">
+          {results.length === 0 ? (
+            <p className="px-2 py-6 text-center text-ui-base text-[var(--color-foreground-subtlest)]">
+              {t("settings.search.empty")}
+            </p>
+          ) : (
+            results.map((entry, index) => (
+              <button
+                key={entry.id}
+                type="button"
+                onMouseEnter={() => setActiveIndex(index)}
+                onClick={() => select(entry)}
+                className={cn(
+                  "flex h-9 w-full items-center gap-3 rounded-md px-2 text-left transition-colors",
+                  index === activeIndex
+                    ? "bg-[var(--color-surface-hover)]"
+                    : "hover:bg-[var(--color-surface-hover)]",
+                )}
+              >
+                <span className="min-w-0 flex-1 truncate text-ui-base text-[var(--color-foreground)]">
+                  {entry.label}
+                </span>
+                <span className="shrink-0 text-ui-xs text-[var(--color-foreground-subtlest)]">
+                  {entry.isSection ? t("settings.search.section") : entry.sectionLabel}
+                </span>
+              </button>
+            ))
+          )}
+        </div>
+      </div>
+    </div>,
+    document.body,
+  );
+}

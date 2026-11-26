@@ -6,6 +6,7 @@ import {
   permissionDecisionSchema,
   permissionUpdateSchema,
   projectSchema,
+  providerModelSchema,
   providerViewSchema,
   sessionCreateInputSchema,
   sessionListQuerySchema,
@@ -113,18 +114,7 @@ const schemas = {
       kind: z.string().min(1),
       baseUrl: z.string().nullable().optional(),
       apiKey: z.string().optional(),
-      models: z
-        .array(
-          z
-            .object({
-              id,
-              name: z.string().min(1),
-              contextWindow: z.number().int().positive().nullable(),
-              supportsTools: z.boolean(),
-            })
-            .strict(),
-        )
-        .optional(),
+      models: z.array(providerModelSchema).optional(),
       enabled: z.boolean().optional(),
     })
     .strict(),
@@ -253,7 +243,7 @@ export async function createHost(transport: Transport, options: HostOptions): Pr
       resize: { params: schemas.terminalResize, result: okResult },
       dispose: { params: schemas.terminalId, result: okResult },
     })
-    .register(IAppService, new AppServiceImpl(options.version, options.platform));
+    .register(IAppService, new AppServiceImpl(options.version, options.platform, paths.userDataDir));
 
   const channelServer = new ChannelServer(peer, "local");
   collection.exposeOnChannelServer(channelServer);

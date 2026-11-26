@@ -3,7 +3,7 @@ import { createRoot } from "react-dom/client";
 import { VelaClient } from "@vela/client";
 import { createMessagePortTransport } from "@vela/rpc";
 import { PlatformChannels } from "@vela/shared/channels";
-import { App } from "@vela/ui";
+import { App, applyThemePreference, readThemePreference, watchSystemTheme } from "@vela/ui";
 import "@vela/ui/styles.css";
 
 /**
@@ -36,7 +36,9 @@ async function boot(): Promise<void> {
   const platform = window.vela?.platform ?? "web";
   document.documentElement.classList.add(`platform-${platform}`, "platform-desktop");
 
-  await applyTheme();
+  // 主题偏好由用户在设置页选择（system/light/dark），存储于 renderer 本地。
+  applyThemePreference(readThemePreference());
+  watchSystemTheme();
 
   let port: MessagePort;
   try {
@@ -101,12 +103,6 @@ function waitForServicePort(timeoutMs: number): Promise<MessagePort> {
     // 不发这个信号就只能等 30s 超时。
     window.postMessage(PlatformChannels.ServicePortReady, "*");
   });
-}
-
-async function applyTheme(): Promise<void> {
-  const theme = await window.vela?.getTheme().catch(() => undefined);
-  const dark = theme ? theme === "dark" : window.matchMedia("(prefers-color-scheme: dark)").matches;
-  document.documentElement.classList.toggle("dark", dark);
 }
 
 function BootScreen({ message }: { message: string }) {

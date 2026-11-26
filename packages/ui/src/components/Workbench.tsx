@@ -15,7 +15,7 @@ import { ProjectSidebar } from "./ProjectSidebar.js";
 import { ConversationTimeline } from "./ConversationTimeline.js";
 import { Composer } from "./Composer.js";
 import { PermissionBar } from "./PermissionBar.js";
-import { SettingsPanel } from "./SettingsPanel.js";
+import { SettingsPage } from "./settings/SettingsPage.js";
 import { TerminalPane } from "./TerminalPane.js";
 import { WindowControls } from "./WindowControls.js";
 import { DraftGreeting } from "./DraftGreeting.js";
@@ -249,7 +249,7 @@ export function Workbench() {
         </ResizablePanelGroup>
       </div>
 
-      {settingsOpen ? <SettingsPanel onClose={() => setSettingsOpen(false)} /> : null}
+      {settingsOpen ? <SettingsPage onBack={() => setSettingsOpen(false)} /> : null}
     </div>
   );
 }

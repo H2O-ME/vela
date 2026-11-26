@@ -1,6 +1,6 @@
 import { createCipheriv, createDecipheriv, randomBytes, scryptSync } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
-import { nowMs, type ProviderModel, type ProviderView } from "@vela/shared";
+import { nowMs, providerModelSchema, type ProviderModel, type ProviderView } from "@vela/shared";
 import { readRow, readRows } from "./sqlite-util.js";
 
 /**
@@ -139,7 +139,8 @@ export class ProviderRepository {
         .run(
           input.name,
           input.kind,
-          input.baseUrl ?? existing.base_url,
+          // 缺省字段才是"保留原值"；显式 null 表示清空，回退到官方默认地址。
+          input.baseUrl === undefined ? existing.base_url : input.baseUrl,
           cipher,
           JSON.stringify(input.models ?? parseModels(existing.models)),
           (input.enabled ?? existing.enabled === 1) ? 1 : 0,
@@ -193,12 +194,14 @@ export class ProviderRepository {
       name: string;
       kind: string;
       baseUrl: string | null;
-      models: ProviderModel[];
+      models: Array<Omit<ProviderModel, "enabled"> & { enabled?: boolean }>;
     }[],
   ): void {
     if (!this.isEmpty()) return;
     let position = 0;
     for (const preset of presets) {
+      // 预置清单不必写 `enabled`；落盘时补齐为 true，读取侧 schema 仍能兼容旧数据。
+      const models = preset.models.map((model) => ({ ...model, enabled: model.enabled ?? true }));
       this.sqlite
         .prepare(
           "INSERT INTO providers (id, name, kind, base_url, api_key_cipher, models, enabled, is_builtin, position, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
@@ -209,7 +212,7 @@ export class ProviderRepository {
           preset.kind,
           preset.baseUrl,
           null, // 预置项不带密钥：未配置前 hasApiKey=false，UI 会提示用户填写。
-          JSON.stringify(preset.models),
+          JSON.stringify(models),
           1,
           1,
           position,
@@ -268,11 +271,17 @@ function toView(row: ProviderRow): ProviderView {
   };
 }
 
-/** 损坏的 models JSON 退回空列表：单个 Provider 配置坏了不该让整个列表 500。 */
+/** 损坏/不认识的行退回空列表：单个 Provider 配置坏了不该让整个列表 500。 */
 function parseModels(raw: string): ProviderModel[] {
   try {
     const parsed: unknown = JSON.parse(raw);
-    return Array.isArray(parsed) ? (parsed as ProviderModel[]) : [];
+    if (!Array.isArray(parsed)) return [];
+    // 用 schema 解析而不是直接 cast：旧 JSON 没有 `enabled`，由 default 补成 true；
+    // 形状不完整的条目丢弃，避免把 `undefined` 带进 UI 的开关。
+    return parsed.flatMap((item) => {
+      const result = providerModelSchema.safeParse(item);
+      return result.success ? [result.data] : [];
+    });
   } catch {
     return [];
   }

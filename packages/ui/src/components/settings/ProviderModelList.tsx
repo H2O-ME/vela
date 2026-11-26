@@ -1,0 +1,290 @@
+import { useState } from "react";
+import { Pencil, Plus, Trash2, X } from "lucide-react";
+import type { ProviderModel } from "@vela/shared";
+import { cn } from "../../lib/cn.js";
+import { t } from "../../i18n/messages.js";
+import { Button } from "../ui/button.js";
+import { Field, formatContextWindow, settingsInputClass, Toggle } from "./SettingsControls.js";
+
+/**
+ * Provider 的模型列表编辑。
+ *
+ * 与 ZCode `ProviderModelsSection` + `ProviderModelMetadataDialog` 的分工一致：
+ * 列表行只读展示与启停，字段编辑在独立编辑区完成——避免在一个 8px 高的行里
+ * 塞四个输入框，也避免"编辑到一半滚动走"导致草稿丢失。
+ *
+ * 开关与字段修改都留在本地草稿里，由外层「保存」一次性 upsert：
+ * Vela 的 provider.upsert 以整个 models 数组为写入单位，分散保存会产生
+ * "开关已生效、字段未生效"的半状态。
+ */
+export function ProviderModelList({
+  models,
+  onChange,
+  disabled = false,
+}: {
+  models: ProviderModel[];
+  onChange(models: ProviderModel[]): void;
+  disabled?: boolean;
+}) {
+  const [editing, setEditing] = useState<{ index: number | null; draft: ProviderModel } | null>(
+    null,
+  );
+
+  function startAdd(): void {
+    setEditing({
+      index: null,
+      draft: { id: "", name: "", contextWindow: null, supportsTools: true, enabled: true },
+    });
+  }
+
+  function commit(draft: ProviderModel): string | null {
+    if (!editing) return null;
+    const id = draft.id.trim();
+    if (!id) return t("settings.modelProvider.modelMetadata.invalid.id");
+    if (
+      models.some((model, index) => index !== editing.index && model.id.trim() === id)
+    ) {
+      return t("vela.settings.modelIdDuplicate");
+    }
+    const next: ProviderModel = { ...draft, id, name: draft.name.trim() || id };
+    onChange(
+      editing.index === null
+        ? [...models, next]
+        : models.map((model, index) => (index === editing.index ? next : model)),
+    );
+    setEditing(null);
+    return null;
+  }
+
+  return (
+    <section className="min-w-0">
+      <div className="mb-2 flex items-center justify-between gap-2">
+        <div className="min-w-0">
+          <h3 className="text-ui-base font-semibold text-[var(--color-foreground)]">
+            {t("settings.modelProvider.models")}
+          </h3>
+          <p className="text-ui-xs text-[var(--color-foreground-subtlest)]">
+            {t("settings.modelProvider.modelsCount", { count: models.length })}
+          </p>
+        </div>
+        <Button variant="secondary" size="sm" onClick={startAdd} disabled={disabled || editing !== null}>
+          <Plus className="size-3.5" strokeWidth={1.8} />
+          {t("settings.modelProvider.addModel")}
+        </Button>
+      </div>
+
+      {models.length === 0 && !editing ? (
+        <p className="rounded-lg border border-dashed border-[var(--color-border)] px-3 py-4 text-ui-sm leading-relaxed text-[var(--color-foreground-subtlest)]">
+          {t("settings.modelProvider.modelsEmpty")}
+        </p>
+      ) : (
+        <div className="flex flex-col gap-1.5">
+          {models.map((model, index) => {
+            const context = formatContextWindow(model.contextWindow);
+            return (
+              <div
+                key={`${model.id}-${String(index)}`}
+                className="flex min-h-9 items-center gap-2 rounded-lg border border-[var(--color-border)] bg-[var(--color-background)] px-2.5 py-1.5"
+              >
+                <Toggle
+                  checked={model.enabled}
+                  label={t("vela.settings.modelEnable")}
+                  disabled={disabled}
+                  onChange={(enabled) =>
+                    onChange(
+                      models.map((entry, entryIndex) =>
+                        entryIndex === index ? { ...entry, enabled } : entry,
+                      ),
+                    )
+                  }
+                />
+                <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-0.5">
+                  <span
+                    className={cn(
+                      "max-w-full truncate text-ui-base",
+                      model.enabled
+                        ? "text-[var(--color-foreground)]"
+                        : "text-[var(--color-foreground-subtlest)]",
+                    )}
+                  >
+                    {model.name}
+                  </span>
+                  <span className="max-w-full truncate font-mono text-ui-xs text-[var(--color-foreground-subtlest)]">
+                    {model.id}
+                  </span>
+                  {context ? (
+                    <span className="rounded border border-[var(--color-border)] px-1.5 text-ui-xs text-[var(--color-foreground-subtle)]">
+                      {context}
+                    </span>
+                  ) : null}
+                  {!model.supportsTools ? (
+                    <span className="text-ui-xs text-[var(--color-foreground-subtlest)]">
+                      {t("vela.settings.modelNoTools")}
+                    </span>
+                  ) : null}
+                </div>
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  title={t("settings.modelProvider.edit")}
+                  aria-label={t("settings.modelProvider.edit")}
+                  disabled={disabled || editing !== null}
+                  onClick={() => setEditing({ index, draft: { ...model } })}
+                >
+                  <Pencil className="size-3.5" strokeWidth={1.8} />
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  title={t("settings.modelProvider.delete")}
+                  aria-label={t("settings.modelProvider.delete")}
+                  disabled={disabled || editing !== null}
+                  className="hover:text-[var(--color-danger)]"
+                  onClick={() =>
+                    onChange(models.filter((_, entryIndex) => entryIndex !== index))
+                  }
+                >
+                  <Trash2 className="size-3.5" strokeWidth={1.8} />
+                </Button>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {editing ? (
+        <ModelEditor
+          key={editing.index === null ? "new" : String(editing.index)}
+          initial={editing.draft}
+          editing={editing.index !== null}
+          onCancel={() => setEditing(null)}
+          onSubmit={commit}
+        />
+      ) : null}
+    </section>
+  );
+}
+
+function ModelEditor({
+  initial,
+  editing,
+  onSubmit,
+  onCancel,
+}: {
+  initial: ProviderModel;
+  editing: boolean;
+  onSubmit(draft: ProviderModel): string | null;
+  onCancel(): void;
+}) {
+  const [id, setId] = useState(initial.id);
+  const [name, setName] = useState(initial.name);
+  const [contextWindow, setContextWindow] = useState(
+    initial.contextWindow === null ? "" : String(initial.contextWindow),
+  );
+  const [supportsTools, setSupportsTools] = useState(initial.supportsTools);
+  const [enabled, setEnabled] = useState(initial.enabled);
+  const [error, setError] = useState<string | null>(null);
+
+  function submit(): void {
+    const rawContext = contextWindow.trim();
+    const parsedContext = rawContext === "" ? null : Number(rawContext);
+    if (
+      parsedContext !== null &&
+      (!Number.isInteger(parsedContext) || parsedContext <= 0)
+    ) {
+      setError(t("settings.modelProvider.modelMetadata.invalid.contextWindow"));
+      return;
+    }
+    const nextError = onSubmit({
+      id,
+      name,
+      contextWindow: parsedContext,
+      supportsTools,
+      enabled,
+    });
+    setError(nextError);
+  }
+
+  return (
+    <div className="mt-2 rounded-xl border border-[var(--color-border-hover)] bg-[var(--color-surface)] p-3">
+      <div className="mb-2.5 flex items-center justify-between gap-2">
+        <h4 className="text-ui-sm font-semibold text-[var(--color-foreground)]">
+          {editing ? t("vela.settings.modelEditorTitle") : t("settings.modelProvider.addModel")}
+        </h4>
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          title={t("common.close")}
+          aria-label={t("common.close")}
+          onClick={onCancel}
+        >
+          <X className="size-3.5" strokeWidth={1.8} />
+        </Button>
+      </div>
+
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <Field label={t("settings.modelProvider.modelId")}>
+          <input
+            autoFocus
+            value={id}
+            onChange={(event) => setId(event.target.value)}
+            placeholder={t("vela.settings.modelIdPlaceholder")}
+            className={settingsInputClass}
+          />
+        </Field>
+        <Field
+          label={t("settings.modelProvider.modelDisplayName")}
+          hint={t("vela.settings.modelNamePlaceholder")}
+        >
+          <input
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+            placeholder={t("vela.settings.modelNamePlaceholder")}
+            className={settingsInputClass}
+          />
+        </Field>
+        <Field
+          label={t("settings.modelProvider.contextWindow")}
+          hint={t("vela.settings.contextWindowPlaceholder")}
+        >
+          <input
+            value={contextWindow}
+            inputMode="numeric"
+            onChange={(event) => setContextWindow(event.target.value)}
+            placeholder="128000"
+            className={settingsInputClass}
+          />
+        </Field>
+        <div className="flex flex-col justify-end gap-2 pb-1">
+          <label className="flex items-center justify-between gap-3 text-ui-base text-[var(--color-foreground-subtle)]">
+            {t("vela.settings.modelTools")}
+            <Toggle
+              checked={supportsTools}
+              label={t("vela.settings.modelTools")}
+              onChange={setSupportsTools}
+            />
+          </label>
+          <label className="flex items-center justify-between gap-3 text-ui-base text-[var(--color-foreground-subtle)]">
+            {t("settings.modelProvider.enabled")}
+            <Toggle
+              checked={enabled}
+              label={t("vela.settings.modelEnable")}
+              onChange={setEnabled}
+            />
+          </label>
+        </div>
+      </div>
+
+      {error ? <p className="mt-2 text-ui-xs text-[var(--color-danger)]">{error}</p> : null}
+
+      <div className="mt-3 flex justify-end gap-2">
+        <Button variant="ghost" size="sm" onClick={onCancel}>
+          {t("settings.modelProvider.cancel")}
+        </Button>
+        <Button variant="primary" size="sm" onClick={submit}>
+          {t("settings.modelProvider.save")}
+        </Button>
+      </div>
+    </div>
+  );
+}

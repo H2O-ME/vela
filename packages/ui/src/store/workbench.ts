@@ -3,10 +3,10 @@ import type { IDisposable } from "@vela/rpc";
 import type {
   ConversationFrame,
   ConversationRow,
-  DeltaOp,
   PendingInteraction,
   PermissionUpdate,
   Project,
+  ProviderModel,
   ProviderView,
   Session,
   SessionControl,
@@ -17,6 +17,9 @@ import type {
 import { emptySessionUsage } from "@vela/shared";
 import type { ServiceAccess } from "@vela/client";
 import { t } from "../i18n/messages.js";
+import { applyDelta, EMPTY_CONTROL, EMPTY_META, type ProjectionState } from "./projection.js";
+
+export { applyDelta, EMPTY_CONTROL, type ProjectionState } from "./projection.js";
 
 /**
  * 工作台状态。
@@ -34,33 +37,11 @@ import { t } from "../i18n/messages.js";
  * 不是可缓存的请求/响应。Query 仍然适合 settings / provider 列表这类真正的请求/响应。
  */
 
-/** 客户端投影切片：applyDelta 的输入与输出，便于纯函数测试。 */
-interface ProjectionState {
-  rows: ConversationRow[];
-  totalCount: number;
-  firstRowId: number | null;
-  control: SessionControl;
-  meta: SessionMetaState;
-  usage: SessionUsageState;
-  pendingInteractions: PendingInteraction[];
-  revision: number;
-}
-
-export const EMPTY_CONTROL: SessionControl = {
-  phase: "draft",
-  sessionEnded: false,
-  canStop: false,
-  stopState: "idle",
-  stopTargetKind: "unknown",
-  lastError: null,
-};
-
-const EMPTY_META: SessionMetaState = { title: "", titleSource: "default" };
-
 export interface WorkbenchState {
   // 连接
   connected: boolean;
-  appVersion: string | null;
+  /** 应用版本 / 平台 / 数据目录；设置页「常规」读取，唯一来源是 Host 的 app.info。 */
+  appInfo: AppInfo | null;
 
   // 数据
   projects: Project[];
@@ -91,18 +72,22 @@ export interface WorkbenchState {
 
 export interface WorkbenchActions {
   setConnected(connected: boolean): void;
-  setAppVersion(version: string): void;
+  loadAppInfo(): Promise<void>;
 
   loadProjects(): Promise<void>;
   loadProviders(): Promise<void>;
   /** 保存 Provider 配置。密钥为空字符串表示"保留现有密钥"。 */
   saveProvider(input: {
-    id: string;
+    /** 缺省表示新建自定义 Provider；由服务端派生唯一 id。 */
+    id?: string;
     name: string;
     kind: string;
     baseUrl: string | null;
     apiKey?: string;
-  }): Promise<void>;
+    models?: ProviderModel[];
+    enabled?: boolean;
+  }): Promise<ProviderView>;
+  removeProvider(providerId: string): Promise<void>;
   addProject(rootPath: string): Promise<void>;
   selectProject(projectId: string): Promise<void>;
 
@@ -136,6 +121,13 @@ export interface WorkbenchActions {
 
 const EMPTY_ROWS: ConversationRow[] = [];
 
+/** `IAppService.info()` 的投影；`dataDir` 为 null 表示 Host 没有可展示的数据目录。 */
+export interface AppInfo {
+  version: string;
+  platform: string;
+  dataDir: string | null;
+}
+
 /**
  * 服务访问器：由 StoreProvider 注入一次。
  *
@@ -166,7 +158,7 @@ let subscription: IDisposable | null = null;
 
 export const useWorkbench = create<WorkbenchState & WorkbenchActions>((set, get) => ({
   connected: false,
-  appVersion: null,
+  appInfo: null,
 
   projects: [],
   sessions: [],
@@ -190,7 +182,11 @@ export const useWorkbench = create<WorkbenchState & WorkbenchActions>((set, get)
   loadingSessions: false,
 
   setConnected: (connected) => set({ connected }),
-  setAppVersion: (version) => set({ appVersion: version }),
+
+  async loadAppInfo() {
+    const services = requireServices();
+    set({ appInfo: await services.appService.info() });
+  },
 
   async loadProjects() {
     const services = requireServices();
@@ -211,8 +207,8 @@ export const useWorkbench = create<WorkbenchState & WorkbenchActions>((set, get)
   async saveProvider(input) {
     const services = requireServices();
     try {
-      await services.providerService.upsert({
-        id: input.id,
+      const saved = await services.providerService.upsert({
+        ...(input.id ? { id: input.id } : {}),
         name: input.name.trim(),
         kind: input.kind,
         baseUrl: input.baseUrl,
@@ -220,7 +216,21 @@ export const useWorkbench = create<WorkbenchState & WorkbenchActions>((set, get)
         ...(input.apiKey !== undefined && input.apiKey.trim().length > 0
           ? { apiKey: input.apiKey.trim() }
           : {}),
+        ...(input.models !== undefined ? { models: input.models } : {}),
+        ...(input.enabled !== undefined ? { enabled: input.enabled } : {}),
       });
+      await get().loadProviders();
+      return saved;
+    } catch (error) {
+      set({ errorMessage: describe(error) });
+      throw error;
+    }
+  },
+
+  async removeProvider(providerId) {
+    const services = requireServices();
+    try {
+      await services.providerService.remove({ providerId });
       await get().loadProviders();
     } catch (error) {
       set({ errorMessage: describe(error) });
@@ -490,95 +500,8 @@ async function resync(): Promise<void> {
 }
 
 /**
- * 纯函数：应用单条 delta。
- *
- * 语义是 ZCode `zcode-protocol-v4/apply.ts` 的宿主化改写，不得引入额外分支：
- * - 未加载 rowId 的 upsert/delta 是 no-op（不"复活"被逐出的行）；
- * - `row.removed` 删除 fromRowId 及之后的全部行；
- * - `state.updated` 键级整体替换，绝不深合并。
+ * 纯函数：应用单条 delta（实现见 `projection.ts`；这里重新导出保持测试入口不变）。
  */
-export function applyDelta(state: ProjectionState, delta: DeltaOp): ProjectionState {
-  switch (delta.op) {
-    case "row.appended": {
-      // 去重：重连后可能收到重叠帧，重复 append 会让同一行出现两次。
-      if (state.rows.some((entry) => entry.rowId === delta.row.rowId)) return state;
-      return {
-        ...state,
-        rows: [...state.rows, delta.row],
-        totalCount: state.totalCount + 1,
-        firstRowId: state.firstRowId ?? delta.row.rowId,
-      };
-    }
-    case "row.upserted": {
-      const index = state.rows.findLastIndex((entry) => entry.rowId === delta.row.rowId);
-      if (index === -1) return state;
-      const rows = [...state.rows];
-      rows[index] = delta.row;
-      return { ...state, rows };
-    }
-    case "row.delta": {
-      const index = state.rows.findLastIndex((entry) => entry.rowId === delta.rowId);
-      const target = index === -1 ? undefined : state.rows[index];
-      if (target === undefined) return state;
-      const rows = [...state.rows];
-      rows[index] = appendToRow(target, delta.path, delta.append);
-      return { ...state, rows };
-    }
-    case "row.removed": {
-      const rows = state.rows.filter((entry) => entry.rowId < delta.fromRowId);
-      const removed = state.rows.length - rows.length;
-      const removesEntireActiveBranch =
-        state.firstRowId !== null && delta.fromRowId <= state.firstRowId;
-      return {
-        ...state,
-        rows,
-        totalCount: removesEntireActiveBranch
-          ? 0
-          : Math.max(0, state.totalCount - removed),
-        firstRowId: removesEntireActiveBranch ? null : state.firstRowId,
-      };
-    }
-    case "state.updated": {
-      const patch = delta.patch;
-      return {
-        ...state,
-        control: patch.control ?? state.control,
-        meta: patch.meta ?? state.meta,
-        usage: patch.usage ?? state.usage,
-        pendingInteractions: patch.pendingInteractions ?? state.pendingInteractions,
-        revision: patch.revision ?? state.revision,
-      };
-    }
-  }
-}
-
-/** 流式追加：路径不存在或行类型不匹配时 no-op（协议保证不会发生）。 */
-function appendToRow(
-  row: ConversationRow,
-  path: "text" | "inputText" | "output.text" | "summaryText",
-  append: string,
-): ConversationRow {
-  switch (path) {
-    case "text":
-      if (row.kind === "assistantText" || row.kind === "reasoning") {
-        return { ...row, text: row.text + append };
-      }
-      return row;
-    case "inputText":
-      if (row.kind === "toolCall") {
-        return { ...row, inputText: row.inputText + append };
-      }
-      return row;
-    case "output.text":
-      if (row.kind === "toolCall" && row.output) {
-        return { ...row, output: { ...row.output, text: row.output.text + append } };
-      }
-      return row;
-    case "summaryText":
-      // subagent 行（ZCode 的 summaryText 宿主）尚未实现。
-      return row;
-  }
-}
 
 function describe(error: unknown): string {
   if (error instanceof Error) return error.message;

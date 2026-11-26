@@ -33,10 +33,17 @@ export function ComposerModelMenu() {
   const modelLabel = currentModel?.name ?? null;
   const disabled = !session;
 
-  // 已停用的 Provider 不参与选择；当前选中的 Provider 即使停用也要能回显。
-  const selectableProviders = providers.filter(
-    (provider) => provider.enabled && (provider.models.length > 0 || provider.id === currentProvider?.id),
-  );
+  // 已停用的 Provider / 单个停用的模型都不参与选择；
+  // 当前选中的 Provider 即使停用也要能回显，避免触发器的名字突然消失。
+  const selectableProviders = providers
+    .filter((provider) => provider.enabled)
+    .map((provider) => ({
+      provider,
+      models: provider.models.filter((model) => model.enabled),
+    }))
+    .filter(
+      ({ provider, models }) => models.length > 0 || provider.id === currentProvider?.id,
+    );
 
   return (
     <div className="relative flex min-w-0 items-center">
@@ -76,7 +83,7 @@ export function ComposerModelMenu() {
             {t("vela.composer.noModels")}
           </div>
         ) : (
-          selectableProviders.map((provider, providerIndex) => {
+          selectableProviders.map(({ provider, models }, providerIndex) => {
             const canUse = provider.hasApiKey;
             return (
               <Fragment key={provider.id}>
@@ -91,7 +98,7 @@ export function ComposerModelMenu() {
                     </span>
                   ) : null}
                 </div>
-                {provider.models.map((model) => {
+                {models.map((model) => {
                   const active =
                     selection?.providerId === provider.id && selection.modelId === model.id;
                   return (

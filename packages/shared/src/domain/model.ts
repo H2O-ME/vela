@@ -23,6 +23,11 @@ export const providerModelSchema = z
     name: z.string().min(1),
     contextWindow: z.number().int().positive().nullable(),
     supportsTools: z.boolean(),
+    /**
+     * 模型是否可选。设置页允许逐个停用模型；缺省 true 兼容加这个字段之前
+     * 落盘的旧 JSON（读取时由 schema 的 default 补齐）。
+     */
+    enabled: z.boolean().default(true),
   })
   .strict();
 

@@ -32,10 +32,9 @@ function AppBootstrap({ client }: { client: VelaClient }) {
 
     void (async () => {
       try {
-        const info = await client.services.appService.info();
-        state.setAppVersion(info.version);
+        await state.loadAppInfo();
       } catch {
-        // app.info 失败不影响主流程：它只用于显示版本号。
+        // app.info 失败不影响主流程：设置页「常规」会显示占位数据。
       }
 
       try {
