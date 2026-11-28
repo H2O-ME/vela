@@ -473,7 +473,15 @@ export function Workbench() {
             }}
           >
             {activeProject ? (
-              <section className="h-full min-h-0 overflow-hidden rounded-[var(--workspace-panel-radius)] border-[0.5px] border-[var(--color-border)] bg-[var(--color-background)] shadow-xs animate-in fade-in-0 duration-150 motion-reduce:animate-none">
+              <section
+                className={cn(
+                  "h-full min-h-0 overflow-hidden rounded-[var(--workspace-panel-radius)] border-[0.5px] border-[var(--color-border)] bg-[var(--color-background)] shadow-xs animate-in fade-in-0 duration-150 motion-reduce:animate-none",
+                  // 面板折叠由 React 状态唯一决定：持久化布局偶尔会把 panel
+                  // 恢复成极窄宽度，内容若继续渲染就会被裁成一条竖排文字。
+                  // hidden 只隐藏、不卸载，文件树展开态与预览滚动位置都保留。
+                  !sidePaneOpen && "hidden",
+                )}
+              >
                 <WorkspaceSidePane
                   activeTab={sidePaneTab}
                   onSelectTab={setSidePaneTab}
