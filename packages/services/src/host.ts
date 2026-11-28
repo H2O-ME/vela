@@ -4,6 +4,7 @@ import { ChannelServer, RpcPeer, type Transport } from "@vela/rpc";
 import {
   chatAttachmentRefSchema,
   displayConversationRowSchema,
+  mcpServerConfigSchema,
   permissionDecisionSchema,
   permissionUpdateSchema,
   projectSchema,
@@ -30,6 +31,8 @@ import { IFileService } from "#src/file/contract.js";
 import { FileService } from "#src/file/service.js";
 import { IGitService } from "#src/git/contract.js";
 import { GitServiceImpl } from "#src/git/service.js";
+import { IMcpService } from "#src/mcp/service.js";
+import { McpServiceImpl } from "#src/mcp/impl.js";
 import { IProjectService } from "#src/project/contract.js";
 import { ProjectService } from "#src/project/service.js";
 import { IProviderService } from "#src/provider/contract.js";
@@ -314,6 +317,16 @@ export async function createHost(
       setAutoDrain: { params: schemas.agentAutoDrain, result: okResult },
       respondPermission: { params: schemas.agentPermission, result: okResult },
     })
+    .register(IMcpService, new McpServiceImpl(paths.mcpFile, mcp), {
+      list: {},
+      save: {
+        params: z
+          .object({
+            servers: z.record(z.string().min(1), mcpServerConfigSchema),
+          })
+          .strict(),
+      },
+    })
     .register(IProviderService, new ProviderService(providersRepo), {
       list: { result: z.array(providerViewSchema) },
       upsert: { params: schemas.providerUpsert, result: providerViewSchema },
@@ -360,6 +373,7 @@ export async function createHost(
     gitService: collection.get(IGitService),
     terminalService: collection.get(ITerminalService),
     appService: collection.get(IAppService),
+    mcpService: collection.get(IMcpService),
   };
 
   // 频道集合与 accessor 必须一一对应：漏接一个服务会在启动时就暴露，

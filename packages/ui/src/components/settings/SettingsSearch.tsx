@@ -5,7 +5,12 @@ import { cn } from "../../lib/cn.js";
 import { usePresence } from "../../lib/usePresence.js";
 import { t } from "../../i18n/messages.js";
 
-export type SettingsSectionId = "general" | "appearance" | "modelProvider" | "archives";
+export type SettingsSectionId =
+  | "general"
+  | "appearance"
+  | "modelProvider"
+  | "mcp"
+  | "archives";
 
 interface SearchEntry {
   id: string;
@@ -50,7 +55,9 @@ export function SettingsSearch({
           ? t("settings.appearanceTitle")
           : section === "archives"
             ? t("settings.archivesTitle")
-            : t("settings.modelProviderTitle");
+            : section === "mcp"
+              ? t("settings.mcpTitle")
+              : t("settings.modelProviderTitle");
     const items: Array<{
       id: string;
       section: SettingsSectionId;
@@ -62,7 +69,8 @@ export function SettingsSearch({
         id: "general",
         section: "general",
         label: t("settings.systemTitle"),
-        keywords: "general 常规 通用 版本 version 平台 platform 数据目录 data directory",
+        keywords:
+          "general 常规 通用 版本 version 平台 platform 数据目录 data directory",
         isSection: true,
       },
       {
@@ -78,6 +86,31 @@ export function SettingsSearch({
         label: t("settings.modelProviderTitle"),
         keywords: "model provider 模型 供应商 provider api",
         isSection: true,
+      },
+      {
+        id: "mcp",
+        section: "mcp",
+        label: t("settings.mcpTitle"),
+        keywords: "mcp server 服务器 工具 tools stdio http sse 连接 connection",
+        isSection: true,
+      },
+      {
+        id: "mcp-add",
+        section: "mcp",
+        label: t("mcpSettings.add"),
+        keywords: "add server 添加 服务器 mcp",
+      },
+      {
+        id: "mcp-env",
+        section: "mcp",
+        label: t("mcpSettings.env"),
+        keywords: "environment variables 环境变量 env mcp",
+      },
+      {
+        id: "mcp-headers",
+        section: "mcp",
+        label: t("mcpSettings.headers"),
+        keywords: "http headers 请求头 header mcp",
       },
       {
         id: "archives",
@@ -147,7 +180,9 @@ export function SettingsSearch({
     if (!normalized) return entries;
     const tokens = normalized.split(/\s+/).filter(Boolean);
     return entries.filter((entry) => {
-      const haystack = `${entry.label} ${entry.keywords}`.normalize("NFKC").toLowerCase();
+      const haystack = `${entry.label} ${entry.keywords}`
+        .normalize("NFKC")
+        .toLowerCase();
       return tokens.every((token) => haystack.includes(token));
     });
   }, [entries, query]);
@@ -162,7 +197,9 @@ export function SettingsSearch({
   }, [open]);
 
   useEffect(() => {
-    setActiveIndex((index) => (results.length === 0 ? 0 : Math.min(index, results.length - 1)));
+    setActiveIndex((index) =>
+      results.length === 0 ? 0 : Math.min(index, results.length - 1),
+    );
   }, [results.length]);
 
   // 与 ZCode Dialog 一致：Escape 是浮层级快捷键，不依赖输入框保持焦点。
@@ -220,7 +257,9 @@ export function SettingsSearch({
                 onClose();
               } else if (event.key === "ArrowDown") {
                 event.preventDefault();
-                setActiveIndex((index) => Math.min(index + 1, results.length - 1));
+                setActiveIndex((index) =>
+                  Math.min(index + 1, results.length - 1),
+                );
               } else if (event.key === "ArrowUp") {
                 event.preventDefault();
                 setActiveIndex((index) => Math.max(index - 1, 0));
@@ -266,7 +305,9 @@ export function SettingsSearch({
                   {entry.label}
                 </span>
                 <span className="shrink-0 text-ui-xs text-[var(--color-foreground-subtlest)]">
-                  {entry.isSection ? t("settings.search.section") : entry.sectionLabel}
+                  {entry.isSection
+                    ? t("settings.search.section")
+                    : entry.sectionLabel}
                 </span>
               </button>
             ))

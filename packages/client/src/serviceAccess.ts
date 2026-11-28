@@ -5,6 +5,7 @@ import {
   IAttachmentService,
   IFileService,
   IGitService,
+  IMcpService,
   IProjectService,
   IProviderService,
   ISessionService,
@@ -31,6 +32,7 @@ export class ServiceAccess implements IServiceAccessor, IDisposable {
   readonly gitService: IGitService;
   readonly terminalService: ITerminalService;
   readonly appService: IAppService;
+  readonly mcpService: IMcpService;
 
   constructor(channelClient: ChannelClient) {
     this.projectService = ProxyChannel.toService<IProjectService>(
@@ -59,6 +61,9 @@ export class ServiceAccess implements IServiceAccessor, IDisposable {
     );
     this.appService = ProxyChannel.toService<IAppService>(
       channelClient.getChannel(IAppService.channelName),
+    );
+    this.mcpService = ProxyChannel.toService<IMcpService>(
+      channelClient.getChannel(IMcpService.channelName),
     );
   }
 

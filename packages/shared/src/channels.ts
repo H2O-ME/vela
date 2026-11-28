@@ -19,6 +19,7 @@ export const ServiceChannels = {
   Git: "git",
   Terminal: "terminal",
   App: "app",
+  Mcp: "mcp",
 } as const;
 
 export type ServiceChannelName =

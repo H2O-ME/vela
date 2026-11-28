@@ -10,7 +10,10 @@
  */
 
 // Descriptors & collection
-export { type ServiceDescriptor, createServiceDescriptor } from "#src/descriptors.js";
+export {
+  type ServiceDescriptor,
+  createServiceDescriptor,
+} from "#src/descriptors.js";
 export {
   ServiceCollection,
   type MethodValidators,
@@ -30,3 +33,4 @@ export { IAttachmentService } from "#src/attachment/contract.js";
 export { IGitService } from "#src/git/contract.js";
 export { ITerminalService } from "#src/terminal/contract.js";
 export { IAppService } from "#src/app/contract.js";
+export { IMcpService } from "#src/mcp/service.js";

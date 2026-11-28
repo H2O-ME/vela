@@ -1,5 +1,14 @@
 import { useEffect, useRef, useState } from "react";
-import { Archive, ArrowLeft, Boxes, Palette, Search, SlidersHorizontal, type LucideIcon } from "lucide-react";
+import {
+  Archive,
+  ArrowLeft,
+  Boxes,
+  Palette,
+  Plug,
+  Search,
+  SlidersHorizontal,
+  type LucideIcon,
+} from "lucide-react";
 import { cn } from "../../lib/cn.js";
 import { t, type MessageId } from "../../i18n/messages.js";
 import { VelaLogoBadge } from "../VelaLogo.js";
@@ -7,16 +16,25 @@ import { WindowControls } from "../WindowControls.js";
 import { Button } from "../ui/button.js";
 import { ConfirmDialog } from "../ui/prompt-dialog.js";
 import { SettingsSearch, type SettingsSectionId } from "./SettingsSearch.js";
-import { readLastSettingsSection, writeLastSettingsSection } from "../../lib/settingsPreferences.js";
+import {
+  readLastSettingsSection,
+  writeLastSettingsSection,
+} from "../../lib/settingsPreferences.js";
 import { GeneralSettingsSection } from "./GeneralSettingsSection.js";
 import { AppearanceSettingsSection } from "./AppearanceSettingsSection.js";
 import { ArchivesSettingsSection } from "./ArchivesSettingsSection.js";
 import { ModelSettingsSection } from "./ModelSettingsSection.js";
+import { McpSettingsSection } from "./McpSettingsSection.js";
 
-const SECTIONS: Array<{ id: SettingsSectionId; labelId: MessageId; icon: LucideIcon }> = [
+const SECTIONS: Array<{
+  id: SettingsSectionId;
+  labelId: MessageId;
+  icon: LucideIcon;
+}> = [
   { id: "general", labelId: "settings.systemTitle", icon: SlidersHorizontal },
   { id: "appearance", labelId: "settings.appearanceTitle", icon: Palette },
   { id: "modelProvider", labelId: "settings.modelProviderTitle", icon: Boxes },
+  { id: "mcp", labelId: "settings.mcpTitle", icon: Plug },
   { id: "archives", labelId: "settings.archivesTitle", icon: Archive },
 ];
 
@@ -28,19 +46,22 @@ const SECTIONS: Array<{ id: SettingsSectionId; labelId: MessageId; icon: LucideI
  * 面板用 `bg-background + 0.5px 边框 + 平台圆角`，与工作区是同一套 frame 语言。
  *
  * 分区只保留 Vela 真实具备的能力：常规（版本/平台/数据目录）、外观（主题）、
- * 模型设置（供应商与模型 CRUD）、归档管理（ZCode 同样把归档管理挂在设置页）。
- * ZCode 的账号、套餐、MCP、插件等分区没有对应服务，不放空入口。
+ * 模型设置（供应商与模型 CRUD）、MCP（服务器配置与连接状态）、归档管理。
+ * ZCode 的账号、套餐、插件等分区没有对应服务，不放空入口。
  */
 export function SettingsPage({ onBack }: { onBack(): void }) {
   // 分区记忆照 ZCode `writeLastSettingsSectionPreference`：首挂载即写，
   // 下次打开设置页回到上次停留的分区。
-  const [activeSection, setActiveSection] = useState<SettingsSectionId>(readLastSettingsSection);
+  const [activeSection, setActiveSection] = useState<SettingsSectionId>(
+    readLastSettingsSection,
+  );
   const [searchOpen, setSearchOpen] = useState(false);
   const navRef = useRef<HTMLElement>(null);
   // dirty 出口确认（ZCode OffPeakEditView handleBack 同交互）：表单脏时
   // 分区切换 / 返回工作区必须先过「丢弃」确认，条件渲染卸载会静默丢草稿。
   const [sectionDirty, setSectionDirty] = useState(false);
-  const [pendingSection, setPendingSection] = useState<SettingsSectionId | null>(null);
+  const [pendingSection, setPendingSection] =
+    useState<SettingsSectionId | null>(null);
   const [pendingBack, setPendingBack] = useState(false);
 
   function changeSection(section: SettingsSectionId): void {
@@ -77,7 +98,11 @@ export function SettingsPage({ onBack }: { onBack(): void }) {
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
-      if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey) {
+      if (
+        (event.ctrlKey || event.metaKey) &&
+        !event.shiftKey &&
+        !event.altKey
+      ) {
         if (event.key.toLowerCase() === "k") {
           event.preventDefault();
           setSearchOpen(true);
@@ -92,10 +117,13 @@ export function SettingsPage({ onBack }: { onBack(): void }) {
   useEffect(() => {
     const nav = navRef.current;
     if (!nav || nav.scrollHeight <= nav.clientHeight) return;
-    nav.querySelector<HTMLElement>('[aria-current="page"]')?.scrollIntoView({ block: "nearest" });
+    nav
+      .querySelector<HTMLElement>('[aria-current="page"]')
+      ?.scrollIntoView({ block: "nearest" });
   }, [activeSection]);
 
-  const active = SECTIONS.find((section) => section.id === activeSection) ?? SECTIONS[0];
+  const active =
+    SECTIONS.find((section) => section.id === activeSection) ?? SECTIONS[0];
   return (
     <div className="fixed inset-0 z-50 grid h-full w-full grid-cols-[268px_minmax(0,1fr)] overflow-hidden bg-[var(--color-background-win-alt)] animate-in fade-in-0 duration-150 motion-reduce:animate-none">
       {/* ZCode 的窗控容器带 px-2：图标组离窗口右沿约 20px，
@@ -137,7 +165,9 @@ export function SettingsPage({ onBack }: { onBack(): void }) {
               className="w-full justify-start gap-2 border-[var(--color-border)] bg-transparent text-[var(--color-foreground-subtle)]"
             >
               <Search className="size-4 shrink-0" strokeWidth={1.8} />
-              <span className="min-w-0 truncate text-ui-base">{t("settings.search.title")}</span>
+              <span className="min-w-0 truncate text-ui-base">
+                {t("settings.search.title")}
+              </span>
             </Button>
           </div>
 
@@ -147,7 +177,11 @@ export function SettingsPage({ onBack }: { onBack(): void }) {
             className="min-h-0 flex-1 overflow-y-auto px-2 pb-3"
           >
             <div className="space-y-4">
-              <div className="space-y-1" role="group" aria-labelledby="settings-group-basics">
+              <div
+                className="space-y-1"
+                role="group"
+                aria-labelledby="settings-group-basics"
+              >
                 <div
                   id="settings-group-basics"
                   className="px-2.5 pb-1 text-ui-sm font-medium text-[var(--color-foreground-subtle)]"
@@ -175,7 +209,9 @@ export function SettingsPage({ onBack }: { onBack(): void }) {
                       <span className="flex size-4 shrink-0 items-center justify-center">
                         <Icon className="size-4" strokeWidth={1.8} />
                       </span>
-                      <span className="min-w-0 flex-1 truncate text-ui-base">{label}</span>
+                      <span className="min-w-0 flex-1 truncate text-ui-base">
+                        {label}
+                      </span>
                     </button>
                   );
                 })}
@@ -192,7 +228,10 @@ export function SettingsPage({ onBack }: { onBack(): void }) {
           {/* 与 ZCode 一样，拖拽条必须给窗控按钮让位：整宽 app-drag 会覆盖
               下方的按钮，真实鼠标点击会被 OS 当成拖动窗口吞掉。
               三个 28px 按钮 + 2×2px 间距 + 容器 px-2 = 104px。 */}
-          <div className="mr-[104px] h-12 flex-none app-drag" aria-hidden="true" />
+          <div
+            className="mr-[104px] h-12 flex-none app-drag"
+            aria-hidden="true"
+          />
           <main className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]">
             <div className="mx-auto flex w-full max-w-4xl flex-col gap-8 px-4 pb-10 pt-0 lg:px-8">
               <h2 className="text-ui-settings-title font-semibold tracking-tight text-[var(--color-foreground)] lg:text-ui-settings-title-lg">
@@ -205,10 +244,19 @@ export function SettingsPage({ onBack }: { onBack(): void }) {
                 key={activeSection}
                 className="flex flex-col gap-8 animate-in fade-in-0 duration-150 motion-reduce:animate-none"
               >
-                {activeSection === "general" ? <GeneralSettingsSection /> : null}
-                {activeSection === "appearance" ? <AppearanceSettingsSection /> : null}
-                {activeSection === "modelProvider" ? <ModelSettingsSection onDirtyChange={setSectionDirty} /> : null}
-                {activeSection === "archives" ? <ArchivesSettingsSection /> : null}
+                {activeSection === "general" ? (
+                  <GeneralSettingsSection />
+                ) : null}
+                {activeSection === "appearance" ? (
+                  <AppearanceSettingsSection />
+                ) : null}
+                {activeSection === "modelProvider" ? (
+                  <ModelSettingsSection onDirtyChange={setSectionDirty} />
+                ) : null}
+                {activeSection === "mcp" ? <McpSettingsSection /> : null}
+                {activeSection === "archives" ? (
+                  <ArchivesSettingsSection />
+                ) : null}
               </div>
             </div>
           </main>

@@ -28,7 +28,9 @@ import { z } from "zod";
 // ---------------------------------------------------------------------------
 
 export const mcpServerTransportTypeSchema = z.enum(["stdio", "http", "sse"]);
-export type McpServerTransportType = z.infer<typeof mcpServerTransportTypeSchema>;
+export type McpServerTransportType = z.infer<
+  typeof mcpServerTransportTypeSchema
+>;
 
 const mcpServerConfigBaseSchema = {
   alwaysLoad: z.boolean().optional(),
@@ -159,7 +161,11 @@ export interface McpCallToolRequest {
 export interface McpCallToolOptions {
   signal?: AbortSignal;
   timeoutMs?: number;
-  onProgress?: (progress: { progress?: number; total?: number; message?: string }) => void;
+  onProgress?: (progress: {
+    progress?: number;
+    total?: number;
+    message?: string;
+  }) => void;
 }
 
 /**
@@ -211,7 +217,10 @@ export interface McpPort {
   pingServer?(name: string, options?: { timeoutMs?: number }): Promise<boolean>;
   status(): Record<string, McpServerStatus>;
   listTools(): McpToolDescriptor[];
-  callTool(request: McpCallToolRequest, options?: McpCallToolOptions): Promise<McpToolCallResult>;
+  callTool(
+    request: McpCallToolRequest,
+    options?: McpCallToolOptions,
+  ): Promise<McpToolCallResult>;
   /**
    * 收到 `notifications/tools/list_changed` 的累计次数。
    * 运行时在回合开始前比较该值，变了才重新注册工具。
@@ -295,3 +304,36 @@ export function mcpToolRiskLevel(
   if (annotations?.readOnlyHint === true) return "low";
   return "medium";
 }
+
+// ---------------------------------------------------------------------------
+// 设置页视图：配置 + 当前连接状态
+// ---------------------------------------------------------------------------
+
+export const mcpServerStatusSchema = z.object({
+  kind: mcpServerStatusKindSchema,
+  toolCount: z.number().int().nonnegative(),
+  error: z.string().optional(),
+  failureKind: mcpServerFailureKindSchema.optional(),
+});
+
+/**
+ * 设置页的一条服务器：配置（来自文件）+ 运行状态（来自适配器）。
+ *
+ * 同名服务器在 UI 上是一行；配置删除后适配器会删除 record，所以不存在
+ * "配置已删、状态还在"的孤儿行。
+ */
+export const mcpServerViewSchema = z.object({
+  name: z.string().min(1),
+  config: mcpServerConfigSchema,
+  status: mcpServerStatusSchema,
+});
+
+export type McpServerView = z.infer<typeof mcpServerViewSchema>;
+
+export const mcpSnapshotSchema = z.object({
+  servers: z.array(mcpServerViewSchema),
+  /** 配置文件存在但解析失败时的原因；UI 原样展示。 */
+  error: z.string().nullable(),
+});
+
+export type McpSnapshot = z.infer<typeof mcpSnapshotSchema>;
