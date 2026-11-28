@@ -118,8 +118,7 @@ export function ProjectSidebar({
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [busy, setBusy] = useState(false);
 
-  // 两层排序（ZCode `taskListOrdering`）：运行中置顶且按 createdAt 稳定排序，
-  // 不随流式事件互换位置；非运行层按 updatedAt 降序。
+  // 两层排序（ZCode `taskListOrdering`）：运行中置顶；非运行层按 updatedAt 降序。
   const sortedSessions = useMemo(
     () => [...sessions].sort(compareSessionListItemsWithRunningFirst),
     [sessions],
@@ -140,8 +139,7 @@ export function ProjectSidebar({
       map.get(session.projectId)?.push(session);
     return map;
   }, [projects, sortedSessions]);
-  // 未读视图按 unreadAt 倒序（ZCode 把 unread 与 timeline 归为 chronological），
-  // 同一时间戳再按 updatedAt；其他视图仍沿用运行态优先的两层排序。
+  // 未读视图按 unreadAt 倒序（ZCode 把 unread 与 timeline 归为 chronological）。
   const unreadSessions = useMemo(
     () =>
       sortedSessions
