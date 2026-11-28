@@ -21,6 +21,10 @@ export interface VelaBridge {
   /** 当前主题，供首屏避免闪烁。 */
   getTheme(): Promise<"light" | "dark">;
   platform: string;
+  /** 在系统文件管理器中定位（资源管理器 / Finder）。 */
+  showItemInFolder(absolutePath: string): Promise<void>;
+  /** 用系统默认程序打开文件或目录。 */
+  openPath(absolutePath: string): Promise<void>;
   /** 自绘窗控（Windows/Linux）。只作用于当前窗口。 */
   windowControls?: VelaWindowControls;
 }

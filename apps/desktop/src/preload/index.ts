@@ -25,21 +25,30 @@ import { PlatformChannels } from "@vela/shared/channels";
  * 缓冲，收到 `ServicePortReady` 后再交付——否则首启必然 30s 超时。
  */
 contextBridge.exposeInMainWorld("vela", {
-  pickDirectory: (): Promise<string | null> => ipcRenderer.invoke(PlatformChannels.PickDirectory),
-  getTheme: (): Promise<"light" | "dark"> => ipcRenderer.invoke(PlatformChannels.GetTheme),
+  pickDirectory: (): Promise<string | null> =>
+    ipcRenderer.invoke(PlatformChannels.PickDirectory),
+  getTheme: (): Promise<"light" | "dark"> =>
+    ipcRenderer.invoke(PlatformChannels.GetTheme),
   platform: process.platform,
+  showItemInFolder: (absolutePath: string): Promise<void> =>
+    ipcRenderer.invoke(PlatformChannels.ShowItemInFolder, absolutePath),
+  openPath: (absolutePath: string): Promise<void> =>
+    ipcRenderer.invoke(PlatformChannels.OpenPath, absolutePath),
   windowControls: {
     minimize: (): void => ipcRenderer.send(PlatformChannels.WindowMinimize),
-    toggleMaximize: (): void => ipcRenderer.send(PlatformChannels.WindowToggleMaximize),
+    toggleMaximize: (): void =>
+      ipcRenderer.send(PlatformChannels.WindowToggleMaximize),
     close: (): void => ipcRenderer.send(PlatformChannels.WindowClose),
     getState: (): Promise<{ maximized: boolean }> =>
       ipcRenderer.invoke(PlatformChannels.WindowGetState),
     onStateChanged: (
       handler: (state: { maximized: boolean }) => void,
     ): (() => void) => {
-      const listener = (_event: unknown, state: { maximized: boolean }) => handler(state);
+      const listener = (_event: unknown, state: { maximized: boolean }) =>
+        handler(state);
       ipcRenderer.on(PlatformChannels.WindowStateChanged, listener);
-      return () => ipcRenderer.off(PlatformChannels.WindowStateChanged, listener);
+      return () =>
+        ipcRenderer.off(PlatformChannels.WindowStateChanged, listener);
     },
   },
 });
@@ -75,7 +84,8 @@ window.addEventListener("message", (event) => {
 /** Host 崩溃通知：renderer 需要知道"连接为什么断了"，而不是无限等待。 */
 contextBridge.exposeInMainWorld("velaHostEvents", {
   onExited: (handler: (payload: { code: number }) => void) => {
-    const listener = (_event: unknown, payload: { code: number }) => handler(payload);
+    const listener = (_event: unknown, payload: { code: number }) =>
+      handler(payload);
     ipcRenderer.on(PlatformChannels.HostExited, listener);
     return () => ipcRenderer.off(PlatformChannels.HostExited, listener);
   },

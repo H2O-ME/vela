@@ -1,5 +1,10 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { AlertCircle, FileWarning, LoaderCircle } from "lucide-react";
+import {
+  AlertCircle,
+  ExternalLink,
+  FileWarning,
+  LoaderCircle,
+} from "lucide-react";
 import { FILE_TEXT_READ_LIMITS } from "@vela/shared";
 import { useVelaServices } from "../store/StoreProvider.js";
 import { t } from "../i18n/messages.js";
@@ -111,10 +116,38 @@ export function PreviewPane({
   }
 
   return (
-    <div className="h-full min-h-0 overflow-auto">
-      <pre className="w-max min-w-full px-3 py-3 font-mono text-ui-sm leading-relaxed whitespace-pre text-[var(--color-foreground)] select-text">
-        {state.content}
-      </pre>
+    <div className="flex h-full min-h-0 flex-col">
+      <div className="flex h-9 flex-none items-center gap-2 border-b border-[var(--color-border)] px-2">
+        <span
+          className="min-w-0 flex-1 truncate text-ui-base text-[var(--color-foreground-subtle)]"
+          title={relativePath}
+        >
+          {relativePath}
+        </span>
+        {window.vela ? (
+          <button
+            type="button"
+            title={t("chat.changeSummary.openInEditor")}
+            aria-label={t("chat.changeSummary.openInEditor")}
+            onClick={() => {
+              // 只读预览不提供编辑；"在编辑器中打开"交给系统默认程序。
+              const separator = window.vela?.platform === "win32" ? "\\" : "/";
+              const root = rootPath.replace(/[\\/]+$/, "");
+              void window.vela?.openPath(
+                `${root}${separator}${relativePath.split("/").join(separator)}`,
+              );
+            }}
+            className="flex size-7 shrink-0 items-center justify-center rounded-md text-[var(--color-foreground-subtle)] transition-colors hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-foreground)]"
+          >
+            <ExternalLink className="size-3.5" strokeWidth={1.8} />
+          </button>
+        ) : null}
+      </div>
+      <div className="min-h-0 flex-1 overflow-auto">
+        <pre className="w-max min-w-full px-3 py-3 font-mono text-ui-sm leading-relaxed whitespace-pre text-[var(--color-foreground)] select-text">
+          {state.content}
+        </pre>
+      </div>
     </div>
   );
 }
@@ -131,7 +164,9 @@ function PreviewNotice({
   return (
     <div className="flex h-full flex-col items-center justify-center gap-2 px-6 text-center">
       <span className="text-[var(--color-foreground-subtlest)]">{icon}</span>
-      <span className="text-ui-base text-[var(--color-foreground-subtle)]">{title}</span>
+      <span className="text-ui-base text-[var(--color-foreground-subtle)]">
+        {title}
+      </span>
       {description ? (
         <span className="max-w-sm break-words text-ui-sm text-[var(--color-foreground-subtlest)]">
           {description}

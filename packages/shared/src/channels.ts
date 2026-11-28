@@ -21,7 +21,8 @@ export const ServiceChannels = {
   App: "app",
 } as const;
 
-export type ServiceChannelName = (typeof ServiceChannels)[keyof typeof ServiceChannels];
+export type ServiceChannelName =
+  (typeof ServiceChannels)[keyof typeof ServiceChannels];
 
 /**
  * Electron IPC 频道名。仅在 preload ↔ main 之间使用。
@@ -52,6 +53,10 @@ export const PlatformChannels = {
   WindowClose: "vela:window-close",
   WindowGetState: "vela:window-get-state",
   WindowStateChanged: "vela:window-state-changed",
+  /** 原生文件动作：在文件管理器中显示 / 用默认程序打开（用户主动触发）。 */
+  ShowItemInFolder: "vela:show-item-in-folder",
+  OpenPath: "vela:open-path",
 } as const;
 
-export type PlatformChannelName = (typeof PlatformChannels)[keyof typeof PlatformChannels];
+export type PlatformChannelName =
+  (typeof PlatformChannels)[keyof typeof PlatformChannels];

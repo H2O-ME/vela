@@ -1,5 +1,12 @@
-import { app, BrowserWindow, dialog, ipcMain, nativeTheme, shell } from "electron";
-import { join } from "node:path";
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  ipcMain,
+  nativeTheme,
+  shell,
+} from "electron";
+import { isAbsolute, join } from "node:path";
 import { PlatformChannels } from "@vela/shared/channels";
 
 /**
@@ -58,7 +65,8 @@ function createMainWindow(): BrowserWindow {
 
   // 所有外链一律交给系统浏览器：应用内导航会让 renderer 脱离我们控制的安全上下文。
   window.webContents.setWindowOpenHandler(({ url }) => {
-    if (url.startsWith("https://") || url.startsWith("http://")) void shell.openExternal(url);
+    if (url.startsWith("https://") || url.startsWith("http://"))
+      void shell.openExternal(url);
     return { action: "deny" };
   });
 
@@ -66,7 +74,8 @@ function createMainWindow(): BrowserWindow {
     if (isAllowedNavigation(url, process.env.ELECTRON_RENDERER_URL)) return;
     event.preventDefault();
     // 只把 http(s) 交给系统浏览器；file: / 自定义 scheme 一律丢弃。
-    if (url.startsWith("https://") || url.startsWith("http://")) void shell.openExternal(url);
+    if (url.startsWith("https://") || url.startsWith("http://"))
+      void shell.openExternal(url);
   });
 
   const devUrl = process.env.ELECTRON_RENDERER_URL;
@@ -94,7 +103,9 @@ function isAllowedNavigation(url: string, devUrl: string | undefined): boolean {
   try {
     const target = new URL(url);
     const dev = new URL(devUrl);
-    return target.origin === dev.origin && target.pathname.startsWith(dev.pathname);
+    return (
+      target.origin === dev.origin && target.pathname.startsWith(dev.pathname)
+    );
   } catch {
     return false;
   }
@@ -140,7 +151,8 @@ if (!app.requestSingleInstanceLock()) {
     }
 
     app.on("activate", () => {
-      if (BrowserWindow.getAllWindows().length === 0) mainWindow = createMainWindow();
+      if (BrowserWindow.getAllWindows().length === 0)
+        mainWindow = createMainWindow();
     });
   });
 
@@ -183,7 +195,23 @@ function registerPlatformHandlers(): void {
   ipcMain.on(PlatformChannels.WindowClose, (event) => {
     BrowserWindow.fromWebContents(event.sender)?.close();
   });
+  // 路径由 renderer 的 Host 服务产生（项目根 / 文件相对路径拼接），但主进程仍
+  // 重新校验：只接受绝对路径，避免把相对路径按主进程 cwd 解析成意外位置。
+  ipcMain.handle(
+    PlatformChannels.ShowItemInFolder,
+    (_event, target: unknown) => {
+      if (typeof target !== "string" || !isAbsolute(target)) return;
+      shell.showItemInFolder(target);
+    },
+  );
+
+  ipcMain.handle(PlatformChannels.OpenPath, async (_event, target: unknown) => {
+    if (typeof target !== "string" || !isAbsolute(target)) return;
+    await shell.openPath(target);
+  });
+
   ipcMain.handle(PlatformChannels.WindowGetState, (event) => ({
-    maximized: BrowserWindow.fromWebContents(event.sender)?.isMaximized() ?? false,
+    maximized:
+      BrowserWindow.fromWebContents(event.sender)?.isMaximized() ?? false,
   }));
 }

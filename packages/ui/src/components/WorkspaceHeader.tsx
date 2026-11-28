@@ -231,9 +231,20 @@ function TaskHeaderMenu({
           {t("taskList.markAsUnread")}
         </MenuItem>
         {workspacePath ? (
-          <MenuItem icon={<Copy />} onSelect={() => copyText(workspacePath)}>
-            {t("appHeader.copyTaskPath")}
-          </MenuItem>
+          <>
+            <MenuItem
+              icon={<FolderOpen />}
+              onSelect={() => {
+                setMenuOpen(false);
+                void window.vela?.showItemInFolder(workspacePath);
+              }}
+            >
+              {t("appHeader.openInFileManager")}
+            </MenuItem>
+            <MenuItem icon={<Copy />} onSelect={() => copyText(workspacePath)}>
+              {t("appHeader.copyTaskPath")}
+            </MenuItem>
+          </>
         ) : null}
         <MenuItem icon={<Copy />} onSelect={() => copyText(sessionId)}>
           {t("appHeader.copySessionId")}

@@ -271,6 +271,9 @@ export const messages = {
   "chat.changeSummary.rewindLocked":
     "会话正在运行或有待处理的请求，完成后可撤销",
   "chat.changeSummary.reverted": "已撤销",
+  // 原生文件动作（ZCode appHeader.openInFileManager / chat.changeSummary.openInEditor）。
+  "appHeader.openInFileManager": "在文件管理器中打开",
+  "chat.changeSummary.openInEditor": "在编辑器中打开",
   "chat.changeSummary.rewindDialog.title": "撤销文件改动",
   "chat.changeSummary.rewindDialog.description":
     "撤销前会重新检查当前文件内容；如果文件已被其他进程改过，本次不会写入任何文件。",
