@@ -1,5 +1,17 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type Dispatch,
+  type SetStateAction,
+} from "react";
 import { useVelaServices } from "../store/StoreProvider.js";
+import {
+  buildWorkspaceGitStatusIndex,
+  type WorkspaceGitStatusIndex,
+} from "../lib/gitStatus.js";
 import {
   flattenWorkspaceFileTreeRows,
   getWorkspaceDirectoryChildDepth,
@@ -40,8 +52,10 @@ export function useWorkspaceFileTreeData({ rootPath }: { rootPath: string }): {
     options?: { force?: boolean; silent?: boolean; generation?: number },
   ) => Promise<DirectoryLoadResult>;
   refreshLoadedDirectories(): Promise<void>;
+  /** Git 状态装饰：文件路径 → 状态；目录路径 → 后代状态（按优先级去重）。 */
+  gitStatus: WorkspaceGitStatusIndex;
 } {
-  const { fileService } = useVelaServices();
+  const { fileService, gitService } = useVelaServices();
   const generationRef = useRef(0);
   const loadedDirectoryPathsRef = useRef<Set<string>>(new Set());
   const loadingDirectoryPathsRef = useRef<Set<string>>(new Set());
@@ -52,26 +66,38 @@ export function useWorkspaceFileTreeData({ rootPath }: { rootPath: string }): {
     Map<string, WorkspaceFileTreeNode[]>
   >(new Map());
   const [expandedPaths, setExpandedPaths] = useState<Set<string>>(new Set());
-  const [loadedDirectoryPaths, setLoadedDirectoryPaths] = useState<Set<string>>(new Set());
-  const [loadingDirectoryPaths, setLoadingDirectoryPaths] = useState<Set<string>>(new Set());
-  const [errorByDirectory, setErrorByDirectory] = useState<Map<string, Error>>(new Map());
+  const [loadedDirectoryPaths, setLoadedDirectoryPaths] = useState<Set<string>>(
+    new Set(),
+  );
+  const [loadingDirectoryPaths, setLoadingDirectoryPaths] = useState<
+    Set<string>
+  >(new Set());
+  const [errorByDirectory, setErrorByDirectory] = useState<Map<string, Error>>(
+    new Map(),
+  );
   const [refreshing, setRefreshing] = useState(false);
 
-  const setDirectoryLoading = useCallback((relativePath: string, loading: boolean) => {
-    const next = new Set(loadingDirectoryPathsRef.current);
-    if (loading) next.add(relativePath);
-    else next.delete(relativePath);
-    loadingDirectoryPathsRef.current = next;
-    setLoadingDirectoryPaths(next);
-  }, []);
+  const setDirectoryLoading = useCallback(
+    (relativePath: string, loading: boolean) => {
+      const next = new Set(loadingDirectoryPathsRef.current);
+      if (loading) next.add(relativePath);
+      else next.delete(relativePath);
+      loadingDirectoryPathsRef.current = next;
+      setLoadingDirectoryPaths(next);
+    },
+    [],
+  );
 
-  const setDirectoryLoaded = useCallback((relativePath: string, loaded: boolean) => {
-    const next = new Set(loadedDirectoryPathsRef.current);
-    if (loaded) next.add(relativePath);
-    else next.delete(relativePath);
-    loadedDirectoryPathsRef.current = next;
-    setLoadedDirectoryPaths(next);
-  }, []);
+  const setDirectoryLoaded = useCallback(
+    (relativePath: string, loaded: boolean) => {
+      const next = new Set(loadedDirectoryPathsRef.current);
+      if (loaded) next.add(relativePath);
+      else next.delete(relativePath);
+      loadedDirectoryPathsRef.current = next;
+      setLoadedDirectoryPaths(next);
+    },
+    [],
+  );
 
   const loadDirectory = useCallback(
     async (
@@ -92,7 +118,8 @@ export function useWorkspaceFileTreeData({ rootPath }: { rootPath: string }): {
       }
 
       // 同一目录的旧请求晚返回时不能覆盖新结果：目录级序号是最小可判定的版本。
-      const requestVersion = (directoryRequestVersionRef.current.get(relativePath) ?? 0) + 1;
+      const requestVersion =
+        (directoryRequestVersionRef.current.get(relativePath) ?? 0) + 1;
       directoryRequestVersionRef.current.set(relativePath, requestVersion);
       const isCurrentRequest = (): boolean =>
         generationRef.current === generation &&
@@ -146,7 +173,8 @@ export function useWorkspaceFileTreeData({ rootPath }: { rootPath: string }): {
         return "loaded";
       } catch (error) {
         if (!isCurrentRequest()) return "stale";
-        const nextError = error instanceof Error ? error : new Error(String(error));
+        const nextError =
+          error instanceof Error ? error : new Error(String(error));
         setErrorByDirectory((current) => {
           const next = new Map(current);
           next.set(relativePath, nextError);
@@ -168,7 +196,9 @@ export function useWorkspaceFileTreeData({ rootPath }: { rootPath: string }): {
 
     // 刷新所有已加载/已展开目录：只重读根目录会让 AI 在子目录里的改动继续显示旧缓存。
     // 不做全仓递归扫描，成本只与用户实际展开过的目录数成正比。
-    const queue = [...new Set(["", ...loadedDirectoryPathsRef.current, ...expandedPaths])];
+    const queue = [
+      ...new Set(["", ...loadedDirectoryPathsRef.current, ...expandedPaths]),
+    ];
     const worker = async (): Promise<void> => {
       while (queue.length > 0 && generationRef.current === generation) {
         const path = queue.shift();
@@ -183,7 +213,10 @@ export function useWorkspaceFileTreeData({ rootPath }: { rootPath: string }): {
 
     try {
       await Promise.all(
-        Array.from({ length: Math.min(REFRESH_CONCURRENCY, queue.length) }, worker),
+        Array.from(
+          { length: Math.min(REFRESH_CONCURRENCY, queue.length) },
+          worker,
+        ),
       );
     } finally {
       if (generationRef.current === generation) {
@@ -216,6 +249,43 @@ export function useWorkspaceFileTreeData({ rootPath }: { rootPath: string }): {
     };
   }, [loadDirectory, rootPath]);
 
+  // Git 状态装饰：文件树打开时取一次，watcher 事件后重取（Host 已做 250ms 合并）。
+  const [gitStatus, setGitStatus] = useState<WorkspaceGitStatusIndex>(() => ({
+    fileStatus: new Map(),
+    directoryStatuses: new Map(),
+  }));
+  const refreshGitStatus = useCallback(async (): Promise<void> => {
+    try {
+      const result = await gitService.status({ rootPath });
+      setGitStatus(
+        result.isRepository
+          ? buildWorkspaceGitStatusIndex(result.files)
+          : {
+              fileStatus: new Map(),
+              directoryStatuses: new Map(),
+            },
+      );
+    } catch {
+      // 非 git 仓库 / git 不可用：保持空装饰，不影响文件树本身。
+    }
+  }, [gitService, rootPath]);
+
+  useEffect(() => {
+    void refreshGitStatus();
+  }, [refreshGitStatus]);
+
+  // 文件 watcher（ZCode `WorkspaceFileTree` 的 fs.watch）：只在文件树挂载时订阅，
+  // 事件只表示"这些路径变了"，全部已展开/已加载目录按现有并发上限重读。
+  useEffect(() => {
+    const subscription = fileService.onDynamicFileTreeChanged({ rootPath })(
+      () => {
+        void refreshLoadedDirectories();
+        void refreshGitStatus();
+      },
+    );
+    return () => subscription.dispose();
+  }, [fileService, refreshGitStatus, refreshLoadedDirectories, rootPath]);
+
   const rows = useMemo(
     () =>
       flattenWorkspaceFileTreeRows({
@@ -245,5 +315,6 @@ export function useWorkspaceFileTreeData({ rootPath }: { rootPath: string }): {
     refreshing,
     loadDirectory,
     refreshLoadedDirectories,
+    gitStatus,
   };
 }

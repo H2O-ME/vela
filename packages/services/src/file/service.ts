@@ -1,4 +1,12 @@
-import type { FileEntry, FileTextSlice, WorkspaceFileList } from "@vela/shared";
+import { watch, type FSWatcher } from "node:fs";
+import { sep } from "node:path";
+import type {
+  FileEntry,
+  FileTextSlice,
+  FileTreeChange,
+  WorkspaceFileList,
+} from "@vela/shared";
+import { Emitter, type Event } from "@vela/rpc";
 import type { IFileService } from "#src/file/contract.js";
 import type { FileSystemService } from "#src/filesystem-service.js";
 
@@ -6,9 +14,17 @@ import type { FileSystemService } from "#src/filesystem-service.js";
  * FileService 实现。
  *
  * 薄封装：把契约参数转发给文件系统领域服务，不做编排。
- * 与 ZCode 的 `file/file.ts` 一样保持无状态。
+ * 文件树 watcher 是唯一的宿主状态：按 root 懒启动、事件合并后推送。
  */
 export class FileService implements IFileService {
+  private readonly treeChanges = new Emitter<FileTreeChange>();
+  private readonly watchers = new Map<string, FSWatcher>();
+  private readonly pendingPaths = new Map<string, Set<string>>();
+  private readonly flushTimers = new Map<
+    string,
+    ReturnType<typeof setTimeout>
+  >();
+
   constructor(private readonly files: FileSystemService) {}
 
   readdir(input: {
@@ -33,5 +49,72 @@ export class FileService implements IFileService {
     limit?: number;
   }): Promise<WorkspaceFileList> {
     return this.files.listWorkspaceFiles(input);
+  }
+
+  onDynamicFileTreeChanged(params: {
+    rootPath: string;
+  }): Event<FileTreeChange> {
+    this.ensureWatcher(params.rootPath);
+    return (listener) =>
+      this.treeChanges.event((change) => {
+        if (change.rootPath === params.rootPath) listener(change);
+      });
+  }
+
+  /** 释放所有 watcher（Host dispose / 测试收尾）；应用退出时由进程回收兜底。 */
+  dispose(): void {
+    for (const timer of this.flushTimers.values()) clearTimeout(timer);
+    this.flushTimers.clear();
+    this.pendingPaths.clear();
+    for (const watcher of this.watchers.values()) watcher.close();
+    this.watchers.clear();
+    this.treeChanges.dispose();
+  }
+
+  private ensureWatcher(rootPath: string): void {
+    if (this.watchers.has(rootPath)) return;
+    let watcher: FSWatcher;
+    try {
+      // recursive 在 Windows/macOS/Linux（Node 20+）都可用；只监听这一层目录树。
+      watcher = watch(rootPath, { recursive: true });
+    } catch {
+      // 路径不存在或无权限：不抛给 RPC，文件树仍可手动刷新。
+      return;
+    }
+
+    const flush = (): void => {
+      this.flushTimers.delete(rootPath);
+      const paths = [...(this.pendingPaths.get(rootPath) ?? [])];
+      this.pendingPaths.delete(rootPath);
+      if (paths.length > 0) this.treeChanges.fire({ rootPath, paths });
+    };
+
+    watcher.on("change", (_event, filename) => {
+      if (!filename) return;
+      const relative = String(filename).split(sep).join("/");
+      // .git 内部对象频繁变动，刷新文件树也不会显示它们。
+      if (relative === ".git" || relative.startsWith(".git/")) return;
+      let pending = this.pendingPaths.get(rootPath);
+      if (!pending) {
+        pending = new Set();
+        this.pendingPaths.set(rootPath, pending);
+      }
+      pending.add(relative);
+      // 250ms 合并窗口：一次保存/一批工具写入只触发一次刷新。
+      const existing = this.flushTimers.get(rootPath);
+      if (existing) clearTimeout(existing);
+      this.flushTimers.set(rootPath, setTimeout(flush, 250));
+    });
+
+    const close = (): void => {
+      this.watchers.delete(rootPath);
+      this.pendingPaths.delete(rootPath);
+      const timer = this.flushTimers.get(rootPath);
+      if (timer) clearTimeout(timer);
+      this.flushTimers.delete(rootPath);
+    };
+    watcher.on("error", close);
+    watcher.on("close", close);
+    this.watchers.set(rootPath, watcher);
   }
 }

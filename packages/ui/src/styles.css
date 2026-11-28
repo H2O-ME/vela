@@ -110,6 +110,12 @@
 
   --color-accent-surface: #ebf4ff;
   --color-success: #1e8a3e;
+  --color-git-modified: #e07b00;
+  --color-git-added: #1e8a3e;
+  --color-git-deleted: #e03131;
+  --color-git-renamed: #0b7fff;
+  --color-git-untracked: #1e8a3e;
+  --color-git-descendant: #e07b00;
   --color-success-surface: #eaf7ee;
   --color-danger: #e03131;
   --color-danger-surface: rgba(224, 49, 49, 0.1);
@@ -171,6 +177,12 @@
   --color-accent: #38bdf8;
   --color-accent-surface: rgba(64, 153, 255, 0.16);
   --color-success: #46bf72;
+  --color-git-modified: #fbbf24;
+  --color-git-added: #2dd4bf;
+  --color-git-deleted: #f87171;
+  --color-git-renamed: #38bdf8;
+  --color-git-untracked: #2dd4bf;
+  --color-git-descendant: #fbbf24;
   --color-success-surface: rgba(70, 191, 114, 0.16);
   --color-danger: #ff5c5c;
   --color-danger-surface: rgba(255, 92, 92, 0.14);

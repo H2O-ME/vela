@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { FileSystemService } from "@vela/services/node";
+import { FileService, FileSystemService } from "@vela/services/node";
 
 /**
  * 文件服务（文件树 / 只读预览的数据来源）。
@@ -30,35 +30,57 @@ writeFileSync(join(root, "binary.bin"), Buffer.from([0x00, 0x01, 0x02, 0x03]));
 writeFileSync(join(root, "large.txt"), "x".repeat(300 * 1024));
 
 test("readdir：目录在前、同类型按名称排序，relativePath 相对 workspace 根", async () => {
-  const entries = await files.readdir({ rootPath: root, relativePath: "", includeHidden: true });
+  const entries = await files.readdir({
+    rootPath: root,
+    relativePath: "",
+    includeHidden: true,
+  });
   assert.deepEqual(
     entries.map((entry) => `${entry.type}:${entry.relativePath}`),
-    ["directory:src", "directory:zdir", "file:.env", "file:a.txt", "file:binary.bin", "file:large.txt"],
+    [
+      "directory:src",
+      "directory:zdir",
+      "file:.env",
+      "file:a.txt",
+      "file:binary.bin",
+      "file:large.txt",
+    ],
   );
 });
 
 test("readdir：默认隐藏 dotfiles，文件树可显式打开", async () => {
   const hidden = await files.readdir({ rootPath: root, relativePath: "" });
-  assert.equal(hidden.some((entry) => entry.name === ".env"), false);
+  assert.equal(
+    hidden.some((entry) => entry.name === ".env"),
+    false,
+  );
 
   const visible = await files.readdir({
     rootPath: root,
     relativePath: "",
     includeHidden: true,
   });
-  assert.equal(visible.some((entry) => entry.name === ".env"), true);
+  assert.equal(
+    visible.some((entry) => entry.name === ".env"),
+    true,
+  );
 });
 
 test("readdir：子目录只读一层", async () => {
   const entries = await files.readdir({ rootPath: root, relativePath: "src" });
   assert.deepEqual(entries, [
-    { name: "main.ts", relativePath: "src/main.ts", type: "file", isSymbolicLink: false },
+    {
+      name: "main.ts",
+      relativePath: "src/main.ts",
+      type: "file",
+      isSymbolicLink: false,
+    },
   ]);
 });
 
 test("readdir：读取失败向上抛，文件树才能显示该目录的错误", async () => {
-  await assert.rejects(
-    () => files.readdir({ rootPath: root, relativePath: "missing-directory" }),
+  await assert.rejects(() =>
+    files.readdir({ rootPath: root, relativePath: "missing-directory" }),
   );
   await assert.rejects(
     () => files.readdir({ rootPath: root, relativePath: "../outside" }),
@@ -67,7 +89,10 @@ test("readdir：读取失败向上抛，文件树才能显示该目录的错误"
 });
 
 test("readTextFile：默认读全文片段", async () => {
-  const slice = await files.readTextFile({ rootPath: root, relativePath: "a.txt" });
+  const slice = await files.readTextFile({
+    rootPath: root,
+    relativePath: "a.txt",
+  });
   assert.equal(slice.content, "hello vela");
   assert.equal(slice.bytesRead, 10);
   assert.equal(slice.totalBytes, 10);
@@ -89,7 +114,10 @@ test("readTextFile：offset/length 支持分段读取", async () => {
 });
 
 test("readTextFile：超过 256KB 返回 truncated 而不是把整文件读进内存", async () => {
-  const slice = await files.readTextFile({ rootPath: root, relativePath: "large.txt" });
+  const slice = await files.readTextFile({
+    rootPath: root,
+    relativePath: "large.txt",
+  });
   assert.equal(slice.bytesRead, 256 * 1024);
   assert.equal(slice.totalBytes, 300 * 1024);
   assert.equal(slice.truncated, true);
@@ -97,7 +125,10 @@ test("readTextFile：超过 256KB 返回 truncated 而不是把整文件读进�
 });
 
 test("readTextFile：NUL 字节判定为二进制，content 为空", async () => {
-  const slice = await files.readTextFile({ rootPath: root, relativePath: "binary.bin" });
+  const slice = await files.readTextFile({
+    rootPath: root,
+    relativePath: "binary.bin",
+  });
   assert.equal(slice.isBinary, true);
   assert.equal(slice.content, "");
 });
@@ -108,7 +139,36 @@ test("readTextFile：目录与非 workspace 路径都拒绝", async () => {
     /fs\.not-a-file/,
   );
   await assert.rejects(
-    () => files.readTextFile({ rootPath: root, relativePath: "../outside.txt" }),
+    () =>
+      files.readTextFile({ rootPath: root, relativePath: "../outside.txt" }),
     /path\.outside-workspace/,
   );
+});
+
+test("文件 watcher：写入后合并推送相对路径，dispose 后不再触发", async () => {
+  const watchedRoot = mkdtempSync(join(tmpdir(), "vela-watch-"));
+  const service = new FileService(files);
+  const changes: string[][] = [];
+  const subscription = service.onDynamicFileTreeChanged({
+    rootPath: watchedRoot,
+  })((change) => {
+    changes.push(change.paths);
+  });
+
+  try {
+    writeFileSync(join(watchedRoot, "watched.txt"), "hello", "utf8");
+    const started = Date.now();
+    while (changes.length === 0 && Date.now() - started < 5000) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    assert.ok(
+      changes.length > 0,
+      "watcher must emit after a filesystem change",
+    );
+    assert.ok(changes.some((paths) => paths.includes("watched.txt")));
+  } finally {
+    subscription.dispose();
+    service.dispose();
+    rmSync(watchedRoot, { recursive: true, force: true });
+  }
 });

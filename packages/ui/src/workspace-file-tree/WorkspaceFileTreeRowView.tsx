@@ -1,7 +1,17 @@
 import type { CSSProperties, KeyboardEvent, MouseEvent } from "react";
 import { AlertCircle, ChevronRight, LoaderCircle } from "lucide-react";
 import { cn } from "../lib/cn.js";
-import { FileDisplayIcon, resolveFileDisplayDescriptor } from "../lib/fileDisplay.js";
+import {
+  FileDisplayIcon,
+  resolveFileDisplayDescriptor,
+} from "../lib/fileDisplay.js";
+import {
+  getGitStatusDotClassName,
+  getGitStatusIndicator,
+  getGitStatusLabel,
+  getGitStatusTextClassName,
+  type WorkspaceFileGitStatus,
+} from "../lib/gitStatus.js";
 import type { WorkspaceFileTreeRow } from "./model.js";
 import { WorkspaceFileTreeRowName } from "./WorkspaceFileTreeRowName.js";
 import { t } from "../i18n/messages.js";
@@ -24,14 +34,21 @@ export function WorkspaceFileTreeRowView({
   onToggleDirectory,
   onOpenPreview,
   onKeyDown,
+  gitStatus = null,
+  directoryGitStatuses = [],
 }: {
   row: WorkspaceFileTreeRow;
   selected: boolean;
   style: CSSProperties;
+  gitStatus?: WorkspaceFileGitStatus | null;
+  directoryGitStatuses?: readonly WorkspaceFileGitStatus[];
   onSelect(relativePath: string): void;
   onToggleDirectory(row: WorkspaceFileTreeRow): void;
   onOpenPreview(row: WorkspaceFileTreeRow): void;
-  onKeyDown(event: KeyboardEvent<HTMLDivElement>, row: WorkspaceFileTreeRow): void;
+  onKeyDown(
+    event: KeyboardEvent<HTMLDivElement>,
+    row: WorkspaceFileTreeRow,
+  ): void;
 }) {
   const isDirectory = row.type === "directory";
   const rowStyle = {
@@ -48,7 +65,9 @@ export function WorkspaceFileTreeRowView({
             "repeating-linear-gradient(to right, transparent 0 calc(0.375rem - 1px), var(--color-border) calc(0.375rem - 1px) 0.375rem, transparent 0.375rem 0.75rem)",
         }
       : null;
-  const fileIconSrc = isDirectory ? null : resolveFileDisplayDescriptor(row.relativePath).fileIconSrc;
+  const fileIconSrc = isDirectory
+    ? null
+    : resolveFileDisplayDescriptor(row.relativePath).fileIconSrc;
 
   const handleClick = (event: MouseEvent<HTMLDivElement>): void => {
     onSelect(row.relativePath);
@@ -105,6 +124,32 @@ export function WorkspaceFileTreeRowView({
             slashClassName="mx-1 text-[var(--color-foreground-subtlest)]"
           />
         </span>
+        {!isDirectory && gitStatus ? (
+          <span
+            aria-label={getGitStatusLabel(gitStatus)}
+            title={getGitStatusLabel(gitStatus)}
+            className={cn(
+              "ml-auto shrink-0 font-mono text-ui-base font-bold leading-none",
+              getGitStatusTextClassName(gitStatus),
+            )}
+          >
+            {getGitStatusIndicator(gitStatus)}
+          </span>
+        ) : null}
+        {isDirectory && directoryGitStatuses.length > 0 ? (
+          <span
+            aria-label="●"
+            title={directoryGitStatuses.map(getGitStatusLabel).join(", ")}
+            className="ml-auto flex shrink-0 items-center"
+          >
+            <span
+              className={cn(
+                "size-[7px] rounded-full",
+                getGitStatusDotClassName(directoryGitStatuses[0]!),
+              )}
+            />
+          </span>
+        ) : null}
         {row.loading ? (
           <LoaderCircle
             className="ml-2 size-3 shrink-0 animate-spin text-[var(--color-foreground-subtlest)]"

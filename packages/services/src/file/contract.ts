@@ -2,8 +2,10 @@ import {
   ServiceChannels,
   type FileEntry,
   type FileTextSlice,
+  type FileTreeChange,
   type WorkspaceFileList,
 } from "@vela/shared";
+import type { Event } from "@vela/rpc";
 import { createServiceDescriptor } from "../descriptors.js";
 
 /**
@@ -46,6 +48,16 @@ export interface IFileService {
     rootPath: string;
     limit?: number;
   }): Promise<WorkspaceFileList>;
+
+  /**
+   * 文件树变更事件（ZCode `WorkspaceFileTree` 的 watcher）。
+   *
+   * 订阅时 Host 才为该 root 启动 `fs.watch(recursive)`；250ms 合并窗口，
+   * 事件只表示"这些路径变了"，目录内容仍由客户端按需 `readdir`。
+   */
+  onDynamicFileTreeChanged(params: { rootPath: string }): Event<FileTreeChange>;
 }
 
-export const IFileService = createServiceDescriptor<IFileService>(ServiceChannels.File);
+export const IFileService = createServiceDescriptor<IFileService>(
+  ServiceChannels.File,
+);

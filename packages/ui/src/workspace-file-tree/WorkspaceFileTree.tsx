@@ -1,6 +1,20 @@
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { AlertCircle, Files, LoaderCircle, RefreshCw } from "lucide-react";
+import {
+  AlertCircle,
+  Files,
+  ListFilter,
+  LoaderCircle,
+  RefreshCw,
+} from "lucide-react";
 import { Button } from "../components/ui/button.js";
 import { cn } from "../lib/cn.js";
 import {
@@ -37,9 +51,24 @@ export function WorkspaceFileTree({
 }) {
   const tree = useWorkspaceFileTreeData({ rootPath });
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
+  const [showChangedOnly, setShowChangedOnly] = useState(false);
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  // 仅变更文件：目录按后代聚合状态保留，文件按自身状态保留；
+  // 未展开目录的变更已经计入祖先，因此过滤后仍能一路看到变化的文件。
+  const visibleRows = useMemo(
+    () =>
+      showChangedOnly
+        ? tree.rows.filter((row) =>
+            row.type === "directory"
+              ? (tree.gitStatus.directoryStatuses.get(row.relativePath)
+                  ?.length ?? 0) > 0
+              : tree.gitStatus.fileStatus.has(row.relativePath),
+          )
+        : tree.rows,
+    [showChangedOnly, tree.gitStatus, tree.rows],
+  );
   const virtualizer = useVirtualizer({
-    count: tree.rows.length,
+    count: visibleRows.length,
     getScrollElement: () => scrollRef.current,
     estimateSize: () => ROW_HEIGHT_PX,
     overscan: 12,
@@ -70,7 +99,10 @@ export function WorkspaceFileTree({
         return next;
       });
       if (!row.expanded) {
-        void tree.loadDirectory(row.relativePath, getWorkspaceDirectoryChildDepth(row.relativePath));
+        void tree.loadDirectory(
+          row.relativePath,
+          getWorkspaceDirectoryChildDepth(row.relativePath),
+        );
       }
     },
     [tree],
@@ -99,7 +131,11 @@ export function WorkspaceFileTree({
         if (!row.expanded) handleToggleDirectory(row);
         return;
       }
-      if (event.key === "ArrowLeft" && row.type === "directory" && row.expanded) {
+      if (
+        event.key === "ArrowLeft" &&
+        row.type === "directory" &&
+        row.expanded
+      ) {
         event.preventDefault();
         handleToggleDirectory(row);
       }
@@ -120,6 +156,31 @@ export function WorkspaceFileTree({
         <h3 className="min-w-0 flex-1 truncate text-ui-base font-medium text-[var(--color-foreground-subtle)]">
           {title}
         </h3>
+        {tree.gitStatus.fileStatus.size > 0 ? (
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            title={t(
+              showChangedOnly
+                ? "workspaceFileTree.showAllFiles"
+                : "workspaceFileTree.showChangedFiles",
+            )}
+            aria-label={t(
+              showChangedOnly
+                ? "workspaceFileTree.showAllFiles"
+                : "workspaceFileTree.showChangedFiles",
+            )}
+            aria-pressed={showChangedOnly}
+            className={
+              showChangedOnly
+                ? "bg-[var(--color-selected)] !text-[var(--color-foreground)]"
+                : undefined
+            }
+            onClick={() => setShowChangedOnly((value) => !value)}
+          >
+            <ListFilter className="size-3.5" strokeWidth={1.8} />
+          </Button>
+        ) : null}
         <Button
           variant="ghost"
           size="icon-sm"
@@ -129,7 +190,10 @@ export function WorkspaceFileTree({
           onClick={() => void tree.refreshLoadedDirectories()}
         >
           <RefreshCw
-            className={cn("size-3.5", (tree.refreshing || rootLoading) && "animate-spin")}
+            className={cn(
+              "size-3.5",
+              (tree.refreshing || rootLoading) && "animate-spin",
+            )}
             strokeWidth={1.8}
           />
         </Button>
@@ -147,8 +211,15 @@ export function WorkspaceFileTree({
             icon={<LoaderCircle className="size-4 animate-spin" />}
             title={t("vela.fileTree.loading")}
           />
-        ) : tree.rows.length === 0 ? (
-          <Notice icon={<Files className="size-4" />} title={t("vela.fileTree.empty")} />
+        ) : visibleRows.length === 0 ? (
+          <Notice
+            icon={<Files className="size-4" />}
+            title={t(
+              showChangedOnly
+                ? "vela.fileTree.noChangedFiles"
+                : "vela.fileTree.empty",
+            )}
+          />
         ) : (
           <div
             role="tree"
@@ -157,7 +228,7 @@ export function WorkspaceFileTree({
             style={{ height: `${virtualizer.getTotalSize()}px` }}
           >
             {virtualizer.getVirtualItems().map((virtualItem) => {
-              const row = tree.rows[virtualItem.index];
+              const row = visibleRows[virtualItem.index];
               if (!row) return null;
               return (
                 <WorkspaceFileTreeRowView
@@ -165,7 +236,10 @@ export function WorkspaceFileTree({
                   row={row}
                   selected={
                     selectedPath !== null &&
-                    areWorkspaceRelativePathsEqual(selectedPath, row.relativePath)
+                    areWorkspaceRelativePathsEqual(
+                      selectedPath,
+                      row.relativePath,
+                    )
                   }
                   style={{
                     height: `${virtualItem.size}px`,
@@ -175,6 +249,12 @@ export function WorkspaceFileTree({
                   onToggleDirectory={handleToggleDirectory}
                   onOpenPreview={handleOpenPreview}
                   onKeyDown={handleRowKeyDown}
+                  gitStatus={
+                    tree.gitStatus.fileStatus.get(row.relativePath) ?? null
+                  }
+                  directoryGitStatuses={
+                    tree.gitStatus.directoryStatuses.get(row.relativePath) ?? []
+                  }
                 />
               );
             })}
@@ -197,7 +277,9 @@ function Notice({
   return (
     <div className="flex flex-col items-center gap-2 px-4 py-8 text-center">
       <span className="text-[var(--color-foreground-subtlest)]">{icon}</span>
-      <span className="text-ui-base text-[var(--color-foreground-subtle)]">{title}</span>
+      <span className="text-ui-base text-[var(--color-foreground-subtle)]">
+        {title}
+      </span>
       {description ? (
         <span className="max-w-full break-words text-ui-sm text-[var(--color-foreground-subtlest)]">
           {description}

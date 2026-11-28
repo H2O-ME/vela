@@ -32,6 +32,18 @@ export interface FileTextSlice {
 }
 
 /**
+ * 文件树变更通知（ZCode `WorkspaceFileTree` 的 fs watcher 对应物）。
+ *
+ * 只带变化路径供客户端决定是否刷新已展开目录；不推送目录内容，
+ * 树仍按需 `readdir`，避免一次 agent 批量写入触发整棵树重传。
+ */
+export interface FileTreeChange {
+  rootPath: string;
+  /** 相对 workspace 根；事件合并窗口内的去重路径。 */
+  paths: string[];
+}
+
+/**
  * workspace 全量文件索引（供 composer 的 @ 文件引用搜索）。
  *
  * 对齐 ZCode `listWorkspaceFiles*` 的语义：只返回相对路径、结果有上限，
