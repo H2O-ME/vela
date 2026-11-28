@@ -220,6 +220,12 @@ export const messages = {
   "chat.attachments.unsupportedType": "不支持的文件类型（仅图片与文本文件）",
   "chat.attachments.tooLarge": "附件过大",
   "chat.attachments.image": "图片附件",
+  // 用户消息附件预览（chat.attachments.preview.* 照 ZCode；文本预览文案本仓补充）。
+  "chat.attachments.preview.open": "打开图片预览",
+  "chat.attachments.preview.loading": "正在加载图片预览…",
+  "chat.attachments.preview.loadingText": "正在加载文本预览…",
+  "chat.attachments.preview.unavailable": "这张图片已无法预览。",
+  "chat.attachments.preview.unavailableText": "这个附件已无法预览。",
   // 助手正文操作行（ZCode ConversationAssistantTextActions 的 Vela 子集：复制 + 时间）。
   "chat.message.copy": "复制",
   "chat.message.time.yesterday": "昨天 {time}",
