@@ -14,9 +14,20 @@ import {
   ListFilter,
   LoaderCircle,
   RefreshCw,
+  Search,
+  X,
 } from "lucide-react";
 import { Button } from "../components/ui/button.js";
 import { cn } from "../lib/cn.js";
+import { useVelaServices } from "../store/StoreProvider.js";
+import {
+  FileDisplayIcon,
+  resolveFileDisplayDescriptor,
+} from "../lib/fileDisplay.js";
+import {
+  getGitStatusIndicator,
+  getGitStatusTextClassName,
+} from "../lib/gitStatus.js";
 import {
   areWorkspaceRelativePathsEqual,
   getWorkspaceDirectoryChildDepth,
@@ -50,9 +61,34 @@ export function WorkspaceFileTree({
   onOpenPreview(relativePath: string): void;
 }) {
   const tree = useWorkspaceFileTreeData({ rootPath });
+  const { fileService } = useVelaServices();
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
   const [showChangedOnly, setShowChangedOnly] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [fileIndex, setFileIndex] = useState<string[] | null>(null);
+  const [searchLoading, setSearchLoading] = useState(false);
   const scrollRef = useRef<HTMLDivElement | null>(null);
+
+  // 搜索索引与 composer 的 @ 引用共用 listWorkspaceFiles；首次输入时才拉，
+  // 与 ZCode `useWorkspaceFileSearchIndex` 的懒加载一致（不在打开文件树时扫全仓）。
+  useEffect(() => {
+    if (searchQuery.trim().length === 0 || fileIndex !== null || searchLoading)
+      return;
+    setSearchLoading(true);
+    fileService
+      .listWorkspaceFiles({ rootPath })
+      .then((result) => setFileIndex(result.files))
+      .catch(() => setFileIndex([]))
+      .finally(() => setSearchLoading(false));
+  }, [fileIndex, fileService, rootPath, searchLoading, searchQuery]);
+
+  const searchResults = useMemo(() => {
+    const query = searchQuery.trim().toLowerCase();
+    if (query.length === 0 || fileIndex === null) return null;
+    return fileIndex
+      .filter((path) => path.toLowerCase().includes(query))
+      .slice(0, 100);
+  }, [fileIndex, searchQuery]);
   // 仅变更文件：目录按后代聚合状态保留，文件按自身状态保留；
   // 未展开目录的变更已经计入祖先，因此过滤后仍能一路看到变化的文件。
   const visibleRows = useMemo(
@@ -199,8 +235,91 @@ export function WorkspaceFileTree({
         </Button>
       </div>
 
+      <div className="flex shrink-0 items-center px-2 pb-1">
+        <div className="relative min-w-0 flex-1">
+          <Search
+            className="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-[var(--color-foreground-subtlest)]"
+            strokeWidth={1.8}
+            aria-hidden="true"
+          />
+          <input
+            type="text"
+            value={searchQuery}
+            aria-label={t("workspaceFileTree.searchLabel")}
+            placeholder={t("workspaceFileTree.searchPlaceholder")}
+            onChange={(event) => setSearchQuery(event.currentTarget.value)}
+            onKeyDown={(event) => {
+              if (event.key !== "Escape") return;
+              event.preventDefault();
+              setSearchQuery("");
+            }}
+            className="h-7 w-full rounded-md border border-transparent bg-transparent pl-7 pr-7 text-ui-base text-[var(--color-foreground)] outline-none placeholder:text-[var(--color-foreground-subtlest)] focus:border-[var(--color-input-border-focused)] focus:bg-[var(--color-input)]"
+          />
+          {searchQuery.length > 0 ? (
+            <button
+              type="button"
+              aria-label={t("workspaceFileTree.clearSearch")}
+              title={t("workspaceFileTree.clearSearch")}
+              onClick={() => setSearchQuery("")}
+              className="absolute right-1 top-1/2 flex size-5 -translate-y-1/2 items-center justify-center rounded-md text-[var(--color-foreground-subtlest)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-foreground)]"
+            >
+              <X className="size-3" strokeWidth={2} />
+            </button>
+          ) : null}
+        </div>
+      </div>
+
       <div ref={scrollRef} className="min-h-0 flex-1 overflow-auto px-1 py-1">
-        {blockingRootError ? (
+        {searchResults !== null ? (
+          searchResults.length === 0 ? (
+            <Notice
+              icon={
+                searchLoading ? (
+                  <LoaderCircle className="size-4 animate-spin" />
+                ) : (
+                  <Search className="size-4" />
+                )
+              }
+              title={t("workspaceFileTree.searchEmpty")}
+            />
+          ) : (
+            <div className="flex w-full flex-col">
+              {searchResults.map((relativePath) => {
+                const gitStatus =
+                  tree.gitStatus.fileStatus.get(relativePath) ?? null;
+                return (
+                  <button
+                    key={relativePath}
+                    type="button"
+                    title={relativePath}
+                    onClick={() => onOpenPreview(relativePath)}
+                    className="flex h-7 w-full min-w-0 items-center gap-1.5 rounded-lg px-2 text-left text-ui-base text-[var(--color-foreground)] transition-colors hover:bg-[var(--color-surface-hover)]"
+                  >
+                    <FileDisplayIcon
+                      src={
+                        resolveFileDisplayDescriptor(relativePath).fileIconSrc
+                      }
+                      className="size-4 shrink-0"
+                    />
+                    <span className="min-w-0 flex-1 truncate">
+                      {relativePath}
+                    </span>
+                    {gitStatus ? (
+                      <span
+                        className={cn(
+                          "shrink-0 font-mono text-ui-base font-bold leading-none",
+                          getGitStatusTextClassName(gitStatus),
+                        )}
+                      >
+                        {getGitStatusIndicator(gitStatus)}
+                      </span>
+                    ) : null}
+                  </button>
+                );
+              })}
+            </div>
+          )
+        ) : blockingRootError ? (
           <Notice
             icon={<AlertCircle className="size-4" />}
             title={t("vela.fileTree.readError")}
