@@ -1,0 +1,140 @@
+import { ArrowDownToLine, ArrowUpFromLine, Paperclip, Pencil, Trash2 } from "lucide-react";
+import { useVelaStore } from "../store/StoreProvider.js";
+import { Button } from "./ui/button.js";
+import { t } from "../i18n/messages.js";
+
+/**
+ * 待发送消息队列（composer 上方的队列面板）。
+ *
+ * 对齐 ZCode `v4/ConversationQueuePanel.tsx` 的可见部分：面板挂在 composer
+ * 顶部（`rounded-t-2xl` + `-mb-7 pb-7` 让列表与输入卡共用一条上边缘）、
+ * 每行是「文本 + 立即 + 编辑 + 上移/下移 + 删除」，暂停时顶部给横幅与「继续」入口。
+ *
+ * 未实现的 ZCode 能力（不伪造入口）：
+ * - 拖拽排序（dnd-kit）：用上移/下移按钮表达同一 reorder 命令，保持零新依赖；
+ * - 多窗口编辑锁（Vela 单窗口，editQueueItem 不带 editorId/CAS）。
+ */
+export function ConversationQueuePanel() {
+  const queue = useVelaStore((state) => state.queue);
+  const removeQueuedItem = useVelaStore((state) => state.removeQueuedItem);
+  const sendQueuedNow = useVelaStore((state) => state.sendQueuedNow);
+  const resumeQueue = useVelaStore((state) => state.resumeQueue);
+  const startQueueEdit = useVelaStore((state) => state.startQueueEdit);
+  const reorderQueuedItem = useVelaStore((state) => state.reorderQueuedItem);
+
+  // 队列为空时不占位：面板只在有排队输入时出现（ZCode 同规则）。
+  if (queue.items.length === 0) return null;
+
+  return (
+    <div className="relative z-0 -mb-7 w-full overflow-hidden rounded-t-2xl border-[0.5px] border-[var(--color-border)] bg-[var(--color-panel)] p-1 pb-7 backdrop-blur-md">
+      {!queue.autoDrain ? (
+        <div className="mb-1 flex min-h-10 items-center gap-3 rounded-xl border border-[var(--color-border)]/70 bg-[var(--color-background)] px-3 py-2 text-ui-base text-[var(--color-foreground)]">
+          <span className="min-w-0 flex-1">
+            {queue.pauseReason === "stopped"
+              ? t("chat.queue.paused.stopped")
+              : queue.pauseReason === "error"
+                ? t("chat.queue.paused.error")
+                : t("chat.queue.paused.stopped")}
+          </span>
+          <Button
+            variant="ghost"
+            size="sm"
+            aria-label={t("chat.queue.resume.description")}
+            title={t("chat.queue.resume.description")}
+            className="shrink-0 text-[var(--color-foreground-subtle)] hover:text-[var(--color-foreground)]"
+            onClick={() => void resumeQueue()}
+          >
+            {t("chat.queue.resume")}
+          </Button>
+        </div>
+      ) : null}
+      <ul className="space-y-0.5">
+        {queue.items.map((item, index) => {
+          const previous = queue.items[index - 1];
+          const next = queue.items[index + 1];
+          const afterNext = queue.items[index + 2];
+          return (
+            <li
+              key={item.queueItemId}
+              className="group/queue-item relative flex items-center gap-2 rounded-xl px-1.5 py-1 pr-1 transition-colors hover:bg-[var(--color-surface-hover)]/40"
+            >
+              <span
+                className="flex min-w-0 flex-1 items-center gap-1.5 text-ui-base text-[var(--color-foreground)]"
+                title={item.text}
+              >
+                {item.attachments && item.attachments.length > 0 ? (
+                  <span
+                    className="flex shrink-0 items-center gap-0.5 text-[var(--color-foreground-subtlest)]"
+                    title={t("chat.composer.attachment")}
+                  >
+                    <Paperclip className="size-3.5" strokeWidth={1.8} />
+                    <span className="text-ui-xs">{item.attachments.length}</span>
+                  </span>
+                ) : null}
+                <span className="min-w-0 truncate">
+                  {item.text || (item.attachments?.length ? t("chat.composer.attachment") : "")}
+                </span>
+              </span>
+              <Button
+                variant="secondary"
+                size="sm"
+                className="gap-1"
+                onClick={() => void sendQueuedNow(item.queueItemId)}
+              >
+                <ArrowUpFromLine className="size-3.5" />
+                {t("chat.queue.sendNow")}
+              </Button>
+              <Button
+                variant="ghost"
+                size="icon"
+                aria-label={t("chat.queue.edit")}
+                title={t("chat.queue.edit")}
+                className="opacity-0 transition-opacity group-hover/queue-item:opacity-100 focus-visible:opacity-100"
+                onClick={() => startQueueEdit(item.queueItemId, item.text)}
+              >
+                <Pencil className="size-4" />
+              </Button>
+              {/* 上移/下移表达 ZCode reorderQueueItem（beforeQueueItemId / 队尾）；
+                  首行上移、末行下移是 no-op，按钮禁用。悬停显隐同 ZCode 的次级操作。 */}
+              <Button
+                variant="ghost"
+                size="icon"
+                aria-label={t("chat.queue.moveUp")}
+                title={t("chat.queue.moveUp")}
+                disabled={previous === undefined}
+                className="opacity-0 transition-opacity group-hover/queue-item:opacity-100 focus-visible:opacity-100"
+                onClick={() =>
+                  void reorderQueuedItem(item.queueItemId, previous?.queueItemId ?? null)
+                }
+              >
+                <ArrowUpFromLine className="size-4" />
+              </Button>
+              <Button
+                variant="ghost"
+                size="icon"
+                aria-label={t("chat.queue.moveDown")}
+                title={t("chat.queue.moveDown")}
+                disabled={next === undefined}
+                className="opacity-0 transition-opacity group-hover/queue-item:opacity-100 focus-visible:opacity-100"
+                onClick={() =>
+                  void reorderQueuedItem(item.queueItemId, afterNext?.queueItemId ?? null)
+                }
+              >
+                <ArrowDownToLine className="size-4" />
+              </Button>
+              <Button
+                variant="ghost"
+                size="icon"
+                aria-label={t("chat.queue.remove")}
+                title={t("chat.queue.remove")}
+                onClick={() => void removeQueuedItem(item.queueItemId)}
+              >
+                <Trash2 className="size-4" />
+              </Button>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}

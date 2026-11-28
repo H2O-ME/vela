@@ -61,19 +61,22 @@ function triggerTone(mode: SessionPermissionMode): string {
 
 export function ComposerPermissionMenu() {
   const sessionId = useVelaStore((state) => state.activeSessionId);
-  const mode = useVelaStore(
-    (state) =>
-      state.sessions.find((entry) => entry.id === state.activeSessionId)?.permissionMode ??
-      "build",
+  const sessionMode = useVelaStore(
+    (state) => state.sessions.find((entry) => entry.id === state.activeSessionId)?.permissionMode,
   );
+  const draftMode = useVelaStore((state) => state.draftPermissionMode);
+  const activeProjectId = useVelaStore((state) => state.activeProjectId);
   const setSessionPermissionMode = useVelaStore((state) => state.patchActiveSession);
+  const setDraftPermissionMode = useVelaStore((state) => state.setDraftPermissionMode);
 
   const [open, setOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
 
+  // 草稿页还没有会话：模式先记在 store 里，首发建会话后由 patch 落库。
+  const mode = sessionMode ?? draftMode ?? "build";
   const selected = MODE_OPTIONS.find((option) => option.id === mode) ?? MODE_OPTIONS[0]!;
   const SelectedIcon = selected.icon;
-  const disabled = !sessionId;
+  const disabled = !sessionId && !activeProjectId;
 
   return (
     <div className="relative flex min-w-0 items-center">
@@ -114,7 +117,9 @@ export function ComposerPermissionMenu() {
               aria-checked={active}
               onClick={() => {
                 setOpen(false);
-                if (!active) void setSessionPermissionMode({ permissionMode: option.id });
+                if (active) return;
+                if (sessionId) void setSessionPermissionMode({ permissionMode: option.id });
+                else setDraftPermissionMode(option.id);
               }}
               className="relative flex min-h-13 w-full items-start gap-3 rounded-md py-2 pl-2 pr-8 text-left text-ui-base text-[var(--color-foreground)] transition-colors hover:bg-[var(--color-surface-hover)]"
             >

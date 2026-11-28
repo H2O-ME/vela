@@ -21,6 +21,19 @@ export interface TextPart {
   text: string;
 }
 
+/**
+ * 用户消息里的图片输入（多模态）。
+ *
+ * 与 ZCode 的 `FileUIPart` 对齐的部分：真正发给模型的是"媒体类型 + 字节"，
+ * 而不是路径——Host 在写行时已把附件落盘，水合时读回 base64。
+ * 不含 data URL 前缀：provider 适配层负责拼装成各 SDK 需要的形态。
+ */
+export interface ImagePart {
+  type: "image";
+  mediaType: string;
+  dataBase64: string;
+}
+
 export interface ToolCallPart {
   type: "toolCall";
   toolCallId: string;
@@ -29,7 +42,7 @@ export interface ToolCallPart {
   inputText: string;
 }
 
-export type ContentPart = TextPart | ToolCallPart;
+export type ContentPart = TextPart | ToolCallPart | ImagePart;
 
 export interface ChatMessage {
   role: "user" | "assistant" | "tool";

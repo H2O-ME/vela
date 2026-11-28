@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { idSchema, timestampSchema } from "../ids.js";
+import { chatAttachmentRefSchema } from "./attachment.js";
 import {
   conversationRowSchema,
   displayConversationRowSchema,
@@ -32,6 +33,8 @@ import {
 export const PROTOCOL_LIMITS = {
   maxFrameBytes: 1024 * 1024,
   snapshotTailWindowRows: 60,
+  /** rows/range 单页上限；照 ZCode `PROTOCOL_V4_LIMITS.rowsRangeMaxLimit`。 */
+  rowsRangeMaxLimit: 200,
 } as const;
 
 export const PROTOCOL_VERSION = 1;
@@ -57,6 +60,61 @@ export type StreamablePath = z.infer<typeof streamablePathSchema>;
 //
 // 之前的 `permission.request` / `permission.dismiss` 旁路协议已删除。
 
+/**
+ * 权限规则与规则更新。
+ *
+ * 照 ZCode `contracts/src/interfaces/permission.port.ts` 的
+ * `PermissionRuleValue` / `PermissionUpdate`：用户选择"本会话始终允许"时，
+ * 协议上不是新增一个 `allow_session` 裁决值，而是 `decision: "allow"` 加一条
+ * **会话级规则更新**。区别很重要：
+ *
+ * - 裁决值描述"这一次怎么办"，规则更新描述"以后怎么办"；
+ * - ZCode 的持久化规则与会话规则走不同字段（`permissionUpdates` vs
+ *   `sessionPermissionUpdates`），后者永不落盘。Vela 目前只实现会话级。
+ */
+export const permissionRuleBehaviorSchema = z.enum(["allow", "deny", "ask"]);
+
+export type PermissionRuleBehavior = z.infer<typeof permissionRuleBehaviorSchema>;
+
+export const permissionRuleValueSchema = z
+  .object({
+    toolName: z.string().min(1),
+    ruleContent: z.string().optional(),
+  })
+  .strict();
+
+export type PermissionRuleValue = z.infer<typeof permissionRuleValueSchema>;
+
+export const permissionUpdateSchema = z
+  .object({
+    type: z.literal("addRules"),
+    behavior: permissionRuleBehaviorSchema,
+    rules: z.array(permissionRuleValueSchema).min(1),
+  })
+  .strict();
+
+export type PermissionUpdate = z.infer<typeof permissionUpdateSchema>;
+
+/**
+ * 审批选项（ZCode PermissionDialog 渲染 `request.options` 的宿主化）：
+ * 选项由 Host 生成、随 payload 下发（含"本会话始终允许"的规则粒度），
+ * UI 按 optionId 映射本地化标签，不自行编排规则。
+ */
+export const permissionOptionIdSchema = z.enum(["deny", "allow", "allowSession"]);
+
+export type PermissionOptionId = z.infer<typeof permissionOptionIdSchema>;
+
+export const permissionOptionSchema = z
+  .object({
+    optionId: permissionOptionIdSchema,
+    /** 选中后随裁决一并提交的会话级规则（allowSession 时有值）。 */
+    permissionUpdates: z.array(permissionUpdateSchema).optional(),
+    description: z.string().optional(),
+  })
+  .strict();
+
+export type PermissionOption = z.infer<typeof permissionOptionSchema>;
+
 export const permissionRequestPayloadSchema = z.object({
   kind: z.literal("permission"),
   toolCallId: z.string(),
@@ -65,6 +123,8 @@ export const permissionRequestPayloadSchema = z.object({
   summary: z.string(),
   /** 工具入参原样，供 UI 展示与用户判断。 */
   detail: z.unknown(),
+  /** Host 生成的审批选项（ZCode `request.options`）；UI 按 optionId 渲染标签。 */
+  options: z.array(permissionOptionSchema).min(1),
 });
 
 export type PermissionRequestPayload = z.infer<typeof permissionRequestPayloadSchema>;
@@ -80,6 +140,71 @@ export const pendingInteractionSchema = z.object({
 
 export type PendingInteraction = z.infer<typeof pendingInteractionSchema>;
 
+// ── inputRouting（这条输入会被怎么处理）──────────────────────────────────────
+//
+// 照 ZCode `zcode-protocol-v4/snapshot.ts` 的 inputRouting：
+// 路由是 **Host 的权威判断**，不是客户端按 `control.canStop` 猜出来的。
+// Vela 只实现 startNow / enqueue 两种模式；guide / reject / choice
+// 属于 steer、命令拦截与 held-queue 裁决，能力未落地前不会下发，
+// 但枚举保持 ZCode 原样，避免以后新增模式时再改协议形状。
+export const inputRoutingSchema = z.object({
+  mode: z.enum(["startNow", "enqueue", "guide", "reject", "choice"]),
+  /** mode=reject 时必带；enqueue/guide/choice 可带（例如回退原因）。 */
+  reasonCode: z.string().optional(),
+});
+
+export type InputRouting = z.infer<typeof inputRoutingSchema>;
+
+/**
+ * 发送命令的投递覆盖（ZCode `sendText.requestedDelivery`，Desktop 只用前两档）：
+ * - `startNow`：抢占当前 turn 立即发送（原子，不经过队列接纳，队列保留）；
+ * - `queue`：无论忙闲都入队。
+ * 缺省 = Host 按 inputRouting 权威裁决。guide 依赖 steer 能力，Vela 未实现。
+ */
+export const requestedDeliverySchema = z.enum(["startNow", "queue"]);
+
+export type RequestedDelivery = z.infer<typeof requestedDeliverySchema>;
+
+// ── queue（运行中追加的输入）────────────────────────────────────────────────
+//
+// 照 ZCode `zcode-protocol-v4/snapshot.ts` 的 queue 段：
+// - 队列是 **Host 内存权威**，不落库；进程死亡即丢，由用户决定是否重发。
+// - 运行中提交的输入入队，turn 正常结束后按序自动续跑（autoDrain）。
+// - 队列项在被消费前不是 userInput 行：入队不产生对话内容，出队才落行。
+//
+// 一期支持文本项与附件引用（图片 / 文本文件）：ZCode 的斜杠命令队列项、
+// 编辑锁（editLock）在本仓库没有对应能力，不放进协议（缺能力就不伪造字段）。
+
+export const queueItemSchema = z.object({
+  queueItemId: z.string().min(1),
+  text: z.string(),
+  /** 队列项携带的附件引用（与 userInput 行同形状）；出队发送时一起落行。 */
+  attachments: z.array(chatAttachmentRefSchema).optional(),
+  /** `promoting` = 已被选中即将启动；客户端应展示为不可编辑的过渡态。 */
+  state: z.enum(["queued", "promoting"]),
+  createdAt: timestampSchema,
+});
+
+export type QueueItem = z.infer<typeof queueItemSchema>;
+
+export const queueStateSchema = z.object({
+  items: z.array(queueItemSchema),
+  /**
+   * 是否在 turn 结束后自动消费队首。
+   *
+   * ZCode 有 `setAutoDrain` 暂停入口；Vela 一期固定为 true（不提供暂停），
+   * 字段保留是为了让客户端能按 ZCode 的形状读取，不把队列语义写死成"永远自动跑"。
+   */
+  autoDrain: z.boolean(),
+  /**
+   * 暂停原因（ZCode 同名字段）：stopped = 用户中断，error = 本轮出错，
+   * manual = 用户手动暂停。缺省时客户端用通用文案。
+   */
+  pauseReason: z.enum(["stopped", "manual", "error"]).optional(),
+});
+
+export type QueueState = z.infer<typeof queueStateSchema>;
+
 // ── state.updated ───────────────────────────────────────────────────────────
 
 /**
@@ -93,6 +218,8 @@ export const statePatchSchema = z.object({
   meta: sessionMetaStateSchema.optional(),
   usage: sessionUsageStateSchema.optional(),
   pendingInteractions: z.array(pendingInteractionSchema).optional(),
+  inputRouting: inputRoutingSchema.optional(),
+  queue: queueStateSchema.optional(),
 });
 
 export type StatePatch = z.infer<typeof statePatchSchema>;
@@ -129,6 +256,36 @@ export const rowsWindowSchema = z.object({
 
 export type RowsWindow = z.infer<typeof rowsWindowSchema>;
 
+/**
+ * rows/range：游标制行分页（ZCode `v4ConversationRowsRangeParamsSchema` 的子集）。
+ *
+ * 快照只带尾部窗口，更早的历史必须能按需取回——否则超出 60 行的会话永远
+ * 卷不到顶。分页**无 index 语义**：全序 = rowId 升序，客户端按 rowId 合并。
+ * `beforeRowId` 缺省表示从当前尾部向前。
+ */
+export const rowsRangeQuerySchema = z
+  .object({
+    sessionId: idSchema,
+    beforeRowId: z.number().int().nonnegative().optional(),
+    limit: z.number().int().min(1).max(PROTOCOL_LIMITS.rowsRangeMaxLimit),
+  })
+  .strict();
+
+export type RowsRangeQuery = z.infer<typeof rowsRangeQuerySchema>;
+
+export const rowsRangeResultSchema = z.object({
+  /** rowId 升序；逐行降级，坏行退化成 unreadable 占位而不是整页失败。 */
+  rows: z.array(displayConversationRowSchema),
+  /** 服务端取值时的水位（Vela 的 revision 与 seq 同源）。 */
+  atSeq: z.number(),
+  atRevision: z.number().int().nonnegative(),
+  atLogEpoch: z.string(),
+  /** beforeRowId 方向是否还有更早的行。 */
+  hasMore: z.boolean(),
+});
+
+export type RowsRangeResult = z.infer<typeof rowsRangeResultSchema>;
+
 export const conversationSnapshotSchema = z.object({
   kind: z.literal("snapshot"),
   protocolVersion: z.literal(PROTOCOL_VERSION),
@@ -147,6 +304,8 @@ export const conversationSnapshotSchema = z.object({
   meta: sessionMetaStateSchema,
   usage: sessionUsageStateSchema,
   pendingInteractions: z.array(pendingInteractionSchema),
+  inputRouting: inputRoutingSchema,
+  queue: queueStateSchema,
   rows: rowsWindowSchema,
 });
 
@@ -173,6 +332,8 @@ export interface ConversationProjection {
   meta: z.infer<typeof sessionMetaStateSchema>;
   usage: z.infer<typeof sessionUsageStateSchema>;
   pendingInteractions: PendingInteraction[];
+  inputRouting: InputRouting;
+  queue: QueueState;
   totalCount: number;
   firstRowId: number | null;
   seq: number;
@@ -185,37 +346,3 @@ export const permissionDecisionSchema = z.enum(["allow", "deny"]);
 
 export type PermissionDecision = z.infer<typeof permissionDecisionSchema>;
 
-/**
- * 权限规则与规则更新。
- *
- * 照 ZCode `contracts/src/interfaces/permission.port.ts` 的
- * `PermissionRuleValue` / `PermissionUpdate`：用户选择"本会话始终允许"时，
- * 协议上不是新增一个 `allow_session` 裁决值，而是 `decision: "allow"` 加一条
- * **会话级规则更新**。区别很重要：
- *
- * - 裁决值描述"这一次怎么办"，规则更新描述"以后怎么办"；
- * - ZCode 的持久化规则与会话规则走不同字段（`permissionUpdates` vs
- *   `sessionPermissionUpdates`），后者永不落盘。Vela 目前只实现会话级。
- */
-export const permissionRuleBehaviorSchema = z.enum(["allow", "deny", "ask"]);
-
-export type PermissionRuleBehavior = z.infer<typeof permissionRuleBehaviorSchema>;
-
-export const permissionRuleValueSchema = z
-  .object({
-    toolName: z.string().min(1),
-    ruleContent: z.string().optional(),
-  })
-  .strict();
-
-export type PermissionRuleValue = z.infer<typeof permissionRuleValueSchema>;
-
-export const permissionUpdateSchema = z
-  .object({
-    type: z.literal("addRules"),
-    behavior: permissionRuleBehaviorSchema,
-    rules: z.array(permissionRuleValueSchema).min(1),
-  })
-  .strict();
-
-export type PermissionUpdate = z.infer<typeof permissionUpdateSchema>;

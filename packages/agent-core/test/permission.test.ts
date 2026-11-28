@@ -72,6 +72,32 @@ test("forgetSession clears only that session", async () => {
   );
 });
 
+test("ruleContent narrows Bash session rules to a command prefix", async () => {
+  const delegate = countingBroker("deny");
+  const broker = new PolicyPermissionBroker(delegate);
+  const signal = new AbortController().signal;
+  const bash = (command: string): PermissionRequest => ({
+    ...request,
+    toolName: "Bash",
+    sideEffect: "execute",
+    input: { command },
+  });
+
+  // 「本会话始终允许 Bash:npm」只覆盖 npm 开头的命令。
+  broker.applySessionRules("ses_a", [{ toolName: "Bash", ruleContent: "npm" }]);
+  assert.equal(await broker.request(bash("npm run build"), signal), "allow");
+  assert.equal(delegate.calls, 0);
+  assert.equal(await broker.request(bash("npm-test --x"), signal), "deny");
+  assert.equal(delegate.calls, 1);
+  assert.equal(await broker.request(bash("rm -rf /tmp/x"), signal), "deny");
+  assert.equal(delegate.calls, 2);
+
+  // 无内容的规则仍然覆盖整个工具。
+  broker.applySessionRules("ses_a", [{ toolName: "Bash" }]);
+  assert.equal(await broker.request(bash("rm -rf /tmp/x"), signal), "allow");
+  assert.equal(delegate.calls, 2);
+});
+
 test("permission modes decide whether the delegate is asked", async () => {
   const delegate = countingBroker("deny");
   const modes = new Map<string, SessionPermissionMode>([

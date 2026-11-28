@@ -1,4 +1,5 @@
-import type { ProviderView } from "@vela/shared";
+import type { Event } from "@vela/rpc";
+import type { ProviderChange, ProviderView } from "@vela/shared";
 import type { IProviderService } from "#src/provider/contract.js";
 import type { ProviderRepository } from "#src/provider-repository.js";
 
@@ -11,6 +12,10 @@ import type { ProviderRepository } from "#src/provider-repository.js";
  */
 export class ProviderService implements IProviderService {
   constructor(private readonly providers: ProviderRepository) {}
+
+  onDynamicProviderChanged(): Event<ProviderChange> {
+    return (listener) => this.providers.onDidChange(listener);
+  }
 
   async list(): Promise<ProviderView[]> {
     return this.providers.listViews();

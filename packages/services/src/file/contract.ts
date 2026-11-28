@@ -1,4 +1,9 @@
-import { ServiceChannels, type FileEntry, type FileTextSlice } from "@vela/shared";
+import {
+  ServiceChannels,
+  type FileEntry,
+  type FileTextSlice,
+  type WorkspaceFileList,
+} from "@vela/shared";
 import { createServiceDescriptor } from "../descriptors.js";
 
 /**
@@ -29,6 +34,18 @@ export interface IFileService {
     offset?: number;
     length?: number;
   }): Promise<FileTextSlice>;
+
+  /**
+   * 递归列出 workspace 内的全部文件（相对路径，供 composer 的 @ 文件引用）。
+   *
+   * 一次返回整份索引：ZCode 的列式打包 + 分块拉取是为多 GB 仓库与远程 RPC
+   * 长任务设计的，Vela 单机 workspace 用简单数组足够；规模上限见
+   * `WORKSPACE_FILE_LIST_LIMITS`，超出时 `truncated = true`。
+   */
+  listWorkspaceFiles(input: {
+    rootPath: string;
+    limit?: number;
+  }): Promise<WorkspaceFileList>;
 }
 
 export const IFileService = createServiceDescriptor<IFileService>(ServiceChannels.File);

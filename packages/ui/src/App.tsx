@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import type { VelaClient } from "@vela/client";
 import { useWorkbench } from "./store/workbench.js";
+import { describeError } from "./lib/errors.js";
 import { StoreProvider } from "./store/StoreProvider.js";
 import { Workbench } from "./components/Workbench.js";
 
@@ -30,7 +31,29 @@ function AppBootstrap({ client }: { client: VelaClient }) {
     // 随快照与 state.updated 到达 store。
     const state = useWorkbench.getState();
 
+    // 侧栏列表的实时源：新建 / 自动标题 / 阶段变化 / 归档 / 删除都由 Host 推送，
+    // 不再依赖"下一次 loadSessions"才刷新（ZCode 的任务列表同样是推送态）。
+    const sessionChanges = client.services.sessionService
+      .onDynamicSessionChanged({})
+      ((change) => useWorkbench.getState().applySessionChange(change));
+    // 项目 / Provider 同款双通道（ZCode onDidChange + mutation 返回值）：
+    // 设置页保存后无需整表重拉，事件按 id 原位替换。
+    const projectChanges = client.services.projectService
+      .onDynamicProjectChanged({})
+      ((change) => useWorkbench.getState().applyProjectChange(change));
+    const providerChanges = client.services.providerService
+      .onDynamicProviderChanged({})
+      ((change) => useWorkbench.getState().applyProviderChange(change));
+
+    // 断线感知（ZCode `conversationProjectionStore` 的断线出口）：Host 进程
+    // 死亡或传输断开时亮徽标并把活跃会话换到断线面板，而不是静默死掉。
+    const peerClosed = client.onDidClose(() => useWorkbench.getState().peerDisconnected());
+
     void (async () => {
+      // MessagePort 已建立，Host 连接本身是好的；数据加载失败不应让 header
+      // 永远停在「连接中」。错误交给 banner 呈现，而不是伪装成还在连接。
+      state.setConnected(true);
+
       try {
         await state.loadAppInfo();
       } catch {
@@ -40,15 +63,16 @@ function AppBootstrap({ client }: { client: VelaClient }) {
       try {
         await state.loadProviders();
         await state.loadProjects();
-        state.setConnected(true);
       } catch (error) {
-        state.setError(
-          error instanceof Error ? error.message : "Failed to initialize workspace",
-        );
+        state.setError(describeError(error));
       }
     })();
 
     return () => {
+      peerClosed.dispose();
+      sessionChanges.dispose();
+      projectChanges.dispose();
+      providerChanges.dispose();
       state.disposeSubscription();
     };
   }, [client]);

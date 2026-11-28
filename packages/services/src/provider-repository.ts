@@ -1,6 +1,13 @@
 import { createCipheriv, createDecipheriv, randomBytes, scryptSync } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
-import { nowMs, providerModelSchema, type ProviderModel, type ProviderView } from "@vela/shared";
+import { Emitter, type Event } from "@vela/rpc";
+import {
+  nowMs,
+  providerModelSchema,
+  type ProviderChange,
+  type ProviderModel,
+  type ProviderView,
+} from "@vela/shared";
 import { readRow, readRows } from "./sqlite-util.js";
 
 /**
@@ -62,6 +69,10 @@ export class SecretBox {
 }
 
 export class ProviderRepository {
+  // Provider 视图的实时源（ZCode `useModelProviders` 的 onDidChange 双通道）。
+  private readonly changes = new Emitter<ProviderChange>();
+  readonly onDidChange: Event<ProviderChange> = (listener) => this.changes.event(listener);
+
   constructor(
     private readonly sqlite: DatabaseSync,
     private readonly secretBox: SecretBox,
@@ -173,11 +184,14 @@ export class ProviderRepository {
       id,
     );
     if (!saved) throw new Error("provider.persist-failed");
-    return toView(saved);
+    const view = toView(saved);
+    this.changes.fire({ kind: "upserted", provider: view });
+    return view;
   }
 
   remove(providerId: string): void {
     this.sqlite.prepare("DELETE FROM providers WHERE id = ?").run(providerId);
+    this.changes.fire({ kind: "removed", providerId });
   }
 
   isEmpty(): boolean {

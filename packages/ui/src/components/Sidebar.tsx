@@ -1,38 +1,49 @@
 import { useState, type ReactNode } from "react";
-import { ChevronDown, ChevronRight } from "lucide-react";
+import { ChevronDown, ChevronRight, PanelLeft } from "lucide-react";
 import { cn } from "../lib/cn.js";
+import { t } from "../i18n/messages.js";
 import { VelaLogoBadge } from "./VelaLogo.js";
 
 /**
  * 侧边栏容器。
  *
  * 结构照 ZCode `ProjectSidebar`（`packages/ui/src/project-sidebar/index.tsx`）：
- * 264px 固定宽、无背景色、无右侧分割线。ZCode 的 `<aside>` 没有 `bg-sidebar`，
- * 它直接透出窗口根底色（`background-win-alt`）；主会话区的外沿留白也是同一层，
- * 因此会话列表与主区外围天然是一个颜色，靠 frame 的圆角/边框分层，而不是靠色差。
+ * 宽度由外层 split 决定（默认 264px，可拖拽到视口 50%），无背景色、
+ * 无右侧分割线。ZCode 的 `<aside>` 没有 `bg-sidebar`，它直接透出窗口根底色
+ * （`background-win-alt`）；主会话区的外沿留白也是同一层，因此会话列表与
+ * 主区外围天然是一个颜色，靠 frame 的圆角/边框分层，而不是靠色差。
  */
 export function Sidebar({ children, className }: { children: ReactNode; className?: string }) {
   return (
-    <aside
-      className={cn(
-        "flex h-full w-[264px] flex-none flex-col overflow-hidden",
-        className,
-      )}
-    >
+    <aside className={cn("flex h-full w-full min-w-0 flex-none flex-col overflow-hidden", className)}>
       {children}
     </aside>
   );
 }
 
-/** 顶部拖动区：ZCode `ProjectSidebar` 的 `h-12 shrink-0 [app-region:drag]`，
+/**
+ * 顶部拖动区：ZCode `ProjectSidebar` 的 `h-12 shrink-0 [app-region:drag]`，
  * 左侧叠一枚标题栏徽标（ZCode `WindowsTopLeftLogo` 的位置）。帆船是透明底素材，
- * 按裁切后的内容高度 20px 渲染，与 ZCode 的 `size-5` 徽标同高，不加底座。 */
-export function SidebarDragRegion() {
+ * 按裁切后的内容高度 20px 渲染，与 ZCode 的 `size-5` 徽标同高，不加底座。
+ *
+ * ZCode 的桌面顶栏把徽标本身做成「悬停换成侧栏开关」的按钮；Vela 的徽标在
+ * 侧栏内部，同样在 hover/focus 时换成 `PanelLeft`，点击收起侧栏。
+ */
+export function SidebarDragRegion({ onToggleSidebar }: { onToggleSidebar?(): void }) {
   return (
     <div className="relative h-12 flex-none app-drag">
-      <span className="pointer-events-none absolute left-3 top-0 flex h-12 items-center">
-        <VelaLogoBadge />
-      </span>
+      <button
+        type="button"
+        onClick={onToggleSidebar}
+        aria-label={t("vela.sidebar.collapse")}
+        title={t("vela.sidebar.collapse")}
+        className="group absolute left-3 top-0 flex h-12 items-center app-no-drag"
+      >
+        <span className="flex size-5 items-center justify-center transition-opacity duration-150 group-hover:opacity-0 group-focus-visible:opacity-0">
+          <VelaLogoBadge />
+        </span>
+        <PanelLeft className="absolute inset-0 m-auto size-4 text-[var(--color-foreground-subtle)] opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-visible:opacity-100" />
+      </button>
     </div>
   );
 }
@@ -123,6 +134,39 @@ export function SidebarRow({
       onClick={onClick}
       className={cn(
         "ml-2 mr-1 flex h-8 min-w-0 items-center gap-2 rounded-lg pl-2.5 pr-1 text-left transition-colors",
+        active
+          ? "bg-[var(--color-selected)] text-[var(--color-foreground)]"
+          : "text-[var(--color-foreground-subtle)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-foreground)]",
+      )}
+    >
+      {children}
+    </button>
+  );
+}
+
+/** 列表头 icon 动作：与 ZCode `Button variant="ghost" size="icon-sm"` 的尺寸一致。 */
+export function SidebarIconButton({
+  label,
+  onClick,
+  active = false,
+  buttonRef,
+  children,
+}: {
+  label: string;
+  onClick(event: React.MouseEvent<HTMLButtonElement>): void;
+  active?: boolean;
+  buttonRef?: React.Ref<HTMLButtonElement>;
+  children: ReactNode;
+}) {
+  return (
+    <button
+      ref={buttonRef}
+      type="button"
+      title={label}
+      aria-label={label}
+      onClick={onClick}
+      className={cn(
+        "flex size-6 shrink-0 items-center justify-center rounded-md transition-colors [&>svg]:size-3.5",
         active
           ? "bg-[var(--color-selected)] text-[var(--color-foreground)]"
           : "text-[var(--color-foreground-subtle)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-foreground)]",

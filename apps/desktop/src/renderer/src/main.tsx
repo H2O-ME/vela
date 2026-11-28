@@ -3,7 +3,14 @@ import { createRoot } from "react-dom/client";
 import { VelaClient } from "@vela/client";
 import { createMessagePortTransport } from "@vela/rpc";
 import { PlatformChannels } from "@vela/shared/channels";
-import { App, applyThemePreference, readThemePreference, watchSystemTheme } from "@vela/ui";
+import {
+  App,
+  applyThemePreference,
+  applyUiFontSizePx,
+  readThemePreference,
+  readUiFontSizePx,
+  watchSystemTheme,
+} from "@vela/ui";
 import "@vela/ui/styles.css";
 
 /**
@@ -39,6 +46,8 @@ async function boot(): Promise<void> {
   // 主题偏好由用户在设置页选择（system/light/dark），存储于 renderer 本地。
   applyThemePreference(readThemePreference());
   watchSystemTheme();
+  // 界面字号同样在首帧前应用：晚一帧会让整页从 14px 跳到偏好值。
+  applyUiFontSizePx(readUiFontSizePx());
 
   let port: MessagePort;
   try {
@@ -108,6 +117,7 @@ function waitForServicePort(timeoutMs: number): Promise<MessagePort> {
 function BootScreen({ message }: { message: string }) {
   return (
     <div
+      className="vela-boot-fade"
       style={{
         display: "flex",
         height: "100%",

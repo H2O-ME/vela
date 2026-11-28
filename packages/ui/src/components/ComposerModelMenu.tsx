@@ -3,6 +3,7 @@ import { Check, ChevronDown } from "lucide-react";
 import { useVelaStore } from "../store/StoreProvider.js";
 import { cn } from "../lib/cn.js";
 import { t } from "../i18n/messages.js";
+import { pickDefaultModel } from "../lib/providerSelection.js";
 import { MenuPopover } from "./ui/menu-popover.js";
 
 /**
@@ -22,16 +23,19 @@ export function ComposerModelMenu() {
     (state) => state.sessions.find((entry) => entry.id === state.activeSessionId) ?? null,
   );
   const setSessionModel = useVelaStore((state) => state.patchActiveSession);
+  const draftModel = useVelaStore((state) => state.draftModel);
+  const setDraftModel = useVelaStore((state) => state.setDraftModel);
 
   const [open, setOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
 
-  const selection = session?.model ?? null;
+  // 草稿页没有会话，但首次发送实际会用默认 Provider；这里必须显示同一个模型，
+  // 否则用户看到「选择模型」而发送后落到另一个模型。
+  const selection = session?.model ?? draftModel ?? pickDefaultModel(providers);
   const currentProvider = providers.find((entry) => entry.id === selection?.providerId) ?? null;
   const currentModel =
     currentProvider?.models.find((entry) => entry.id === selection?.modelId) ?? null;
   const modelLabel = currentModel?.name ?? null;
-  const disabled = !session;
 
   // 已停用的 Provider / 单个停用的模型都不参与选择；
   // 当前选中的 Provider 即使停用也要能回显，避免触发器的名字突然消失。
@@ -44,6 +48,7 @@ export function ComposerModelMenu() {
     .filter(
       ({ provider, models }) => models.length > 0 || provider.id === currentProvider?.id,
     );
+  const disabled = selectableProviders.length === 0;
 
   return (
     <div className="relative flex min-w-0 items-center">
@@ -110,11 +115,11 @@ export function ComposerModelMenu() {
                       disabled={!canUse}
                       onClick={() => {
                         setOpen(false);
-                        if (!active) {
-                          void setSessionModel({
-                            model: { providerId: provider.id, modelId: model.id },
-                          });
-                        }
+                        if (active) return;
+                        const next = { providerId: provider.id, modelId: model.id };
+                        // 已有会话即时落库；草稿页先记住，首发建会话时带上。
+                        if (session) void setSessionModel({ model: next });
+                        else setDraftModel(next);
                       }}
                       className={cn(
                         "relative flex min-h-7 w-full items-center rounded-md py-1.5 pl-2 pr-8 text-left text-ui-base text-[var(--color-foreground)] transition-colors",

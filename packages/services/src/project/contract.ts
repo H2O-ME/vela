@@ -1,5 +1,6 @@
 import { ServiceChannels } from "@vela/shared";
-import type { Project } from "@vela/shared";
+import type { Project, ProjectChange } from "@vela/shared";
+import type { Event } from "@vela/rpc";
 import { createServiceDescriptor } from "../descriptors.js";
 
 /**
@@ -15,6 +16,8 @@ export interface IProjectService {
   remove(input: { projectId: string }): Promise<{ ok: true }>;
   /** 记录"最近打开"，用于排序与自动选中。 */
   open(input: { projectId: string }): Promise<Project>;
+  /** 侧栏项目的实时源（ZCode 项目列表是推送态）：add / update / remove 都推。 */
+  onDynamicProjectChanged(params: Record<string, never>): Event<ProjectChange>;
 }
 
 export const IProjectService = createServiceDescriptor<IProjectService>(

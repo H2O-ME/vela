@@ -3,6 +3,7 @@ import type { ISessionService } from "#src/session/contract.js";
 import type { IAgentService } from "#src/agent/contract.js";
 import type { IProviderService } from "#src/provider/contract.js";
 import type { IFileService } from "#src/file/contract.js";
+import type { IAttachmentService } from "#src/attachment/contract.js";
 import type { IGitService } from "#src/git/contract.js";
 import type { ITerminalService } from "#src/terminal/contract.js";
 import type { IAppService } from "#src/app/contract.js";
@@ -23,6 +24,7 @@ export interface IServiceAccessor {
   readonly agentService: IAgentService;
   readonly providerService: IProviderService;
   readonly fileService: IFileService;
+  readonly attachmentService: IAttachmentService;
   readonly gitService: IGitService;
   readonly terminalService: ITerminalService;
   readonly appService: IAppService;

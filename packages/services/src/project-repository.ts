@@ -1,7 +1,8 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { VelaDb } from "@vela/db";
 import { projects } from "@vela/db/schema";
-import { createId, nowMs, type Project, type ProjectAddInput } from "@vela/shared";
+import { createId, nowMs, type Project, type ProjectAddInput, type ProjectChange } from "@vela/shared";
+import { Emitter, type Event } from "@vela/rpc";
 import { readRow, readRows } from "./sqlite-util.js";
 
 /**
@@ -20,6 +21,10 @@ export class ProjectRepository {
     private readonly db: VelaDb,
     private readonly sqlite: DatabaseSync,
   ) {}
+
+  // 侧栏项目的实时源（ZCode 项目列表是推送态；会话事件同款模式）。
+  private readonly changes = new Emitter<ProjectChange>();
+  readonly onDidChange: Event<ProjectChange> = (listener) => this.changes.event(listener);
 
   list(): Project[] {
     const rows = readRows<ProjectRow>(
@@ -79,6 +84,7 @@ export class ProjectRepository {
         project.lastOpenedAt,
       );
 
+    this.changes.fire({ kind: "upserted", project });
     return project;
   }
 
@@ -94,7 +100,9 @@ export class ProjectRepository {
       .prepare("UPDATE projects SET name = ?, pinned = ?, updated_at = ? WHERE id = ?")
       .run(name, pinned ? 1 : 0, updatedAt, projectId);
 
-    return { ...current, name, pinned, updatedAt };
+    const next = { ...current, name, pinned, updatedAt };
+    this.changes.fire({ kind: "upserted", project: next });
+    return next;
   }
 
   touchOpened(projectId: string): Project {
@@ -111,6 +119,7 @@ export class ProjectRepository {
     this.sqlite
       .prepare("UPDATE projects SET deleted_at = ? WHERE id = ?")
       .run(nowMs(), projectId);
+    this.changes.fire({ kind: "removed", projectId });
   }
 
   private nextPosition(): number {

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { timestampSchema } from "../ids.js";
+import { chatAttachmentRefSchema } from "./attachment.js";
 
 /**
  * 会话内容以"行（row）"为最小单位持久化，而不是可变的消息树。
@@ -73,6 +74,11 @@ export const turnHeaderRowSchema = rowBaseSchema.extend({
   state: z.enum(["running", "completedSuccess", "completedInterrupted", "failed"]),
   startedAt: timestampSchema,
   endedAt: timestampSchema.optional(),
+  /**
+   * 权威工时：排除权限等待/用户输入等待后的执行时间（ZCode `activeMs`）。
+   * 完成态状态行优先用它；旧行没有该字段时才回落到 endedAt - startedAt。
+   */
+  activeMs: z.number().nonnegative().optional(),
   outputTokens: z.number().int().nonnegative().optional(),
   modelDurationMs: z.number().nonnegative().optional(),
 });
@@ -82,6 +88,14 @@ export type TurnHeaderRow = z.infer<typeof turnHeaderRowSchema>;
 export const userInputRowSchema = rowBaseSchema.extend({
   kind: z.literal("userInput"),
   text: z.string(),
+  /**
+   * 本轮用户附件（图片 / 文本文件）。
+   *
+   * 行只存引用元数据，文件本体在 `<userData>/attachments/`；历史水合时由
+   * Host 读回内容（图片 → provider 视觉输入，文本 → 内联上下文）。
+   * 旧行没有该字段，缺省视为无附件。
+   */
+  attachments: z.array(chatAttachmentRefSchema).optional(),
 });
 
 export const assistantTextRowSchema = rowBaseSchema.extend({
@@ -152,6 +166,11 @@ export const toolCallRowSchema = rowBaseSchema.extend({
   output: toolOutputSchema.optional(),
   /** status=error 时必带（ZCode 同约束）。 */
   error: toolCallErrorSchema.optional(),
+  /**
+   * pendingApproval 时指向 pendingInteractions 的 interactionId（ZCode 同形）。
+   * 让冷快照能双向核对"工具行 ↔ 审批项"；结束执行后清空。
+   */
+  approvalInteractionId: z.string().optional(),
   startedAt: timestampSchema.optional(),
   endedAt: timestampSchema.optional(),
 });

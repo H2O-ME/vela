@@ -1,0 +1,209 @@
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import { cn } from "../../lib/cn.js";
+import { usePresence } from "../../lib/usePresence.js";
+import { t } from "../../i18n/messages.js";
+import { Button } from "./button.js";
+
+/**
+ * 轻量对话框原语。
+ *
+ * ZCode 的确认框 / 重命名框都走 Radix AlertDialog / Dialog：遮罩 100ms 淡入，
+ * 面板 100ms fade + zoom，关闭时先播退出动画再卸载。Vela 没有 Radix，
+ * 这里用同一套 tw-animate-css 类复刻，行为上保持一致：
+ * Escape / 点遮罩取消、Enter 提交、打开时自动聚焦。
+ */
+
+function DialogShell({
+  open,
+  onCancel,
+  children,
+  labelledBy,
+  className,
+}: {
+  open: boolean;
+  onCancel(): void;
+  children: ReactNode;
+  labelledBy: string;
+  className?: string;
+}) {
+  const { mounted, exiting } = usePresence(open, 100);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      onCancel();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [onCancel, open]);
+
+  if (!mounted) return null;
+
+  return createPortal(
+    <div
+      className={cn(
+        "fixed inset-0 z-[90] flex items-center justify-center bg-[var(--color-overlay)] p-4 duration-100",
+        exiting
+          ? "pointer-events-none animate-out fade-out-0 fill-mode-forwards"
+          : "animate-in fade-in-0",
+      )}
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) onCancel();
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={labelledBy}
+        className={cn(
+          "w-full max-w-sm rounded-xl border border-[var(--color-border)] bg-[var(--color-panel)] p-4 shadow-[var(--shadow-menu)] duration-100",
+          exiting && "pointer-events-none",
+          exiting
+            ? "animate-out fade-out-0 zoom-out-95 fill-mode-forwards"
+            : "animate-in fade-in-0 zoom-in-95",
+          className,
+        )}
+      >
+        {children}
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
+export function ConfirmDialog({
+  open,
+  titleId,
+  title,
+  description,
+  confirmLabel,
+  destructive = false,
+  busy = false,
+  onConfirm,
+  onCancel,
+}: {
+  open: boolean;
+  titleId: string;
+  title: string;
+  description?: string;
+  confirmLabel?: string;
+  destructive?: boolean;
+  busy?: boolean;
+  onConfirm(): void;
+  onCancel(): void;
+}) {
+  return (
+    <DialogShell open={open} onCancel={onCancel} labelledBy={titleId}>
+      <h2 id={titleId} className="text-ui-base font-semibold text-[var(--color-foreground)]">
+        {title}
+      </h2>
+      {description ? (
+        <p className="mt-2 text-ui-sm leading-relaxed text-[var(--color-foreground-subtle)]">
+          {description}
+        </p>
+      ) : null}
+      <div className="mt-4 flex justify-end gap-2">
+        <Button variant="secondary" size="sm" onClick={onCancel} disabled={busy}>
+          {t("common.cancel")}
+        </Button>
+        <Button
+          variant={destructive ? "danger" : "primary"}
+          size="sm"
+          onClick={onConfirm}
+          disabled={busy}
+        >
+          {confirmLabel ?? t("common.confirm")}
+        </Button>
+      </div>
+    </DialogShell>
+  );
+}
+
+export function PromptDialog({
+  open,
+  titleId,
+  title,
+  description,
+  label,
+  initialValue = "",
+  placeholder,
+  confirmLabel,
+  busy = false,
+  onConfirm,
+  onCancel,
+}: {
+  open: boolean;
+  titleId: string;
+  title: string;
+  description?: string;
+  label: string;
+  initialValue?: string;
+  placeholder?: string;
+  confirmLabel?: string;
+  busy?: boolean;
+  onConfirm(value: string): void;
+  onCancel(): void;
+}) {
+  const [value, setValue] = useState(initialValue);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    setValue(initialValue);
+    const frame = requestAnimationFrame(() => {
+      inputRef.current?.focus();
+      inputRef.current?.select();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [initialValue, open]);
+
+  const submit = (): void => {
+    const next = value.trim();
+    if (next.length === 0 || busy) return;
+    onConfirm(next);
+  };
+
+  return (
+    <DialogShell open={open} onCancel={onCancel} labelledBy={titleId}>
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          submit();
+        }}
+      >
+        <h2 id={titleId} className="text-ui-base font-semibold text-[var(--color-foreground)]">
+          {title}
+        </h2>
+        {description ? (
+          <p className="mt-2 text-ui-sm leading-relaxed text-[var(--color-foreground-subtle)]">
+            {description}
+          </p>
+        ) : null}
+        <input
+          ref={inputRef}
+          value={value}
+          aria-label={label}
+          placeholder={placeholder}
+          onChange={(event) => setValue(event.target.value)}
+          className="mt-3 h-8 w-full rounded-md border border-[var(--color-input-border)] bg-[var(--color-input)] px-2.5 text-ui-base text-[var(--color-foreground)] outline-none placeholder:text-[var(--color-foreground-subtlest)] focus:border-[var(--color-input-border-focused)]"
+        />
+        <div className="mt-4 flex justify-end gap-2">
+          <Button variant="secondary" size="sm" onClick={onCancel} disabled={busy}>
+            {t("common.cancel")}
+          </Button>
+          <Button
+            type="submit"
+            variant="primary"
+            size="sm"
+            disabled={busy || value.trim().length === 0}
+          >
+            {confirmLabel ?? t("common.save")}
+          </Button>
+        </div>
+      </form>
+    </DialogShell>
+  );
+}

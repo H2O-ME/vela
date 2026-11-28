@@ -63,3 +63,13 @@ export const providerUpsertInputSchema = z
   .strict();
 
 export type ProviderUpsertInput = z.infer<typeof providerUpsertInputSchema>;
+
+/**
+ * Provider 变更事件（ZCode `useModelProviders` 的 onDidChange 双通道；会话事件同款模式）。
+ */
+export const providerChangeSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("upserted"), provider: providerViewSchema }),
+  z.object({ kind: z.literal("removed"), providerId: z.string().min(1) }),
+]);
+
+export type ProviderChange = z.infer<typeof providerChangeSchema>;

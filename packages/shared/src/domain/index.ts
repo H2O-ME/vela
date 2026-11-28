@@ -4,3 +4,4 @@ export * from "./session.js";
 export * from "./row.js";
 export * from "./event.js";
 export * from "./file.js";
+export * from "./attachment.js";

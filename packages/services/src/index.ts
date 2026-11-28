@@ -26,6 +26,7 @@ export { ISessionService } from "#src/session/contract.js";
 export { IAgentService } from "#src/agent/contract.js";
 export { IProviderService } from "#src/provider/contract.js";
 export { IFileService } from "#src/file/contract.js";
+export { IAttachmentService } from "#src/attachment/contract.js";
 export { IGitService } from "#src/git/contract.js";
 export { ITerminalService } from "#src/terminal/contract.js";
 export { IAppService } from "#src/app/contract.js";

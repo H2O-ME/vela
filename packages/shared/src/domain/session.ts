@@ -168,6 +168,24 @@ export const sessionSchema = z
 
 export type Session = z.infer<typeof sessionSchema>;
 
+/**
+ * 会话列表变更。
+ *
+ * ZCode 的侧栏任务列表由 window-controller 帧驱动（`useGlobalTaskList`）；
+ * Vela 没有 window-controller 这一层，列表的权威来源就是 Host 的会话仓储，
+ * 因此把同一事实做成 ISessionService 的动态事件：
+ * - `upserted`：新建 / 重命名 / 阶段变化 / 归档；
+ * - `removed`：硬删除。
+ *
+ * 携带 `projectId` 让客户端不必再查一次项目归属。
+ */
+export const sessionChangeSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("upserted"), session: sessionSchema }),
+  z.object({ kind: z.literal("removed"), sessionId: idSchema, projectId: idSchema }),
+]);
+
+export type SessionChange = z.infer<typeof sessionChangeSchema>;
+
 export const sessionCreateInputSchema = z
   .object({
     projectId: idSchema,

@@ -2,12 +2,16 @@ import { openDatabase } from "@vela/db";
 import { createProvider, providerPresets } from "@vela/provider";
 import { ChannelServer, RpcPeer, type Transport } from "@vela/rpc";
 import {
+  chatAttachmentRefSchema,
   displayConversationRowSchema,
   permissionDecisionSchema,
   permissionUpdateSchema,
   projectSchema,
   providerModelSchema,
   providerViewSchema,
+  requestedDeliverySchema,
+  rowsRangeQuerySchema,
+  rowsRangeResultSchema,
   sessionCreateInputSchema,
   sessionListQuerySchema,
   sessionPatchInputSchema,
@@ -19,6 +23,9 @@ import { IAgentService } from "#src/agent/contract.js";
 import { AgentService } from "#src/agent/agent.js";
 import { IAppService } from "#src/app/contract.js";
 import { AppServiceImpl } from "#src/app/service.js";
+import { IAttachmentService } from "#src/attachment/contract.js";
+import { AttachmentService } from "#src/attachment/service.js";
+import { AttachmentStore } from "#src/attachment-store.js";
 import { IFileService } from "#src/file/contract.js";
 import { FileService } from "#src/file/service.js";
 import { IGitService } from "#src/git/contract.js";
@@ -97,7 +104,23 @@ const schemas = {
   sessionPatch: sessionPatchInputSchema,
   sessionId: z.object({ sessionId: id }).strict(),
 
-  agentSend: z.object({ sessionId: id, text: z.string().min(1) }).strict(),
+  agentSend: z
+    .object({
+      sessionId: id,
+      // 附件可脱离文本发送（ZCode 同款），空文本 + 附件的组合由 runtime 校验。
+      text: z.string(),
+      // ZCode `sendText.requestedDelivery`：修饰键发送只覆盖本次提交。
+      requestedDelivery: requestedDeliverySchema.optional(),
+      // 附件引用由 attachment.put 换得；Host 发送时按引用读回文件内容。
+      attachments: z.array(chatAttachmentRefSchema).optional(),
+    })
+    .strict(),
+  agentEditQueued: z.object({ sessionId: id, queueItemId: id, text: z.string().min(1) }).strict(),
+  agentReorderQueued: z
+    .object({ sessionId: id, queueItemId: id, beforeQueueItemId: id.nullable() })
+    .strict(),
+  agentQueueItem: z.object({ sessionId: id, queueItemId: id }).strict(),
+  agentAutoDrain: z.object({ sessionId: id, autoDrain: z.boolean() }).strict(),
   agentPermission: z
     .object({
       sessionId: id,
@@ -134,6 +157,20 @@ const schemas = {
       offset: z.number().int().nonnegative().optional(),
       length: z.number().int().positive().optional(),
     })
+    .strict(),
+  fileListWorkspace: z
+    .object({ rootPath: id, limit: z.number().int().positive().optional() })
+    .strict(),
+
+  attachmentPut: z
+    .object({
+      name: z.string().min(1),
+      mediaType: z.string().min(1),
+      dataBase64: z.string().min(1),
+    })
+    .strict(),
+  attachmentRead: z
+    .object({ attachmentId: id, mediaType: z.string().min(1) })
     .strict(),
 
   gitStatus: z.object({ rootPath: id }).strict(),
@@ -178,6 +215,8 @@ export async function createHost(transport: Transport, options: HostOptions): Pr
   const filesystem = new FileSystemService();
   const git = new GitService();
   const terminal = new TerminalService();
+  // 附件文件本体与数据库分离存放：行里只留元数据，历史水合时按需读回。
+  const attachments = new AttachmentStore(paths.attachmentsDir);
 
   // MCP：配置是权威来源，启动时连接一次。
   // 单个服务器失败不会拖垮 Host —— 适配器把它记成 failed 状态，其余服务器照常工作。
@@ -201,6 +240,7 @@ export async function createHost(transport: Transport, options: HostOptions): Pr
     projects: projectsRepo,
     createProvider: (input) => createProvider(input),
     resolveProviderConfig: (providerId) => providersRepo.resolveConfig(providerId),
+    attachmentReader: attachments,
     mcp,
   });
 
@@ -218,10 +258,16 @@ export async function createHost(transport: Transport, options: HostOptions): Pr
       patch: { params: schemas.sessionPatch, result: sessionSchema },
       remove: { params: schemas.sessionId, result: okResult },
       rows: { params: schemas.sessionId, result: z.array(displayConversationRowSchema) },
+      rowsRange: { params: rowsRangeQuerySchema, result: rowsRangeResultSchema },
     })
     .register(IAgentService, new AgentService(runtime), {
       send: { params: schemas.agentSend, result: okResult },
       cancel: { params: schemas.sessionId, result: okResult },
+      removeQueued: { params: schemas.agentQueueItem, result: okResult },
+      editQueued: { params: schemas.agentEditQueued, result: okResult },
+      reorderQueued: { params: schemas.agentReorderQueued, result: okResult },
+      sendQueuedNow: { params: schemas.agentQueueItem, result: okResult },
+      setAutoDrain: { params: schemas.agentAutoDrain, result: okResult },
       respondPermission: { params: schemas.agentPermission, result: okResult },
     })
     .register(IProviderService, new ProviderService(providersRepo), {
@@ -232,6 +278,11 @@ export async function createHost(transport: Transport, options: HostOptions): Pr
     .register(IFileService, new FileService(filesystem), {
       readdir: { params: schemas.fileReaddir },
       readTextFile: { params: schemas.fileText },
+      listWorkspaceFiles: { params: schemas.fileListWorkspace },
+    })
+    .register(IAttachmentService, new AttachmentService(attachments), {
+      put: { params: schemas.attachmentPut, result: chatAttachmentRefSchema },
+      read: { params: schemas.attachmentRead },
     })
     .register(IGitService, new GitServiceImpl(git), {
       status: { params: schemas.gitStatus },
@@ -258,6 +309,7 @@ export async function createHost(transport: Transport, options: HostOptions): Pr
     agentService: collection.get(IAgentService),
     providerService: collection.get(IProviderService),
     fileService: collection.get(IFileService),
+    attachmentService: collection.get(IAttachmentService),
     gitService: collection.get(IGitService),
     terminalService: collection.get(ITerminalService),
     appService: collection.get(IAppService),

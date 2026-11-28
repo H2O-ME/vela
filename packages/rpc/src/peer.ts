@@ -10,6 +10,8 @@ import {
   type RequestId,
 } from "@vela/shared/protocol";
 import { RpcVerbs } from "./channels.shared.js";
+import type { Event } from "./foundation.js";
+import { Emitter } from "./foundation.js";
 import type { Transport } from "./transport.js";
 
 export type MethodHandler = (params: unknown, signal: AbortSignal) => Promise<unknown> | unknown;
@@ -26,6 +28,24 @@ interface PendingRequest {
   resolve: (value: unknown) => void;
   reject: (reason: unknown) => void;
   timer?: ReturnType<typeof setTimeout>;
+}
+
+/**
+ * 入站请求 id 规范化。
+ *
+ * JSON-RPC 允许 string | number 作为 id，但 Vela 的两端都是本仓代码，客户端
+ * 只发自增 number。只接受非负安全整数：字符串 id 会被原样写回传输层，等于
+ * 把对端提供的任意标识当作响应路由键；Vela 没有任何需要字符串 id 的互操作方，
+ * 因此不开放这条路径。无法安全回显的请求直接丢弃（JSON-RPC 规定对无法识别
+ * 的 id 不应答），不执行 handler。
+ */
+function readRequestId(id: RequestId): number | null {
+  if (typeof id !== "number" && typeof id !== "string") return null;
+  // 显式十进制解析后再做规范化回比：只有"解析结果与原文完全一致"的
+  // 非负安全整数才放行，字符串形式（"12"）也会被接受并转成数值。
+  const parsed = Number.parseInt(String(id), 10);
+  if (!Number.isSafeInteger(parsed) || parsed < 0 || String(parsed) !== String(id)) return null;
+  return parsed;
 }
 
 /**
@@ -48,6 +68,9 @@ export class RpcPeer {
    */
   private readonly activeRequests = new Map<string, AbortController>();
   private readonly unsubscribers: Array<() => void> = [];
+  /** 关闭通知：传输断开时让上层（ChannelServer）释放订阅，而不是等 Host.dispose。 */
+  private readonly closeEmitter = new Emitter<void>();
+  readonly onDidClose: Event<void> = (listener) => this.closeEmitter.event(listener);
   private nextId = 1;
   private closed = false;
   private readonly requestTimeoutMs: number;
@@ -165,6 +188,7 @@ export class RpcPeer {
     this.abortActiveRequests();
     this.handlers.clear();
     this.notificationHandlers.clear();
+    this.closeEmitter.fire();
   }
 
   private async handleMessage(raw: unknown): Promise<void> {
@@ -235,9 +259,13 @@ export class RpcPeer {
   }
 
   private async handleRequest(request: JsonRpcRequest): Promise<void> {
+    const id = readRequestId(request.id);
+    // 无法安全回显的 id 不执行、不应答；否则后续 sendError 也只能拿它当路由键。
+    if (id === null) return;
+
     const handler = this.handlers.get(request.method);
     if (!handler) {
-      this.sendError(request.id, {
+      this.sendError(id, {
         code: RpcErrorCode.MethodNotFound,
         message: `Method not found: ${request.method}`,
       });
@@ -245,19 +273,19 @@ export class RpcPeer {
     }
 
     const abort = new AbortController();
-    const key = String(request.id);
+    const key = String(id);
     this.activeRequests.set(key, abort);
     try {
       const result = await handler(request.params, abort.signal);
       // result 为 undefined 时必须写成 null：JSON-RPC 2.0 要求响应必备 result 字段。
       this.transport.send({
         jsonrpc: "2.0",
-        id: request.id,
+        id,
         result: result === undefined ? null : result,
       });
     } catch (error) {
       this.onError?.(error, { method: request.method });
-      this.sendError(request.id, toErrorObject(error));
+      this.sendError(id, toErrorObject(error));
     } finally {
       this.activeRequests.delete(key);
     }
@@ -301,6 +329,7 @@ export class RpcPeer {
       this.pending.delete(id);
     }
     this.abortActiveRequests();
+    this.closeEmitter.fire();
   }
 
   /** 连接/进程收尾：让所有在途 handler 看到取消，而不是悄悄泄漏。 */
@@ -310,10 +339,49 @@ export class RpcPeer {
   }
 }
 
+/**
+ * Error → JSON-RPC error object。
+ *
+ * `data` 的白名单照 ZCode `channelServer.ts` 的 `passthroughKeys`：
+ * 机器可判的附加字段（`code` / `kind` / `status` / `retryAfterMs` / `taskId` /
+ * `traceId` / `retryable` / `profileId` …）必须原样到达调用方。以前只保留
+ * `{code,message}`，界面只能把一切错误当同一种"失败"展示，也没法按
+ * `retryable` / `retryAfterMs` 决定重试。
+ *
+ * JSON-RPC 2.0 的外层 `code` 是协议错误码（数值），业务码放 `data.code`，
+ * 两者不混用。
+ */
+const ERROR_PASSTHROUGH_KEYS = [
+  "code",
+  "kind",
+  "status",
+  "retryAfterMs",
+  "data",
+  "detail",
+  "details",
+  "taskId",
+  "traceId",
+  "retryable",
+  "profileId",
+] as const;
+
 export function toErrorObject(error: unknown): JsonRpcErrorObject {
   if (error instanceof RpcError) return error.toObject();
   if (error instanceof Error) {
-    return { code: RpcErrorCode.InternalError, message: error.message || error.name };
+    const payload: Record<string, unknown> = {
+      name: error.name,
+      ...(error.stack ? { stack: error.stack.split("\n") } : {}),
+    };
+    const record = error as Error & Record<string, unknown>;
+    for (const key of ERROR_PASSTHROUGH_KEYS) {
+      const value = record[key];
+      if (value !== undefined) payload[key] = value;
+    }
+    return {
+      code: RpcErrorCode.InternalError,
+      message: error.message || error.name,
+      data: payload,
+    };
   }
   return { code: RpcErrorCode.InternalError, message: String(error) };
 }

@@ -1,92 +1,144 @@
 import { useState } from "react";
-import { Check, Monitor, Moon, Sun } from "lucide-react";
-import { cn } from "../../lib/cn.js";
-import { t, type MessageId } from "../../i18n/messages.js";
+import { ChevronDown } from "lucide-react";
+import { t } from "../../i18n/messages.js";
 import {
   readThemePreference,
-  resolveThemeMode,
   setThemePreference,
   type ThemePreference,
 } from "../../lib/theme.js";
+import {
+  MAX_UI_FONT_SIZE_PX,
+  MIN_UI_FONT_SIZE_PX,
+  readUiFontSizePx,
+  setUiFontSizePx,
+} from "../../lib/uiFontSize.js";
+import {
+  SettingsGroupCard,
+  SettingsRow,
+  settingsInputClass,
+  settingsSelectClass,
+} from "./SettingsControls.js";
 
-const OPTIONS: Array<{
+const THEME_OPTIONS: Array<{
   value: ThemePreference;
-  labelId: MessageId;
-  descriptionId: MessageId;
-  icon: typeof Sun;
+  labelId:
+    | "settings.themeMode.system"
+    | "settings.themeMode.light"
+    | "settings.themeMode.dark";
 }> = [
-  { value: "system", labelId: "settings.themeMode.system", descriptionId: "vela.settings.themeMode.systemDescription", icon: Monitor },
-  { value: "light", labelId: "settings.themeMode.light", descriptionId: "vela.settings.themeMode.lightDescription", icon: Sun },
-  { value: "dark", labelId: "settings.themeMode.dark", descriptionId: "vela.settings.themeMode.darkDescription", icon: Moon },
+  { value: "system", labelId: "settings.themeMode.system" },
+  { value: "light", labelId: "settings.themeMode.light" },
+  { value: "dark", labelId: "settings.themeMode.dark" },
 ];
 
 /**
  * 「外观」分区。
  *
- * 偏好是 renderer 本地状态（localStorage），选择后立即切换 `<html class="dark">`，
- * 不需要经过 Host —— 主题不影响任何业务状态。
+ * 结构和文案照 ZCode `AppearanceSectionContent` 的「界面设置」块：
+ * 分区标题 + 说明，下面一张卡片放「界面主题」与「界面字号」两行。
+ * 偏好都是 renderer 本地状态（localStorage），选择后立即生效，不走 Host。
  */
 export function AppearanceSettingsSection() {
   const [preference, setPreference] = useState<ThemePreference>(() => readThemePreference());
-  const systemDark =
-    typeof window.matchMedia === "function" &&
-    window.matchMedia("(prefers-color-scheme: dark)").matches;
-  const effectiveMode = resolveThemeMode(preference, systemDark);
+  const [fontSizePx, setFontSizePx] = useState(() => readUiFontSizePx());
 
-  function choose(value: ThemePreference): void {
-    setPreference(value);
-    setThemePreference(value);
+  return (
+    <div className="min-w-0 space-y-3">
+      <div>
+        <h3 className="text-ui-lg font-semibold text-[var(--color-foreground)]">
+          {t("settings.appearance.interfaceTitle")}
+        </h3>
+        <p className="mt-1 text-ui-base leading-6 text-[var(--color-foreground-subtle)]">
+          {t("settings.appearance.interfaceDescription")}
+        </p>
+      </div>
+
+      <SettingsGroupCard>
+        <SettingsRow
+          label={t("settings.themeMode")}
+          description={t("settings.themeModeDescription")}
+          controlLayout="wide"
+          control={
+            <div className="relative w-[260px] max-w-full">
+              <select
+                aria-label={t("settings.themeMode")}
+                value={preference}
+                onChange={(event) => {
+                  const next = event.target.value as ThemePreference;
+                  setPreference(next);
+                  setThemePreference(next);
+                }}
+                className={`${settingsSelectClass} w-full`}
+              >
+                {THEME_OPTIONS.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {t(option.labelId)}
+                  </option>
+                ))}
+              </select>
+              <ChevronDown
+                className="pointer-events-none absolute right-2.5 top-1/2 size-4 -translate-y-1/2 text-[var(--color-foreground-subtle)]"
+                strokeWidth={1.8}
+              />
+            </div>
+          }
+        />
+        <SettingsRow
+          label={t("settings.uiFontSize")}
+          description={t("settings.uiFontSizeDescription")}
+          control={
+            <FontSizeInput
+              key={fontSizePx}
+              value={fontSizePx}
+              onChange={(next) => setFontSizePx(setUiFontSizePx(next))}
+            />
+          }
+        />
+      </SettingsGroupCard>
+    </div>
+  );
+}
+
+/** 数字输入：失焦或回车提交，Esc 撤销；提交时夹在 12–20px。 */
+function FontSizeInput({ value, onChange }: { value: number; onChange(value: number): void }) {
+  const [draft, setDraft] = useState(String(value));
+
+  function commit(): void {
+    const parsed = draft.trim() === "" ? Number.NaN : Number(draft);
+    const next = Number.isFinite(parsed)
+      ? Math.min(MAX_UI_FONT_SIZE_PX, Math.max(MIN_UI_FONT_SIZE_PX, Math.round(parsed)))
+      : value;
+    setDraft(String(next));
+    if (next !== value) onChange(next);
   }
 
   return (
-    <div className="space-y-4">
-      <p className="text-ui-base leading-6 text-[var(--color-foreground-subtle)]">
-        {t("vela.settings.appearanceDescription")}
-      </p>
-
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-        {OPTIONS.map((option) => {
-          const active = preference === option.value;
-          const Icon = option.icon;
-          return (
-            <button
-              key={option.value}
-              type="button"
-              aria-pressed={active}
-              onClick={() => choose(option.value)}
-              className={cn(
-                "relative flex min-h-28 flex-col items-start gap-2 rounded-xl border p-4 text-left transition-colors",
-                active
-                  ? "border-[var(--color-foreground)]/40 bg-[var(--color-selected)]"
-                  : "border-[var(--color-border)] bg-[var(--color-card)] hover:border-[var(--color-border-hover)]",
-              )}
-            >
-              <span className="flex size-7 items-center justify-center rounded-lg bg-[var(--color-surface)] text-[var(--color-foreground-subtle)]">
-                <Icon className="size-4" strokeWidth={1.8} />
-              </span>
-              <span className="text-ui-base font-medium text-[var(--color-foreground)]">
-                {t(option.labelId)}
-              </span>
-              <span className="text-ui-sm leading-5 text-[var(--color-foreground-subtle)]">
-                {t(option.descriptionId)}
-              </span>
-              {active ? (
-                <Check
-                  className="absolute right-3 top-3 size-4 text-[var(--color-foreground)]"
-                  strokeWidth={2}
-                />
-              ) : null}
-            </button>
-          );
-        })}
-      </div>
-
-      <p className="text-ui-sm text-[var(--color-foreground-subtlest)]">
-        {t("settings.themeModeDescription")}
-        {preference === "system"
-          ? ` · ${t("settings.themeMode.system")}：${effectiveMode === "dark" ? t("settings.themeMode.dark") : t("settings.themeMode.light")}`
-          : null}
-      </p>
+    <div className="relative w-28">
+      <input
+        type="number"
+        inputMode="numeric"
+        min={MIN_UI_FONT_SIZE_PX}
+        max={MAX_UI_FONT_SIZE_PX}
+        step={1}
+        value={draft}
+        aria-label={t("settings.uiFontSize")}
+        onChange={(event) => setDraft(event.target.value)}
+        onBlur={commit}
+        onKeyDown={(event) => {
+          if (event.key === "Enter") {
+            event.currentTarget.blur();
+          } else if (event.key === "Escape") {
+            // 与 ZCode 一致：只把草稿退回当前值，不移除焦点。
+            // 若在这里 blur，onBlur 的 commit 会拿旧草稿再提交一次，撤销失效。
+            event.preventDefault();
+            setDraft(String(value));
+          }
+        }}
+        className={`${settingsInputClass} pr-8 text-right tabular-nums [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none`}
+      />
+      <span className="pointer-events-none absolute inset-y-0 right-2 flex items-center text-ui-base text-[var(--color-foreground-subtle)]">
+        px
+      </span>
     </div>
   );
 }

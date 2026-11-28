@@ -1,7 +1,9 @@
 import type {
   ConversationFrame,
   ConversationRow,
+  InputRouting,
   PendingInteraction,
+  QueueState,
   Session,
   SessionControl,
   SessionErrorInfo,
@@ -61,6 +63,8 @@ export function buildSnapshotFrame(input: {
   control: SessionControl;
   usage: SessionUsageState;
   pendingInteractions: PendingInteraction[];
+  inputRouting: InputRouting;
+  queue: QueueState;
 }): ConversationFrame {
   const window = toDisplayWindow(input.rows.slice(-PROTOCOL_LIMITS.snapshotTailWindowRows));
   return {
@@ -78,6 +82,8 @@ export function buildSnapshotFrame(input: {
       meta: { title: input.session.title, titleSource: input.session.titleSource },
       usage: input.usage,
       pendingInteractions: input.pendingInteractions,
+      inputRouting: input.inputRouting,
+      queue: input.queue,
       rows: {
         window,
         totalCount: input.rows.length,

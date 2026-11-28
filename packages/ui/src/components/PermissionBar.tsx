@@ -1,81 +1,248 @@
-import { ShieldAlert } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Info } from "lucide-react";
+import type { PermissionOption } from "@vela/shared";
 import { useVelaStore } from "../store/StoreProvider.js";
 import { Button } from "./ui/button.js";
+import { ComposerPermissionMenu } from "./ComposerPermissionMenu.js";
+import { cn } from "../lib/cn.js";
+import { CONVERSATION_CONTENT_WIDTH_CLASS_NAME } from "../lib/conversationLayout.js";
 import { t } from "../i18n/messages.js";
 
 /**
- * 权限审批条。
+ * 权限审批卡。
  *
- * 数据来源是会话状态里的 `pendingInteractions`（照 ZCode），不是一次性
- * 反向 RPC 请求——重连或 resync 之后审批条依然在。
- *
- * 常驻在输入区上方而不是弹模态框：模态框会阻断用户阅读 Agent 正在做什么，
- * 而审批的关键恰恰是"看着上下文做决定"。
+ * 结构照 ZCode `PermissionDialog.tsx`（1291 行）的可见部分逐段对齐：
+ * - 卡片是中性 popover（`rounded-2xl border bg-popover shadow-xs`），不是警示黄横条；
+ * - 标题「需要权限」+ 原因行 + 工具入参块，选项是**可键盘导航的 listbox**：
+ *   每行 `序号 + 标签 + 说明/规则前缀`，单击未选中行只是选中、再点或确认键才提交，
+ *   数字键 1-3 直接提交对应项，Enter 提交当前选中，方向键循环移动（ZCode 同模型）；
+ * - 底部「键盘提示 + 确认」按钮，确认提交当前选中项。
+ * 数据源是会话状态里的 `pendingInteractions`（照 ZCode），不是一次性反向 RPC。
  */
 export function PermissionBar() {
   const interaction = useVelaStore((state) => state.pendingInteractions[0] ?? null);
+  const queueLength = useVelaStore((state) => state.pendingInteractions.length);
   const respond = useVelaStore((state) => state.respondPermission);
+  const [submitting, setSubmitting] = useState(false);
+  const [selectedIndex, setSelectedIndex] = useState(0);
+  const rootRef = useRef<HTMLDivElement>(null);
+
+  const options = interaction?.payload.options ?? [];
+  const selected = options[selectedIndex] ?? options[0];
+
+  // 交互切换（多条审批依次处理）时回到第一项，避免上一条的选中序号泄漏。
+  const interactionId = interaction?.interactionId;
+  useEffect(() => {
+    setSelectedIndex(0);
+  }, [interactionId]);
 
   if (!interaction) return null;
-
   const { payload } = interaction;
 
-  return (
-    <div className="flex-none px-6 pt-2">
-      <div className="mx-auto flex w-full max-w-3xl flex-col gap-2 rounded-xl border border-[var(--color-warning)]/35 bg-[var(--color-warning-surface)] px-3 py-2.5">
-        <div className="flex items-start gap-2">
-          <ShieldAlert
-            className="mt-0.5 size-4 flex-none text-[var(--color-warning)]"
-            strokeWidth={1.9}
-          />
-          <div className="flex min-w-0 flex-col gap-1">
-            <p className="text-ui-base font-medium text-[var(--color-foreground)]">
-              {t("chat.permission.required", { toolName: payload.toolName })}
-            </p>
-            <p className="text-ui-sm leading-relaxed text-[var(--color-foreground-subtle)]">
-              {payload.summary || t("chat.permission.fallbackSummary")}
-            </p>
-            <pre className="max-h-32 overflow-auto whitespace-pre-wrap break-all rounded-md bg-[var(--color-surface)] px-2 py-1.5 font-mono text-ui-xs leading-relaxed text-[var(--color-foreground-subtle)]">
-              {JSON.stringify(payload.detail, null, 2)}
-            </pre>
-          </div>
-        </div>
+  function optionLabel(option: PermissionOption): string {
+    if (option.optionId === "deny") return t("chat.permission.deny");
+    if (option.optionId === "allowSession") return t("chat.permission.allowForSession");
+    return t("chat.permission.approve");
+  }
 
-        <div className="flex items-center justify-end gap-1.5">
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => void respond({ interactionId: interaction.interactionId, decision: "deny" })}
-          >
-            {t("chat.permission.deny")}
-          </Button>
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={() =>
-              void respond({
-                interactionId: interaction.interactionId,
-                decision: "allow",
-                // 照 ZCode：会话授权不是新的裁决值，而是 allow + 会话级规则更新。
-                sessionPermissionUpdates: [
-                  {
-                    type: "addRules",
-                    behavior: "allow",
-                    rules: [{ toolName: payload.toolName }],
-                  },
-                ],
-              })
-            }
-          >
-            {t("chat.permission.allowForSession")}
-          </Button>
-          <Button
-            variant="primary"
-            size="sm"
-            onClick={() => void respond({ interactionId: interaction.interactionId, decision: "allow" })}
-          >
-            {t("chat.permission.approve")}
-          </Button>
+  /** "允许本会话"行内展示的命令前缀（ZCode `InlinePermissionPrefixScopes`）。 */
+  function optionRuleScopes(option: PermissionOption): string[] {
+    if (option.optionId !== "allowSession") return [];
+    const scopes: string[] = [];
+    for (const update of option.permissionUpdates ?? []) {
+      if (update.type !== "addRules" || update.behavior !== "allow") continue;
+      for (const rule of update.rules) {
+        if (rule.toolName.toLowerCase() !== "bash") continue;
+        const content = rule.ruleContent?.trim();
+        if (content) scopes.push(content);
+      }
+    }
+    return scopes.slice(0, 5);
+  }
+
+  function respondWithOption(option: PermissionOption): void {
+    if (!interaction || submitting) return;
+    void (async () => {
+      // 提交期间禁用整组交互：双击会让第二次 RPC 落到已删除的交互。
+      setSubmitting(true);
+      try {
+        await respond({
+          interactionId: interaction.interactionId,
+          decision: option.optionId === "deny" ? "deny" : "allow",
+          ...(option.permissionUpdates ? { sessionPermissionUpdates: option.permissionUpdates } : {}),
+        });
+      } finally {
+        setSubmitting(false);
+      }
+    })();
+  }
+
+  function confirmSelection(): void {
+    if (selected) respondWithOption(selected);
+  }
+
+  function moveSelection(direction: 1 | -1): void {
+    if (options.length === 0) return;
+    setSelectedIndex(
+      (currentIndex) => (currentIndex + direction + options.length) % options.length,
+    );
+  }
+
+  // 键盘模型照 ZCode handleOptionKeyDown：数字键直接提交、方向键循环、Enter 确认。
+  // 事件挂在整个卡片上（审批卡没有焦点陷阱）；输入类控件与菜单内不接管。
+  function handleKeyDown(event: React.KeyboardEvent): void {
+    if (submitting || event.nativeEvent.isComposing) return;
+    const target = event.target as HTMLElement | null;
+    if (target?.closest('input, textarea, [role="menu"], [role="menuitem"]')) return;
+
+    if (event.key === "1" || event.key === "2" || event.key === "3") {
+      const option = options[Number(event.key) - 1];
+      if (!option) return;
+      event.preventDefault();
+      setSelectedIndex(Number(event.key) - 1);
+      respondWithOption(option);
+      return;
+    }
+    switch (event.key) {
+      case "ArrowUp":
+      case "ArrowLeft":
+        event.preventDefault();
+        moveSelection(-1);
+        return;
+      case "ArrowDown":
+      case "ArrowRight":
+        event.preventDefault();
+        moveSelection(1);
+        return;
+      case "Enter":
+        event.preventDefault();
+        confirmSelection();
+        return;
+      default:
+        return;
+    }
+  }
+
+  return (
+    <div className="flex-none px-2 pt-2">
+      <div className={cn("mx-auto w-full", CONVERSATION_CONTENT_WIDTH_CLASS_NAME)}>
+        <div
+          ref={rootRef}
+          onKeyDown={handleKeyDown}
+          aria-busy={submitting || undefined}
+          className="w-full overflow-hidden rounded-2xl border-[0.5px] border-[var(--color-border)] bg-[var(--color-panel)] shadow-xs"
+        >
+          <div className="flex flex-col gap-3 p-3">
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center gap-2">
+                <p className="text-ui-base font-medium leading-tight text-[var(--color-foreground-subtle)]">
+                  {t("chat.permission.title")}
+                </p>
+                {queueLength > 1 ? (
+                  <span className="text-ui-sm text-[var(--color-foreground-subtlest)]">
+                    1 / {queueLength}
+                  </span>
+                ) : null}
+              </div>
+              <p className="text-ui-base leading-5 text-[var(--color-foreground)]">
+                {payload.summary || t("chat.permission.fallbackSummary")}
+              </p>
+              <pre className="max-h-32 overflow-auto whitespace-pre-wrap break-all rounded-lg bg-[var(--color-surface)] px-2 py-1.5 font-mono text-ui-xs leading-relaxed text-[var(--color-foreground-subtle)]">
+                {JSON.stringify(payload.detail, null, 2)}
+              </pre>
+            </div>
+
+            {/* 反馈行曾被外层 gap-3 隔开；用同一 4px 视觉分组，保留 listbox 的权限选项边界。 */}
+            <div className="shrink-0 space-y-1">
+              <div
+                role="listbox"
+                aria-label={t("chat.permission.title")}
+                className="space-y-1"
+              >
+                {options.map((option, index) => {
+                  const isSelected = index === selectedIndex;
+                  const ruleScopes = optionRuleScopes(option);
+                  return (
+                    <button
+                      key={option.optionId}
+                      type="button"
+                      role="option"
+                      aria-selected={isSelected}
+                      tabIndex={isSelected ? 0 : -1}
+                      onFocus={() => setSelectedIndex(index)}
+                      onClick={() => {
+                        // ZCode 同语义：未选中先选中，再点（或确认键）才提交。
+                        if (isSelected) respondWithOption(option);
+                        else setSelectedIndex(index);
+                      }}
+                      className={cn(
+                        "flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left outline-none transition-colors",
+                        isSelected
+                          ? "bg-[var(--color-selected)]"
+                          : "hover:bg-[var(--color-surface-hover)]",
+                      )}
+                    >
+                      <span
+                        className={cn(
+                          "w-5 shrink-0 self-center text-ui-base font-medium",
+                          isSelected
+                            ? "text-[var(--color-foreground)]"
+                            : "text-[var(--color-foreground-subtlest)]",
+                        )}
+                      >
+                        {index + 1}.
+                      </span>
+                      <span className="flex min-w-0 flex-1 flex-col">
+                        <span className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
+                          <span className="inline-flex items-center gap-1 text-ui-base font-medium text-[var(--color-foreground)]">
+                            {optionLabel(option)}
+                          </span>
+                          {ruleScopes.length > 0 ? (
+                            <span className="flex min-w-0 flex-1 basis-48 flex-col gap-1">
+                              {ruleScopes.map((scope, scopeIndex) => (
+                                <code
+                                  key={`${scope}:${scopeIndex}`}
+                                  className="min-w-0 whitespace-pre-wrap break-all font-mono text-ui-base leading-5 text-[var(--color-foreground-subtle)]"
+                                >
+                                  {scope}
+                                </code>
+                              ))}
+                            </span>
+                          ) : option.optionId === "allowSession" ? (
+                            <span className="text-ui-base leading-4 text-[var(--color-foreground-subtle)]">
+                              {t("chat.permission.allowForSession.description")}
+                            </span>
+                          ) : null}
+                        </span>
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="flex shrink-0 items-center justify-between gap-2 px-1">
+              <p className="flex items-center gap-2 text-ui-base text-[var(--color-foreground-subtle)]">
+                {/* 弹窗内切换权限模式（ZCode modeSwitch 同职责）：模式是会话状态，
+                    切换立即经 patch 生效，broker 每次裁决都读库里当前值。 */}
+                <ComposerPermissionMenu />
+                <span className="inline-flex items-center gap-2">
+                  <Info className="size-4 shrink-0 text-[var(--color-foreground)]" aria-hidden="true" />
+                  {t("chat.permission.keyboardHint")}
+                </span>
+              </p>
+              <Button
+                type="button"
+                size="md"
+                aria-label={t("common.confirm")}
+                disabled={submitting || !selected}
+                className="bg-[var(--color-brand)] text-[var(--color-foreground-inverse)] hover:bg-[var(--color-brand)]/80"
+                onClick={confirmSelection}
+              >
+                {t("common.confirm")}
+              </Button>
+            </div>
+          </div>
         </div>
       </div>
     </div>

@@ -2,10 +2,13 @@ import type { DatabaseSync } from "node:sqlite";
 import type { VelaDb } from "@vela/db";
 import {
   createId,
+  displayConversationRowSchema,
   isSessionEnded,
   nowMs,
+  type ConversationRow,
   type ModelSelection,
   type Session,
+  type SessionChange,
   type SessionCreateInput,
   type SessionErrorInfo,
   type SessionMetaState,
@@ -13,6 +16,7 @@ import {
   type SessionPhase,
   type WireConversationRow,
 } from "@vela/shared";
+import { Emitter, type Event } from "@vela/rpc";
 import { readRow, readRows } from "./sqlite-util.js";
 
 /**
@@ -38,10 +42,25 @@ export interface SessionRowRecord {
 }
 
 export class SessionRepository {
+  /**
+   * 会话列表变更事件（新建 / 重命名 / 阶段变化 / 归档 / 删除）。
+   *
+   * 放在仓储而不是服务：`SessionRuntime` 直接写库（自动标题、phase），
+   * 如果事件只挂在 SessionService 上，这些最需要推送的变化反而漏掉。
+   */
+  private readonly changes = new Emitter<SessionChange>();
+
   constructor(
     private readonly db: VelaDb,
     private readonly sqlite: DatabaseSync,
   ) {}
+
+  readonly onDidChange: Event<SessionChange> = (listener) => this.changes.event(listener);
+
+  private emitUpserted(sessionId: string): void {
+    const session = this.findById(sessionId);
+    if (session) this.changes.fire({ kind: "upserted", session });
+  }
 
   list(query: { projectId?: string; includeArchived?: boolean }): Session[] {
     const clauses: string[] = [];
@@ -119,6 +138,7 @@ export class SessionRepository {
         session.updatedAt,
       );
 
+    this.emitUpserted(session.id);
     return session;
   }
 
@@ -138,6 +158,7 @@ export class SessionRepository {
         "UPDATE sessions SET title = ?, title_source = 'generated', updated_at = ? WHERE id = ? AND title_source = 'default'",
       )
       .run(title, nowMs(), sessionId);
+    this.emitUpserted(sessionId);
   }
 
   patch(
@@ -180,6 +201,7 @@ export class SessionRepository {
         sessionId,
       );
 
+    this.emitUpserted(sessionId);
     return { ...current, title, titleSource, archived, model, permissionMode, updatedAt };
   }
 
@@ -200,11 +222,12 @@ export class SessionRepository {
       this.sqlite
         .prepare("UPDATE sessions SET status = ?, updated_at = ? WHERE id = ?")
         .run(phase, nowMs(), sessionId);
-      return;
+    } else {
+      this.sqlite
+        .prepare("UPDATE sessions SET status = ?, last_error = ?, updated_at = ? WHERE id = ?")
+        .run(phase, lastError === null ? null : JSON.stringify(lastError), nowMs(), sessionId);
     }
-    this.sqlite
-      .prepare("UPDATE sessions SET status = ?, last_error = ?, updated_at = ? WHERE id = ?")
-      .run(phase, lastError === null ? null : JSON.stringify(lastError), nowMs(), sessionId);
+    this.emitUpserted(sessionId);
   }
 
   readLastError(sessionId: string): SessionErrorInfo | null {
@@ -223,7 +246,11 @@ export class SessionRepository {
   }
 
   remove(sessionId: string): void {
+    // 先取 projectId 再删：删除之后无法再回答"它属于哪个项目"，
+    // 而客户端需要它决定侧栏里哪一组要更新。
+    const projectId = this.findById(sessionId)?.projectId;
     this.sqlite.prepare("DELETE FROM sessions WHERE id = ?").run(sessionId);
+    if (projectId) this.changes.fire({ kind: "removed", sessionId, projectId });
   }
 
   /**
@@ -291,6 +318,50 @@ export class SessionRepository {
     return rows.map((row) => JSON.parse(row.payload) as WireConversationRow);
   }
 
+  /**
+   * 游标制历史分页（ZCode `rows/range`）。
+   *
+   * 快照只带尾部窗口，更早的行由这里按 `rowId < beforeRowId` 反向取页，
+   * 返回时反转成升序。逐行降级：读不懂的行退化成 `unreadable` 占位，
+   * 不能让一条坏行使整个会话永远卷不到顶。
+   *
+   * 多取一条用于判断 `hasMore`，不额外发 COUNT 查询。
+   */
+  readRowsRange(
+    sessionId: string,
+    query: { beforeRowId?: number; limit: number },
+  ): { rows: ConversationRow[]; hasMore: boolean } {
+    const clauses = ["session_id = ?"];
+    const params: unknown[] = [sessionId];
+    if (query.beforeRowId !== undefined) {
+      clauses.push("row_id < ?");
+      params.push(query.beforeRowId);
+    }
+    params.push(query.limit + 1);
+
+    const rows = readRows<{ payload: string }>(
+      this.sqlite,
+      `SELECT payload FROM rows WHERE ${clauses.join(" AND ")} ORDER BY row_id DESC LIMIT ?`,
+      ...params,
+    );
+    const hasMore = rows.length > query.limit;
+    const page = (hasMore ? rows.slice(0, query.limit) : rows).reverse();
+
+    const parsed: ConversationRow[] = [];
+    for (const row of page) {
+      let value: unknown;
+      try {
+        value = JSON.parse(row.payload);
+      } catch {
+        // 连 JSON 都坏的行走不到 unreadable 合成（缺 rowId/turnId/createdAt），只能丢弃。
+        continue;
+      }
+      const result = displayConversationRowSchema.safeParse(value);
+      if (result.success) parsed.push(result.data);
+    }
+    return { rows: parsed, hasMore };
+  }
+
   currentSeq(sessionId: string): number {
     const row = readRow<{ seq: number }>(
       this.sqlite,
@@ -311,16 +382,89 @@ export class SessionRepository {
    * 不重置的话，界面会把一个其实没在跑的会话显示成"正在执行"，
    * 而且再发消息会一直撞 session.busy。
    *
-   * 终态照 ZCode 用 `completedInterrupted`：用户需要知道上一轮没有正常结束。
+   * 对齐 ZCode v4 冷启动：不仅会话状态，**行也要收口**。旧实现只改
+   * sessions.status，turnHeader 仍是 running、工具行仍是 inputStreaming；
+   * 冷快照缺少活动 turn 时 UI 会把它们当成正在思考/正在执行，永远转圈。
+   * 终态照 ZCode 用 `completedInterrupted`，工具行按"用户中断"收为
+   * cancelled 并清掉 error（没有真实失败的证据，不伪造 red error）。
    */
   resetInterruptedStatuses(): number {
-    const result = this.sqlite
-      .prepare(
-        "UPDATE sessions SET status = 'completedInterrupted', updated_at = ? WHERE status IN ('running','prewarming')",
-      )
-      .run(nowMs());
-    return Number(result.changes);
+    const staleRows = readRows<{
+      session_id: string;
+      row_id: number;
+      payload: string;
+    }>(
+      this.sqlite,
+      `SELECT session_id, row_id, payload FROM rows
+       WHERE (kind = 'turnHeader' AND json_extract(payload, '$.state') = 'running')
+          OR (kind = 'toolCall' AND json_extract(payload, '$.status') IN ('inputStreaming','pendingApproval','running'))`,
+    );
+    const interruptedSessions = readRows<{ id: string }>(
+      this.sqlite,
+      "SELECT id FROM sessions WHERE status IN ('running','prewarming')",
+    );
+
+    const sessionIds = new Set<string>([
+      ...interruptedSessions.map((row) => row.id),
+      ...staleRows.map((row) => row.session_id),
+    ]);
+    if (sessionIds.size === 0) return 0;
+
+    const repairedAt = nowMs();
+    const updateRow = this.sqlite.prepare(
+      "UPDATE rows SET payload = ? WHERE session_id = ? AND row_id = ?",
+    );
+    const updateSession = this.sqlite.prepare(
+      "UPDATE sessions SET status = 'completedInterrupted', updated_at = ? WHERE id = ?",
+    );
+
+    this.sqlite.exec("BEGIN IMMEDIATE");
+    try {
+      for (const row of staleRows) {
+        let parsed: WireConversationRow;
+        try {
+          parsed = JSON.parse(row.payload) as WireConversationRow;
+        } catch {
+          // 读不懂的行保持原样交给 UI 的 unreadable 占位；不能因为一条坏行
+          // 让整个 Host 启动失败。
+          continue;
+        }
+        let next: WireConversationRow | null = null;
+        if (parsed.kind === "turnHeader" && parsed.state === "running") {
+          next = {
+            ...parsed,
+            state: "completedInterrupted",
+            endedAt: parsed.endedAt ?? repairedAt,
+          };
+        } else if (parsed.kind === "toolCall" && isOpenToolStatus(parsed.status)) {
+          next = {
+            ...parsed,
+            status: "cancelled",
+            endedAt: parsed.endedAt ?? repairedAt,
+            error: undefined,
+          };
+        }
+        if (next !== null) {
+          updateRow.run(JSON.stringify(next), row.session_id, row.row_id);
+        }
+      }
+      for (const sessionId of sessionIds) {
+        updateSession.run(repairedAt, sessionId);
+      }
+      this.sqlite.exec("COMMIT");
+    } catch (error) {
+      this.sqlite.exec("ROLLBACK");
+      throw error;
+    }
+
+    // 启动修复同样是"会话变了"：订阅者（若已连接）应看到 completedInterrupted。
+    for (const sessionId of sessionIds) this.emitUpserted(sessionId);
+    return sessionIds.size;
   }
+}
+
+function isOpenToolStatus(status: string): boolean {
+  return status === "inputStreaming" || status === "pendingApproval" || status === "running";
 }
 
 interface SessionDbRow {

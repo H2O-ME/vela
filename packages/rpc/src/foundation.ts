@@ -67,7 +67,19 @@ export class DisposableStore implements IDisposable {
 // Event / Emitter
 // ============================================================================
 
-export type Event<T> = (listener: (e: T) => void) => IDisposable;
+/**
+ * 事件订阅函数。
+ *
+ * 第二个参数 `onError` 是 Vela 对 ZCode `Event<T>` 的最小扩展：RPC 的
+ * `rpc.listen` 失败时事件流里没有"错误帧"，调用方原本只能永远等 snapshot。
+ * 这里把订阅期错误作为一次性通知交给消费方，**不混进正常事件流**——
+ * 与 ZCode `ChannelClient` 在 EventError 时终止事件、而不是把错误当数据
+ * 派发的语义一致。
+ */
+export type Event<T> = (
+  listener: (e: T) => void,
+  onError?: (error: unknown) => void,
+) => IDisposable;
 
 export namespace Event {
   export const None: Event<never> = () => ({ dispose() {} });

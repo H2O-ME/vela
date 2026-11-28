@@ -1,4 +1,15 @@
 @import "tailwindcss" source(".");
+/* ZCode 用同一套 tw-animate-css 提供 animate-in / animate-out / fade-* / zoom-* /
+ * slide-in-from-* 工具类。Vela 的菜单、对话框、列表行入场全部复用这些原语，
+ * 不自建一套近似动画，避免两边的时长与缓动曲线漂移。 */
+@import "tw-animate-css";
+
+/* 照 ZCode `packages/ui/src/styles.css`：Streamdown 的内置组件类名在它自己的
+ * 包里，`source(".")` 扫不到 node_modules。不显式扫描就不会生成 markdown 根部的
+ * `space-y-4`、表格 wrapper 的 `my-4/p-2` 等排版 utilities，Vela 只能退回去手写
+ * 未分层的元素选择器——那会反过来压掉 `[&>*:first-child]:mt-0` 这类 utilities
+ *（级联层里 unlayered 永远高于 @layer），首段间距就从 20px 变成 20px + 0.75em。 */
+@source "../../../node_modules/streamdown/dist/*.js";
 
 /*
  * Vela 设计系统。
@@ -11,19 +22,23 @@
  *    理由是字号必须跟随用户设置整体缩放；写死 px 会让"界面字号"设置失效。
  * 2. 语义色只能用 --color-* token，禁止在组件里写 hex。
  *    理由是浅色/深色两套主题必须同时成立，硬编码颜色必然在其中一套里失效。
- * 3. 不使用渐变、玻璃拟态、装饰性动画。
- *    理由是这类视觉会让界面显得"消费级"，与专业工具定位冲突。
+ * 3. 动效遵循 ZCode DESIGN.md 的 Motion 口径：fast / low-drama。
+ *    只用短暂（100–300ms）的进入/退出、展开/收起与状态过渡；不做装饰性
+ *    循环动画，也不给布局本身加会阻塞输入的过渡（侧栏拖拽时直接跟手）。
+ *    tw-animate-css 的 animate-in / animate-out 是统一入口，不要手写近似曲线。
  */
 
 @theme {
   --font-sans:
-    ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue",
-    "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", sans-serif;
+    ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto,
+    "Helvetica Neue", "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC",
+    "Noto Sans CJK SC", sans-serif;
   /* CJK 回退必须显式列出：Windows 的 Consolas 不含中文字形，
    * 只写 monospace 会让中文落到宋体，与西文等宽字体视觉重量严重不匹配。 */
   --font-mono:
-    ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New",
-    "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", monospace;
+    ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono",
+    "Courier New", "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC",
+    "Noto Sans CJK SC", monospace;
 
   /* 界面字号刻度：全部派生自 --ui-font-size，用户改一处即可整体缩放。 */
   --text-ui-xl: calc(var(--ui-font-size) + 4px);
@@ -242,4 +257,272 @@
   .app-no-drag {
     -webkit-app-region: no-drag;
   }
+
+  /* 启动页在 renderer 入口（apps/desktop）里渲染，不在 UI 包的扫描范围内，
+   * 因此不能用 animate-in 工具类；这里提供同名意图的本地类。 */
+  .vela-boot-fade {
+    animation: vela-boot-fade 300ms ease-out;
+  }
+}
+
+@keyframes vela-boot-fade {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vela-boot-fade {
+    animation: none;
+  }
+}
+
+/*
+ * Markdown 正文（assistantText）。
+ *
+ * 对齐 ZCode `components/ai-elements/message.tsx` 的 MessageResponse 排版：
+ * 正文 text-ui-base / leading-1.75，标题逐级 text-ui-xl → text-ui-base，
+ * 代码块与表格使用 border/panel 语义色。
+ *
+ * 为什么用元素选择器而不是 Tailwind 类：Streamdown 的内置组件类名在它自己的
+ * 包里，`source(".")` 不会扫描 node_modules，这些类不会被生成本仓样式；
+ * 此处以 `data-streamdown` 钩子统一收口，避免正文退化成浏览器默认排版。
+ */
+.vela-markdown {
+  overflow-wrap: anywhere;
+}
+
+/* 流式正文分块淡入：照 ZCode `zcode-stream-text-in` 的 0→1 opacity。
+ * 只在新块挂载时播放；已完成消息不带 data-streaming，切换会话不会整段重播。
+ * 逐词 reveal 需要 ZCode 的 rehype 插件，这里先对齐块级节奏。 */
+@media (prefers-reduced-motion: no-preference) {
+  .vela-markdown[data-streaming="true"] > * {
+    animation: vela-stream-block-in 180ms ease-out both;
+  }
+}
+
+@keyframes vela-stream-block-in {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+/* 排版与间距由 MarkdownElements.tsx 的组件类承担（照 ZCode）：段落间距来自
+ * Streamdown 根部的 `space-y-4`，首尾间距来自 `[&>*:first-child]:mt-0`。
+ * 这里不再写未分层的元素选择器——unlayered 会压过所有 @layer 的 utilities。 */
+
+.vela-markdown a {
+  color: var(--color-icon-blue);
+  font-weight: 500;
+  text-decoration: underline dotted;
+  text-underline-offset: 4px;
+}
+
+.vela-markdown a:hover {
+  text-decoration-style: solid;
+}
+
+/* 间距由 Streamdown 的 `my-6` 承担（my-6 = 1.5rem，与旧规则一致）；
+ * 颜色 token 仍需本地收口：Vela 的颜色定义在 :root，不在 @theme，
+ * Streamdown 的 `border-border` 不会生成。 */
+.vela-markdown hr {
+  border-color: var(--color-border);
+}
+
+/* Streamdown 的 code-block / table wrapper 自带 `my-4`；间距由 utilities 承担
+ *（ZCode 的 CodeBlock 同样是 `my-4`），这里只覆盖视觉 token。 */
+.vela-markdown [data-streamdown="code-block"] {
+  padding: 0;
+  gap: 0;
+  overflow: hidden;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-panel);
+  background: var(--color-panel);
+}
+
+.vela-markdown [data-streamdown="code-block-header"] {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  height: auto;
+  padding: 0.375rem 0.75rem;
+  border-bottom: 1px solid var(--color-border);
+  background: var(--color-surface);
+  font-size: var(--text-ui-xs);
+  color: var(--color-foreground-subtle);
+}
+
+.vela-markdown [data-streamdown="code-block-body"] {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  overflow-x: auto;
+}
+
+.vela-markdown [data-streamdown="code-block-body"] pre,
+.vela-markdown [data-streamdown="raw-code-block"] {
+  margin: 0;
+  padding: 0.75rem 1rem;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  font-size: var(--text-ui-sm);
+  line-height: 1.6;
+}
+
+.vela-markdown pre {
+  padding: 0.75rem 1rem;
+  overflow-x: auto;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-panel);
+  background: var(--color-panel);
+  font-family: var(--font-mono);
+  font-size: var(--text-ui-sm);
+  line-height: 1.6;
+}
+
+.vela-markdown pre code {
+  padding: 0;
+  background: transparent;
+}
+
+/* 表格的框、滚动条、表头与单元格样式由 MarkdownTable.tsx 组件类承担，
+ * 与 ZCode `markdown-table.tsx` 的类同构；这里不再写元素选择器。 */
+
+.vela-markdown img {
+  max-width: 100%;
+  border-radius: 8px;
+}
+
+/* 运行态扫光。照 ZCode `.animated-gradient-text`：文字本身透明，
+ * 用一条 300% 宽的渐变背景做 background-clip:text 平移。
+ * 只在"正在思考 / 工作中 / 工具执行中"使用，属于状态反馈，不是装饰动画。 */
+.animated-gradient-text {
+  display: inline-block;
+  background: linear-gradient(
+    90deg,
+    var(--color-foreground) 0%,
+    var(--color-foreground) 34%,
+    var(--color-foreground-subtlest) 50%,
+    var(--color-foreground) 66%,
+    var(--color-foreground) 100%
+  );
+  background-size: 300% 100%;
+  background-clip: text;
+  -webkit-background-clip: text;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  animation: vela-gradient-flow 4s linear infinite;
+  will-change: background-position;
+  transform: translateZ(0);
+  backface-visibility: hidden;
+}
+
+@keyframes vela-gradient-flow {
+  0% {
+    background-position: 100% 0;
+  }
+
+  /* ZCode `gradient-flow`：前 2s 扫到左侧，后 2s 停在终点。
+   * 连续 100%→0 会让文字一直处于扫光中，缺少"扫完停半拍"的节奏。 */
+  50% {
+    background-position: 0 0;
+  }
+
+  100% {
+    background-position: 0 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animated-gradient-text {
+    animation: none;
+    background: none;
+    color: inherit;
+    -webkit-text-fill-color: currentColor;
+  }
+}
+
+/* 轮导航把手入场。照 ZCode `@keyframes zcode-turn-navigator-enter`：
+ * 只做一次 180ms 的位移淡入，滚动/hover 的山峰态由 transition 承担。 */
+@keyframes vela-turn-navigator-enter {
+  from {
+    opacity: 0;
+    transform: translateX(-6px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.zcode-turn-navigator-enter {
+  animation: vela-turn-navigator-enter 180ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .zcode-turn-navigator-enter {
+    animation: none;
+  }
+}
+
+/* 折叠容器。ZCode `components/ui/collapsible.tsx` 用 Radix 高度变量 +
+ * `animate-collapsible-down/up` 关键帧；这里用 grid 的 0fr ↔ 1fr 等价实现。
+ * 必须是关键帧而不是 transition：面板从"未挂载"到"挂载"只提交一次，
+ * transition 没有起始帧，浏览器会直接渲染终态。 */
+.vela-collapsible[data-state="open"] {
+  animation: vela-collapsible-down 300ms ease-in-out;
+}
+
+.vela-collapsible[data-state="closed"] {
+  animation: vela-collapsible-up 300ms ease-in-out forwards;
+}
+
+@keyframes vela-collapsible-down {
+  from {
+    grid-template-rows: 0fr;
+    opacity: 0;
+  }
+
+  to {
+    grid-template-rows: 1fr;
+    opacity: 1;
+  }
+}
+
+@keyframes vela-collapsible-up {
+  from {
+    grid-template-rows: 1fr;
+    opacity: 1;
+  }
+
+  to {
+    grid-template-rows: 0fr;
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vela-collapsible[data-state="open"],
+  .vela-collapsible[data-state="closed"] {
+    animation: none;
+  }
+}
+
+/* 工作项统一 16px 节奏：容器 gap-1（4px）+ 相邻项 padding-top 12px，
+ * 照 ZCode v4 `styles.css` 的 `[data-conversation-work-items] > * + *`。
+ * 折叠组内部的列表不带这个属性，保持 4px，不被外层规则放大。 */
+[data-conversation-work-items] > * + * {
+  padding-top: 12px;
 }

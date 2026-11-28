@@ -1,29 +1,27 @@
 import { useState } from "react";
-import { Check, Copy } from "lucide-react";
+import { Check, Copy, FolderOpen } from "lucide-react";
 import { useVelaStore } from "../../store/StoreProvider.js";
 import { t } from "../../i18n/messages.js";
 import { Button } from "../ui/button.js";
+import {
+  SettingsGroupCard,
+  SettingsRow,
+  settingsInputClass,
+} from "./SettingsControls.js";
 
 /**
  * 「常规」分区。
  *
- * 只展示 Host 真实提供的信息（app.info）：版本、平台、数据目录。
- * 不伪造"检查更新/开机自启"这类 Vela 还没有对应能力的开关。
+ * 布局照 ZCode `GeneralSectionContent`：每个主题一张 `SettingsGroupCard`，
+ * 行内左侧是标签与说明、右侧是控件，路径这类完整值放在行下方。
+ *
+ * 只摆 Vela 真实具备的信息：界面语言（当前只有简体中文，因此是只读值）、
+ * 版本、平台、数据目录与密钥存储说明。ZCode 这一页还有办公模式、终端
+ * Profile、HTTP 代理等设置，Vela 没有对应服务，不放空控件。
  */
 export function GeneralSettingsSection() {
   const appInfo = useVelaStore((state) => state.appInfo);
   const [copied, setCopied] = useState(false);
-
-  const rows: Array<{ label: string; value: string; mono?: boolean; copyable?: boolean }> = [
-    { label: t("settings.about.version"), value: appInfo?.version ?? "—" },
-    { label: t("settings.about.platform"), value: platformLabel(appInfo?.platform) },
-    {
-      label: t("settings.about.dataDir"),
-      value: appInfo?.dataDir ?? "—",
-      mono: true,
-      copyable: Boolean(appInfo?.dataDir),
-    },
-  ];
 
   async function copyDataDir(): Promise<void> {
     if (!appInfo?.dataDir) return;
@@ -38,56 +36,87 @@ export function GeneralSettingsSection() {
 
   return (
     <div className="space-y-4">
-      <p className="text-ui-base leading-6 text-[var(--color-foreground-subtle)]">
-        {t("vela.settings.generalDescription")}
-      </p>
-
-      <div className="overflow-clip rounded-xl border border-[var(--color-border)] bg-[var(--color-card)]">
-        {rows.map((row, index) => (
-          <div
-            key={row.label}
-            className={
-              index === 0
-                ? "flex min-h-11 items-center gap-3 px-4 py-2.5"
-                : "flex min-h-11 items-center gap-3 border-t border-[var(--color-border)]/60 px-4 py-2.5"
-            }
-          >
-            <span className="w-24 shrink-0 text-ui-base text-[var(--color-foreground-subtle)]">
-              {row.label}
+      <SettingsGroupCard>
+        <SettingsRow
+          label={t("settings.locale")}
+          description={t("vela.settings.localeDescription")}
+          control={
+            <span className="text-ui-base font-medium text-[var(--color-foreground)]">
+              {t("vela.settings.localeValue")}
             </span>
-            <span
-              className={
-                row.mono
-                  ? "min-w-0 flex-1 select-text break-all font-mono text-ui-sm text-[var(--color-foreground)]"
-                  : "min-w-0 flex-1 truncate text-ui-base text-[var(--color-foreground)]"
-              }
+          }
+        />
+      </SettingsGroupCard>
+
+      <SettingsGroupCard>
+        <SettingsRow
+          label={t("settings.about.version")}
+          description={t("vela.settings.about.versionDescription")}
+          control={
+            <span className="text-ui-base font-medium tabular-nums text-[var(--color-foreground)]">
+              {appInfo?.version ?? "—"}
+            </span>
+          }
+        />
+        <SettingsRow
+          label={t("settings.about.platform")}
+          description={t("vela.settings.about.platformDescription")}
+          control={
+            <span className="text-ui-base font-medium text-[var(--color-foreground)]">
+              {platformLabel(appInfo?.platform)}
+            </span>
+          }
+        />
+      </SettingsGroupCard>
+
+      <SettingsGroupCard>
+        <SettingsRow
+          label={t("settings.about.dataDir")}
+          description={t("vela.settings.about.dataDirDescription")}
+          control={
+            <Button
+              variant="secondary"
+              size="md"
+              disabled={!appInfo?.dataDir}
+              onClick={() => void copyDataDir()}
             >
-              {row.value}
-            </span>
-            {row.copyable ? (
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                title={copied ? t("vela.settings.copied") : t("vela.settings.copyPath")}
-                aria-label={t("vela.settings.copyPath")}
-                onClick={() => void copyDataDir()}
-              >
-                {copied ? (
-                  <Check className="size-3.5" strokeWidth={2} />
-                ) : (
-                  <Copy className="size-3.5" strokeWidth={1.8} />
-                )}
-              </Button>
-            ) : null}
-          </div>
-        ))}
-      </div>
+              {copied ? (
+                <Check className="size-3.5" strokeWidth={2} />
+              ) : (
+                <Copy className="size-3.5" strokeWidth={1.8} />
+              )}
+              {copied ? t("vela.settings.copied") : t("vela.settings.copyPath")}
+            </Button>
+          }
+          detail={
+            <div className="flex min-w-0 items-center gap-2">
+              <FolderOpen
+                className="size-4 shrink-0 text-[var(--color-foreground-subtle)]"
+                strokeWidth={1.8}
+              />
+              <input
+                readOnly
+                aria-label={t("settings.about.dataDir")}
+                value={appInfo?.dataDir ?? "—"}
+                spellCheck={false}
+                className={`${settingsInputClass} max-w-[560px] font-mono text-ui-sm`}
+              />
+            </div>
+          }
+        />
+      </SettingsGroupCard>
 
-      <div className="rounded-xl border border-[var(--color-border)] bg-[var(--color-card)] px-4 py-3">
-        <p className="text-ui-sm leading-relaxed text-[var(--color-foreground-subtle)]">
-          {t("vela.settings.description")}
-        </p>
-      </div>
+      <SettingsGroupCard>
+        <SettingsRow
+          label={t("vela.settings.dataSecurity")}
+          description={t("vela.settings.description")}
+          control={
+            <span className="rounded-md bg-[var(--color-surface)] px-2.5 py-1 text-ui-base font-medium text-[var(--color-foreground-subtle)]">
+              {t("vela.settings.encrypted")}
+            </span>
+          }
+        />
+      </SettingsGroupCard>
     </div>
   );
 }

@@ -114,6 +114,13 @@ export interface RunTurnInput {
   /** 已有对话历史（不含本轮输入）。 */
   history: ChatMessage[];
   userInput: string;
+  /**
+   * 本轮用户消息的完整内容（文本 + 图片 parts）。
+   *
+   * 纯文本输入保持 `userInput` 一种表示；带图片时由装配层预先构造 parts，
+   * agent loop 不关心附件从哪来（不碰磁盘、不认识附件服务）。
+   */
+  userContent?: ContentPart[];
   provider: ModelProvider;
   tools: ToolRegistry;
   permissions: PermissionBroker;
@@ -142,7 +149,14 @@ export class AgentStepLimitError extends Error {
 }
 
 export async function runTurn(input: RunTurnInput): Promise<void> {
-  const messages: ChatMessage[] = [...input.history, { role: "user", content: input.userInput }];
+  const messages: ChatMessage[] = [
+    ...input.history,
+    {
+      role: "user",
+      content:
+        input.userContent && input.userContent.length > 0 ? input.userContent : input.userInput,
+    },
+  ];
   const readFileState = input.readFileState ?? new Map();
 
   // 轮次上限默认不设：ZCode `runtime/methods/turn-loop.ts` 是 `while (true)`，

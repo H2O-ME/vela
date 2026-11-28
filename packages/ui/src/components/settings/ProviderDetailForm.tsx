@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Check, ChevronDown, Eye, EyeOff, Lock, RotateCcw, Trash2 } from "lucide-react";
 import type { ProviderKind, ProviderModel, ProviderView } from "@vela/shared";
 import { useVelaStore } from "../../store/StoreProvider.js";
@@ -30,11 +30,14 @@ export function ProviderDetailForm({
   onSaved,
   onDeleted,
   onCancelDraft,
+  onDirtyChange,
 }: {
   provider: ProviderView | null;
   onSaved(saved: ProviderView): void;
   onDeleted(): void;
   onCancelDraft(): void;
+  /** 脏态上报：分区切换 / 返回工作区时由设置页弹「丢弃」确认（ZCode 同交互）。 */
+  onDirtyChange?(dirty: boolean): void;
 }) {
   const saveProvider = useVelaStore((state) => state.saveProvider);
   const removeProvider = useVelaStore((state) => state.removeProvider);
@@ -62,6 +65,10 @@ export function ProviderDetailForm({
     apiKey.trim().length > 0 ||
     enabled !== provider.enabled ||
     JSON.stringify(models) !== JSON.stringify(provider.models);
+
+  useEffect(() => {
+    onDirtyChange?.(dirty);
+  }, [dirty, onDirtyChange]);
 
   function reset(): void {
     if (!provider) return;

@@ -23,4 +23,9 @@ export {
   watchSystemTheme,
   type ThemePreference,
 } from "./lib/theme.js";
+export {
+  applyUiFontSizePx,
+  readUiFontSizePx,
+  setUiFontSizePx,
+} from "./lib/uiFontSize.js";
 export type { VelaBridge, VelaHostEvents } from "./bridge.js";

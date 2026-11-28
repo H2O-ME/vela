@@ -1,19 +1,23 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowLeft, Boxes, Palette, Search, SlidersHorizontal, type LucideIcon } from "lucide-react";
+import { Archive, ArrowLeft, Boxes, Palette, Search, SlidersHorizontal, type LucideIcon } from "lucide-react";
 import { cn } from "../../lib/cn.js";
 import { t, type MessageId } from "../../i18n/messages.js";
 import { VelaLogoBadge } from "../VelaLogo.js";
 import { WindowControls } from "../WindowControls.js";
 import { Button } from "../ui/button.js";
+import { ConfirmDialog } from "../ui/prompt-dialog.js";
 import { SettingsSearch, type SettingsSectionId } from "./SettingsSearch.js";
+import { readLastSettingsSection, writeLastSettingsSection } from "../../lib/settingsPreferences.js";
 import { GeneralSettingsSection } from "./GeneralSettingsSection.js";
 import { AppearanceSettingsSection } from "./AppearanceSettingsSection.js";
+import { ArchivesSettingsSection } from "./ArchivesSettingsSection.js";
 import { ModelSettingsSection } from "./ModelSettingsSection.js";
 
 const SECTIONS: Array<{ id: SettingsSectionId; labelId: MessageId; icon: LucideIcon }> = [
   { id: "general", labelId: "settings.systemTitle", icon: SlidersHorizontal },
   { id: "appearance", labelId: "settings.appearanceTitle", icon: Palette },
   { id: "modelProvider", labelId: "settings.modelProviderTitle", icon: Boxes },
+  { id: "archives", labelId: "settings.archivesTitle", icon: Archive },
 ];
 
 /**
@@ -24,13 +28,52 @@ const SECTIONS: Array<{ id: SettingsSectionId; labelId: MessageId; icon: LucideI
  * 面板用 `bg-background + 0.5px 边框 + 平台圆角`，与工作区是同一套 frame 语言。
  *
  * 分区只保留 Vela 真实具备的能力：常规（版本/平台/数据目录）、外观（主题）、
- * 模型设置（供应商与模型 CRUD）。ZCode 的账号、套餐、MCP、插件等分区没有
- * 对应服务，不放空入口。
+ * 模型设置（供应商与模型 CRUD）、归档管理（ZCode 同样把归档管理挂在设置页）。
+ * ZCode 的账号、套餐、MCP、插件等分区没有对应服务，不放空入口。
  */
 export function SettingsPage({ onBack }: { onBack(): void }) {
-  const [activeSection, setActiveSection] = useState<SettingsSectionId>("general");
+  // 分区记忆照 ZCode `writeLastSettingsSectionPreference`：首挂载即写，
+  // 下次打开设置页回到上次停留的分区。
+  const [activeSection, setActiveSection] = useState<SettingsSectionId>(readLastSettingsSection);
   const [searchOpen, setSearchOpen] = useState(false);
   const navRef = useRef<HTMLElement>(null);
+  // dirty 出口确认（ZCode OffPeakEditView handleBack 同交互）：表单脏时
+  // 分区切换 / 返回工作区必须先过「丢弃」确认，条件渲染卸载会静默丢草稿。
+  const [sectionDirty, setSectionDirty] = useState(false);
+  const [pendingSection, setPendingSection] = useState<SettingsSectionId | null>(null);
+  const [pendingBack, setPendingBack] = useState(false);
+
+  function changeSection(section: SettingsSectionId): void {
+    if (section === activeSection) return;
+    if (sectionDirty) {
+      setPendingSection(section);
+      return;
+    }
+    setActiveSection(section);
+    setSectionDirty(false);
+    writeLastSettingsSection(section);
+  }
+
+  function requestBack(): void {
+    if (sectionDirty) {
+      setPendingBack(true);
+      return;
+    }
+    onBack();
+  }
+
+  function discardAndContinue(): void {
+    setSectionDirty(false);
+    if (pendingSection !== null) {
+      setActiveSection(pendingSection);
+      writeLastSettingsSection(pendingSection);
+      setPendingSection(null);
+    }
+    if (pendingBack) {
+      setPendingBack(false);
+      onBack();
+    }
+  }
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
@@ -54,8 +97,10 @@ export function SettingsPage({ onBack }: { onBack(): void }) {
 
   const active = SECTIONS.find((section) => section.id === activeSection) ?? SECTIONS[0];
   return (
-    <div className="fixed inset-0 z-50 grid h-full w-full grid-cols-[268px_minmax(0,1fr)] overflow-hidden bg-[var(--color-background-win-alt)]">
-      <div className="absolute right-1.5 top-1.5 z-30 flex h-12 items-center gap-0.5 app-no-drag">
+    <div className="fixed inset-0 z-50 grid h-full w-full grid-cols-[268px_minmax(0,1fr)] overflow-hidden bg-[var(--color-background-win-alt)] animate-in fade-in-0 duration-150 motion-reduce:animate-none">
+      {/* ZCode 的窗控容器带 px-2：图标组离窗口右沿约 20px，
+          不是紧贴 6px 外沿。少了这段留白，关闭按钮会显得被边框挤住。 */}
+      <div className="absolute right-1.5 top-1.5 z-30 flex h-12 items-center gap-0.5 px-2 app-no-drag">
         <WindowControls />
       </div>
 
@@ -73,7 +118,7 @@ export function SettingsPage({ onBack }: { onBack(): void }) {
               size="md"
               aria-label={t("workspace.backToWorkspace")}
               title={t("workspace.backToWorkspace")}
-              onClick={onBack}
+              onClick={requestBack}
               className="mx-1 w-[calc(100%-0.5rem)] justify-start gap-2 rounded-xl bg-[var(--color-surface)] px-1.5 text-[var(--color-foreground-subtle)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-foreground)]"
             >
               <ArrowLeft className="size-4" strokeWidth={1.8} />
@@ -119,7 +164,7 @@ export function SettingsPage({ onBack }: { onBack(): void }) {
                       type="button"
                       aria-current={isActive ? "page" : undefined}
                       aria-label={label}
-                      onClick={() => setActiveSection(section.id)}
+                      onClick={() => changeSection(section.id)}
                       className={cn(
                         "flex h-8 w-full items-center gap-2 rounded-xl px-2.5 text-left transition-colors",
                         isActive
@@ -144,16 +189,27 @@ export function SettingsPage({ onBack }: { onBack(): void }) {
         {/* Windows/Linux 顶部拖拽留白：与工作区 6px 外沿一致。 */}
         <div className="h-[var(--workspace-outer-gap)] flex-none app-drag" />
         <div className="relative flex h-full min-h-0 flex-col overflow-hidden rounded-[var(--workspace-panel-radius)] border-[0.5px] border-[var(--color-border)] bg-[var(--color-background)] shadow-xs">
-          <div className="h-12 flex-none app-drag" aria-hidden="true" />
+          {/* 与 ZCode 一样，拖拽条必须给窗控按钮让位：整宽 app-drag 会覆盖
+              下方的按钮，真实鼠标点击会被 OS 当成拖动窗口吞掉。
+              三个 28px 按钮 + 2×2px 间距 + 容器 px-2 = 104px。 */}
+          <div className="mr-[104px] h-12 flex-none app-drag" aria-hidden="true" />
           <main className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]">
             <div className="mx-auto flex w-full max-w-4xl flex-col gap-8 px-4 pb-10 pt-0 lg:px-8">
               <h2 className="text-ui-settings-title font-semibold tracking-tight text-[var(--color-foreground)] lg:text-ui-settings-title-lg">
                 {active ? t(active.labelId) : null}
               </h2>
 
-              {activeSection === "general" ? <GeneralSettingsSection /> : null}
-              {activeSection === "appearance" ? <AppearanceSettingsSection /> : null}
-              {activeSection === "modelProvider" ? <ModelSettingsSection /> : null}
+              {/* 分区切换用 ZCode 同款的短淡入：只动透明度，不移动布局，
+                  避免切换时整块内容跳动。 */}
+              <div
+                key={activeSection}
+                className="flex flex-col gap-8 animate-in fade-in-0 duration-150 motion-reduce:animate-none"
+              >
+                {activeSection === "general" ? <GeneralSettingsSection /> : null}
+                {activeSection === "appearance" ? <AppearanceSettingsSection /> : null}
+                {activeSection === "modelProvider" ? <ModelSettingsSection onDirtyChange={setSectionDirty} /> : null}
+                {activeSection === "archives" ? <ArchivesSettingsSection /> : null}
+              </div>
             </div>
           </main>
         </div>
@@ -162,7 +218,21 @@ export function SettingsPage({ onBack }: { onBack(): void }) {
       <SettingsSearch
         open={searchOpen}
         onClose={() => setSearchOpen(false)}
-        onSelect={(section) => setActiveSection(section)}
+        onSelect={(section) => changeSection(section)}
+      />
+
+      <ConfirmDialog
+        open={pendingSection !== null || pendingBack}
+        titleId="settings.discard.title"
+        title={t("settings.discard.title")}
+        description={t("settings.discard.description")}
+        confirmLabel={t("settings.discard.confirm")}
+        destructive
+        onConfirm={discardAndContinue}
+        onCancel={() => {
+          setPendingSection(null);
+          setPendingBack(false);
+        }}
       />
     </div>
   );

@@ -7,6 +7,9 @@ import type { ChatMessage } from "@vela/agent-core";
  * 关键点：tool 结果必须带 toolCallId 与 toolName，且 assistant 的 tool-call 与
  * tool 结果必须一一对应。漏掉任何一侧，OpenAI 会返回 400，Anthropic 会报
  * 无效 content block —— 而这类错误信息通常很晦涩，所以在转换阶段就要求完整。
+ *
+ * 用户消息里的图片走 AI SDK 的 image part（data URL 形式）：OpenAI 兼容适配器
+ * 映射为 `image_url`，Anthropic 适配器映射为 base64 source block。
  */
 export function toModelMessages(messages: readonly ChatMessage[]): ModelMessage[] {
   return messages.map(toModelMessage);
@@ -14,10 +17,31 @@ export function toModelMessages(messages: readonly ChatMessage[]): ModelMessage[
 
 function toModelMessage(message: ChatMessage): ModelMessage {
   if (message.role === "user") {
-    return {
-      role: "user",
-      content: typeof message.content === "string" ? message.content : flattenText(message.content),
-    };
+    if (typeof message.content === "string") {
+      return { role: "user", content: message.content };
+    }
+
+    const content: Array<TextPart | { type: "image"; image: string; mediaType: string }> = [];
+    for (const part of message.content) {
+      if (part.type === "text") {
+        if (part.text) content.push({ type: "text", text: part.text });
+        continue;
+      }
+      if (part.type === "image") {
+        content.push({
+          type: "image",
+          image: `data:${part.mediaType};base64,${part.dataBase64}`,
+          mediaType: part.mediaType,
+        });
+      }
+    }
+    // 纯文本历史保持字符串形态：部分 provider 对单 text part 数组的序列化
+    // 与字符串不同，历史消息没必要引入这种差异。
+    if (content.length === 0) return { role: "user", content: flattenText(message.content) };
+    if (content.length === 1 && content[0]?.type === "text") {
+      return { role: "user", content: content[0].text };
+    }
+    return { role: "user", content };
   }
 
   if (message.role === "tool") {
@@ -53,6 +77,7 @@ function toModelMessage(message: ChatMessage): ModelMessage {
         if (part.text) content.push({ type: "text", text: part.text });
         continue;
       }
+      if (part.type === "image") continue;
       content.push({
         type: "tool-call",
         toolCallId: part.toolCallId,

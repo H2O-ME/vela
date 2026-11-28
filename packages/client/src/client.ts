@@ -1,4 +1,4 @@
-import { ChannelClient, RpcPeer, type Transport } from "@vela/rpc";
+import { ChannelClient, RpcPeer, type Event, type Transport } from "@vela/rpc";
 import { ServiceAccess } from "#src/serviceAccess.js";
 
 /**
@@ -38,6 +38,9 @@ export class VelaClient {
   get services(): ServiceAccess {
     return this.access;
   }
+
+  /** 连接关闭（Host 进程死亡 / 传输断开）：UI 由此感知断线并切换到断线出口。 */
+  readonly onDidClose: Event<void> = (listener) => this.peer.onDidClose(listener);
 
   dispose(): void {
     this.access.dispose();

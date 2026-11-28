@@ -1,22 +1,35 @@
 import { useEffect, useLayoutEffect, useState, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { cn } from "../../lib/cn.js";
+import { usePresence } from "../../lib/usePresence.js";
+
+type Position = {
+  left?: number;
+  right?: number;
+  top?: number;
+  bottom?: number;
+};
 
 /**
- * 向上展开的浮层菜单。
+ * 浮层菜单。
  *
- * ZCode 的 composer 菜单用 Radix DropdownMenu（Portal + `side="top"`）：
- * 因为输入壳有 `overflow-hidden`，菜单必须渲染到 body 才能越出卡片边界。
+ * ZCode 的菜单全部走 Radix DropdownMenu（Portal + side/align + 100ms 进入动画）。
  * Vela 还没有 Radix，这里用同一个思路的最小实现：
  * - `createPortal` 到 body，锚点位置由触发器的 `getBoundingClientRect()` 计算；
  * - 全屏透明遮罩承接外部点击，Escape 关闭；
- * - 窗口尺寸变化时重新贴靠锚点。
+ * - 窗口尺寸变化时重新贴靠锚点；
+ * - 进入/退出复用 ZCode 同一条动画：`animate-in fade-in-0 zoom-in-95` +
+ *   按展开方向选择 `slide-in-from-*`，时长 100ms。
+ *
+ * `side="top"` 用于 composer 的向上菜单；`side="bottom"` 用于侧栏列表头等
+ * 向下展开的菜单。默认保持向上，避免改动已有调用点的行为。
  */
 export function MenuPopover({
   open,
   onClose,
   anchorRef,
   align = "start",
+  side = "top",
   className,
   children,
 }: {
@@ -24,37 +37,36 @@ export function MenuPopover({
   onClose(): void;
   anchorRef: RefObject<HTMLElement | null>;
   align?: "start" | "end";
+  side?: "top" | "bottom";
   className?: string;
   children: ReactNode;
 }) {
-  const [position, setPosition] = useState<{
-    left?: number;
-    right?: number;
-    bottom: number;
-  } | null>(null);
+  const { mounted, exiting } = usePresence(open, 100);
+  const [position, setPosition] = useState<Position | null>(null);
 
   useLayoutEffect(() => {
-    if (!open) {
-      setPosition(null);
-      return;
-    }
+    if (!open) return;
 
     const update = () => {
       const anchor = anchorRef.current;
       if (!anchor) return;
       const rect = anchor.getBoundingClientRect();
       // 8px 视口夹取：菜单贴近窗口边缘时也不能被裁掉。
-      setPosition(
+      const horizontal =
         align === "end"
-          ? { right: Math.max(8, window.innerWidth - rect.right), bottom: Math.max(8, window.innerHeight - rect.top + 4) }
-          : { left: Math.max(8, rect.left), bottom: Math.max(8, window.innerHeight - rect.top + 4) },
+          ? { right: Math.max(8, window.innerWidth - rect.right) }
+          : { left: Math.max(8, rect.left) };
+      setPosition(
+        side === "top"
+          ? { ...horizontal, bottom: Math.max(8, window.innerHeight - rect.top + 4) }
+          : { ...horizontal, top: Math.max(8, rect.bottom + 4) },
       );
     };
 
     update();
     window.addEventListener("resize", update);
     return () => window.removeEventListener("resize", update);
-  }, [align, anchorRef, open]);
+  }, [align, anchorRef, open, side]);
 
   useEffect(() => {
     if (!open) return;
@@ -67,16 +79,34 @@ export function MenuPopover({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [onClose, open]);
 
-  if (!open || !position) return null;
+  if (!mounted || !position) return null;
 
   return createPortal(
     <>
-      <div className="fixed inset-0 z-40" onClick={onClose} aria-hidden="true" />
+      <div
+        className={cn("fixed inset-0 z-40", exiting && "pointer-events-none")}
+        onClick={onClose}
+        aria-hidden="true"
+      />
       <div
         role="menu"
-        style={{ left: position.left, right: position.right, bottom: position.bottom }}
+        style={position}
         className={cn(
-          "fixed z-50 flex flex-col gap-0.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] p-1 shadow-[var(--shadow-menu)] app-no-drag",
+          "fixed z-50 flex flex-col gap-0.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] p-1 shadow-[var(--shadow-menu)] app-no-drag duration-100",
+          exiting && "pointer-events-none",
+          side === "top"
+            ? cn(
+                align === "end" ? "origin-bottom-right" : "origin-bottom-left",
+                exiting
+                  ? "animate-out fade-out-0 zoom-out-95 slide-out-to-bottom-1 fill-mode-forwards"
+                  : "animate-in fade-in-0 zoom-in-95 slide-in-from-bottom-1",
+              )
+            : cn(
+                align === "end" ? "origin-top-right" : "origin-top-left",
+                exiting
+                  ? "animate-out fade-out-0 zoom-out-95 slide-out-to-top-1 fill-mode-forwards"
+                  : "animate-in fade-in-0 zoom-in-95 slide-in-from-top-1",
+              ),
           className,
         )}
       >
@@ -85,4 +115,65 @@ export function MenuPopover({
     </>,
     document.body,
   );
+}
+
+/** 菜单项：与 ZCode DropdownMenuItem 的行高、hover 底色和 destructive 语义一致。 */
+export function MenuItem({
+  onSelect,
+  disabled = false,
+  destructive = false,
+  selected = false,
+  title,
+  icon,
+  shortcut,
+  children,
+}: {
+  onSelect(): void;
+  disabled?: boolean;
+  destructive?: boolean;
+  selected?: boolean;
+  title?: string;
+  icon?: ReactNode;
+  shortcut?: string;
+  children: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      role="menuitem"
+      disabled={disabled}
+      title={title}
+      onClick={onSelect}
+      className={cn(
+        "flex min-h-7 w-full items-center gap-2 rounded-md px-2 py-1 text-left text-ui-base leading-relaxed transition-colors",
+        disabled
+          ? "cursor-not-allowed text-[var(--color-foreground-subtlest)]"
+          : destructive
+            ? "text-[var(--color-danger)] hover:bg-[var(--color-danger)] hover:text-white"
+            : "text-[var(--color-foreground)] hover:bg-[var(--color-surface-hover)]",
+      )}
+    >
+      {icon ? (
+        <span className="flex size-4 shrink-0 items-center justify-center [&>svg]:size-4">
+          {icon}
+        </span>
+      ) : null}
+      <span className="min-w-0 flex-1 truncate">{children}</span>
+      {selected ? (
+        <span className="shrink-0 text-[var(--color-foreground)]" aria-hidden="true">
+          ✓
+        </span>
+      ) : null}
+      {shortcut ? (
+        <span className="shrink-0 font-mono text-ui-xs text-[var(--color-foreground-subtlest)]">
+          {shortcut}
+        </span>
+      ) : null}
+    </button>
+  );
+}
+
+/** 菜单分组分隔线：与 ZCode DropdownMenuSeparator 的 1px 弱边框一致。 */
+export function MenuSeparator() {
+  return <div className="my-0.5 h-px bg-[var(--color-border)]" role="separator" />;
 }

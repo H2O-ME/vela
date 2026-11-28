@@ -15,6 +15,7 @@ export const ServiceChannels = {
   Agent: "agent",
   Provider: "provider",
   File: "file",
+  Attachment: "attachment",
   Git: "git",
   Terminal: "terminal",
   App: "app",

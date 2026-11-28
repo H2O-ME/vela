@@ -1,5 +1,6 @@
 import { ServiceChannels } from "@vela/shared";
-import type { ProviderView } from "@vela/shared";
+import type { ProviderChange, ProviderView } from "@vela/shared";
+import type { Event } from "@vela/rpc";
 import { createServiceDescriptor } from "../descriptors.js";
 
 /**
@@ -27,6 +28,8 @@ export interface IProviderService {
     enabled?: boolean;
   }): Promise<ProviderView>;
   remove(input: { providerId: string }): Promise<{ ok: true }>;
+  /** Provider 视图的实时源（ZCode onDidChange 双通道）：upsert / remove 都推。 */
+  onDynamicProviderChanged(params: Record<string, never>): Event<ProviderChange>;
 }
 
 export const IProviderService = createServiceDescriptor<IProviderService>(

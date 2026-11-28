@@ -1,7 +1,10 @@
+import { emptySessionUsage } from "@vela/shared";
 import type {
   ConversationRow,
   DeltaOp,
+  InputRouting,
   PendingInteraction,
+  QueueState,
   SessionControl,
   SessionMetaState,
   SessionUsageState,
@@ -25,6 +28,10 @@ export interface ProjectionState {
   meta: SessionMetaState;
   usage: SessionUsageState;
   pendingInteractions: PendingInteraction[];
+  inputRouting: InputRouting;
+  queue: QueueState;
+  /** 行日志代际（快照携带）；loadOlder 用它拒绝跨代拼接。 */
+  logEpoch: string;
   revision: number;
 }
 
@@ -38,6 +45,33 @@ export const EMPTY_CONTROL: SessionControl = {
 };
 
 export const EMPTY_META: SessionMetaState = { title: "", titleSource: "default" };
+
+/** 空闲会话的路由与队列初值；快照到达后整体替换。 */
+export const EMPTY_INPUT_ROUTING: InputRouting = { mode: "startNow" };
+export const EMPTY_QUEUE: QueueState = { items: [], autoDrain: true };
+
+/**
+ * 清空当前会话投影，保留项目选择。
+ *
+ * 项目切换、项目移除、会话归档/删除、重选会话都必须同时复位 A/B 两区；
+ * 集中一处避免漏清 `revision`/`seq` 导致下一帧被误判为断档。
+ */
+export function emptySessionProjection(): ProjectionState & { seq: number } {
+  return {
+    rows: [],
+    totalCount: 0,
+    firstRowId: null,
+    control: EMPTY_CONTROL,
+    meta: EMPTY_META,
+    usage: emptySessionUsage(),
+    pendingInteractions: [],
+    inputRouting: EMPTY_INPUT_ROUTING,
+    queue: EMPTY_QUEUE,
+    logEpoch: "",
+    revision: 0,
+    seq: 0,
+  };
+}
 
 export function applyDelta(state: ProjectionState, delta: DeltaOp): ProjectionState {
   switch (delta.op) {
@@ -88,10 +122,39 @@ export function applyDelta(state: ProjectionState, delta: DeltaOp): ProjectionSt
         meta: patch.meta ?? state.meta,
         usage: patch.usage ?? state.usage,
         pendingInteractions: patch.pendingInteractions ?? state.pendingInteractions,
+        inputRouting: patch.inputRouting ?? state.inputRouting,
+        queue: patch.queue ?? state.queue,
         revision: patch.revision ?? state.revision,
       };
     }
   }
+}
+
+/**
+ * 还有更早历史可拉 ⇔ 窗口首行不是全序首行（firstRowId 判定）。
+ * 照 ZCode `conversationProjectionStore.ts` 的同名纯函数；空窗口/未知 firstRowId 一律 false。
+ */
+export function hasOlderRows(
+  rows: readonly ConversationRow[],
+  firstRowId: number | null,
+): boolean {
+  const first = rows[0];
+  if (!first || firstRowId === null) return false;
+  return first.rowId > firstRowId;
+}
+
+/**
+ * rows/range 结果并入本地窗口：按 rowId 键控、只收窗口首行之前的行、前插。
+ * 返回 null 表示无可并入行（窗口无变化，调用方不换引用）。
+ */
+export function mergeOlderRows(
+  window: readonly ConversationRow[],
+  fetched: readonly ConversationRow[],
+): ConversationRow[] | null {
+  const firstRowId = window[0]?.rowId ?? Number.POSITIVE_INFINITY;
+  const older = fetched.filter((row) => row.rowId < firstRowId);
+  if (older.length === 0) return null;
+  return [...older, ...window];
 }
 
 /** 流式追加：路径不存在或行类型不匹配时 no-op（协议保证不会发生）。 */

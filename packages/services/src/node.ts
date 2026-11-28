@@ -22,10 +22,7 @@ export { ProjectRepository } from "#src/project-repository.js";
 export { SessionRepository } from "#src/session-repository.js";
 export { ProviderRepository, SecretBox } from "#src/provider-repository.js";
 export { SessionRuntime } from "#src/session-runtime.js";
-export type {
-  ConversationSubscriber,
-  SessionRuntimeDeps,
-} from "#src/session-runtime.js";
+export type { SessionRuntimeDeps } from "#src/session-runtime.js";
 export { FileSystemService } from "#src/filesystem-service.js";
 export { GitService } from "#src/git-service.js";
 export { TerminalService } from "#src/terminal-service.js";

@@ -32,6 +32,25 @@ export interface FileTextSlice {
 }
 
 /**
+ * workspace 全量文件索引（供 composer 的 @ 文件引用搜索）。
+ *
+ * 对齐 ZCode `listWorkspaceFiles*` 的语义：只返回相对路径、结果有上限，
+ * `truncated` 表达"仓库太大，索引未覆盖全部文件"。
+ * 偏离：ZCode 走列式打包 + 分块拉取 + .zcodeignore 指纹缓存；Vela 单机
+ * workspace 规模小，直接返回字符串数组，忽略规则是服务端固定集合。
+ */
+export interface WorkspaceFileList {
+  /** 相对 workspace 根，分隔符统一为 `/`，已排序。 */
+  files: string[];
+  truncated: boolean;
+}
+
+export const WORKSPACE_FILE_LIST_LIMITS = {
+  defaultFiles: 4_000,
+  maxFiles: 20_000,
+} as const;
+
+/**
  * 文本读取上限，照 ZCode `fileService.ts` 的 `MAX_TEXT_READ_BYTES`。
  *
  * 读取必须走 file handle 的 offset/length：先 `readFile` 再切片会把整文件读进

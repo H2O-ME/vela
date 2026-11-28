@@ -1,5 +1,13 @@
 import { ServiceChannels } from "@vela/shared";
-import type { ConversationRow, Session, SessionPermissionMode } from "@vela/shared";
+import type {
+  ConversationRow,
+  RowsRangeQuery,
+  RowsRangeResult,
+  Session,
+  SessionChange,
+  SessionPermissionMode,
+} from "@vela/shared";
+import type { Event } from "@vela/rpc";
 import { createServiceDescriptor } from "../descriptors.js";
 
 /**
@@ -25,6 +33,19 @@ export interface ISessionService {
   remove(input: { sessionId: string }): Promise<{ ok: true }>;
   /** 全量行列表：首屏与 resync 都走这里。 */
   rows(input: { sessionId: string }): Promise<ConversationRow[]>;
+  /**
+   * 游标制历史分页（ZCode `rows/range`）：取 `rowId < beforeRowId` 的一页，
+   * 升序返回。缺省 `beforeRowId` = 从尾部向前。只读、无状态、可安全重发。
+   */
+  rowsRange(input: RowsRangeQuery): Promise<RowsRangeResult>;
+  /**
+   * 会话列表变更（新建 / 重命名 / 阶段变化 / 归档 / 删除）。
+   *
+   * ZCode 的侧栏列表由 window-controller 帧驱动；Vela 没有那一层，
+   * 会话仓储就是列表权威，因此用服务动态事件把同一事实推给客户端。
+   * `projectId` 可选：只关心某个项目时由服务端过滤。
+   */
+  onDynamicSessionChanged(params: { projectId?: string }): Event<SessionChange>;
 }
 
 export const ISessionService = createServiceDescriptor<ISessionService>(

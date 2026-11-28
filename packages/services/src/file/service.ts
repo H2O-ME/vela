@@ -1,4 +1,4 @@
-import type { FileEntry, FileTextSlice } from "@vela/shared";
+import type { FileEntry, FileTextSlice, WorkspaceFileList } from "@vela/shared";
 import type { IFileService } from "#src/file/contract.js";
 import type { FileSystemService } from "#src/filesystem-service.js";
 
@@ -26,5 +26,12 @@ export class FileService implements IFileService {
     length?: number;
   }): Promise<FileTextSlice> {
     return this.files.readTextFile(input);
+  }
+
+  listWorkspaceFiles(input: {
+    rootPath: string;
+    limit?: number;
+  }): Promise<WorkspaceFileList> {
+    return this.files.listWorkspaceFiles(input);
   }
 }

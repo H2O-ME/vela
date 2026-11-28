@@ -1,140 +1,54 @@
 import { create } from "zustand";
-import type { IDisposable } from "@vela/rpc";
-import type {
-  ConversationFrame,
-  ConversationRow,
-  PendingInteraction,
-  PermissionUpdate,
-  Project,
-  ProviderModel,
-  ProviderView,
-  Session,
-  SessionControl,
-  SessionMetaState,
-  SessionPermissionMode,
-  SessionUsageState,
-} from "@vela/shared";
+import type { ConversationRow } from "@vela/shared";
 import { emptySessionUsage } from "@vela/shared";
 import type { ServiceAccess } from "@vela/client";
+import type { WorkbenchActions, WorkbenchState } from "./workbenchTypes.js";
 import { t } from "../i18n/messages.js";
-import { applyDelta, EMPTY_CONTROL, EMPTY_META, type ProjectionState } from "./projection.js";
+import {
+  composerScopeKey,
+  readComposerDrafts,
+  writeComposerDrafts,
+} from "../lib/composerDrafts.js";
+import { describeError } from "../lib/errors.js";
+import { pickDefaultModel } from "../lib/providerSelection.js";
+import {
+  EMPTY_CONTROL,
+  EMPTY_INPUT_ROUTING,
+  EMPTY_META,
+  EMPTY_QUEUE,
+  emptySessionProjection,
+} from "./projection.js";
+import { applySessionChangeToSessions } from "./sessionList.js";
+import { applyProjectChangeToProjects, applyProviderChangeToProviders } from "./listChanges.js";
+import { queueActions } from "./queueActions.js";
+import { sendMessageAction } from "./sendActions.js";
+import {
+  acquireSession,
+  attachSessionDataLayer,
+  disposeSessionDataLayer,
+  forgetSession,
+  loadOlderSession,
+  releaseSession,
+  retrySession,
+} from "./sessionDataLayer.js";
 
 export { applyDelta, EMPTY_CONTROL, type ProjectionState } from "./projection.js";
 
 /**
- * 工作台状态。
- *
- * 数据流严格单向：RPC → store → 组件。组件永远不直接修改会话内容，
- * 只通过 service 发意图，然后等 store 被推送更新。
- * 这样"界面上看到的"与"服务端权威状态"不会分叉——分叉是这类应用最难查的 bug。
- *
- * 投影形状照 ZCode `zcode-protocol-v4`：
- * - 内容面是 `rows`（有界尾部窗口）+ `totalCount` / `firstRowId`；
- * - 状态面是 `control` / `meta` / `usage` / `pendingInteractions`；
- * - 两者都随 `state.updated` 键级整体替换，绝不深合并。
- *
- * 为什么不用 TanStack Query：会话内容是长连接增量流（snapshot + delta），
- * 不是可缓存的请求/响应。Query 仍然适合 settings / provider 列表这类真正的请求/响应。
+ * 工作台 store：连接 / 项目 / 会话 / composer 草稿的动作实现。
+ * 状态与动作契约见 `workbenchTypes.ts`（对齐 ZCode 把 storeTypes 与实现分开）。
  */
 
-export interface WorkbenchState {
-  // 连接
-  connected: boolean;
-  /** 应用版本 / 平台 / 数据目录；设置页「常规」读取，唯一来源是 Host 的 app.info。 */
-  appInfo: AppInfo | null;
-
-  // 数据
-  projects: Project[];
-  sessions: Session[];
-  providers: ProviderView[];
-  activeProjectId: string | null;
-  activeSessionId: string | null;
-
-  // 当前会话的投影（B 区）
-  rows: ConversationRow[];
-  totalCount: number;
-  firstRowId: number | null;
-
-  // 当前会话的投影（A 区）
-  control: SessionControl;
-  meta: SessionMetaState;
-  usage: SessionUsageState;
-  pendingInteractions: PendingInteraction[];
-  revision: number;
-  /** 已收到的最大 seq，用于检测 delta 断档。 */
-  seq: number;
-
-  // UI
-  composerText: string;
-  errorMessage: string | null;
-  loadingSessions: boolean;
-}
-
-export interface WorkbenchActions {
-  setConnected(connected: boolean): void;
-  loadAppInfo(): Promise<void>;
-
-  loadProjects(): Promise<void>;
-  loadProviders(): Promise<void>;
-  /** 保存 Provider 配置。密钥为空字符串表示"保留现有密钥"。 */
-  saveProvider(input: {
-    /** 缺省表示新建自定义 Provider；由服务端派生唯一 id。 */
-    id?: string;
-    name: string;
-    kind: string;
-    baseUrl: string | null;
-    apiKey?: string;
-    models?: ProviderModel[];
-    enabled?: boolean;
-  }): Promise<ProviderView>;
-  removeProvider(providerId: string): Promise<void>;
-  addProject(rootPath: string): Promise<void>;
-  selectProject(projectId: string): Promise<void>;
-
-  loadSessions(projectId: string): Promise<void>;
-  createSession(): Promise<void>;
-  selectSession(sessionId: string): Promise<void>;
-  removeSession(sessionId: string): Promise<void>;
-  /** 修改当前会话的模型 / 权限模式；服务端返回的会话整体替换本地条目。 */
-  patchActiveSession(patch: {
-    model?: { providerId: string; modelId: string };
-    permissionMode?: SessionPermissionMode;
-  }): Promise<void>;
-
-  sendMessage(text: string): Promise<void>;
-  cancelRun(): Promise<void>;
-  respondPermission(input: {
-    interactionId: string;
-    decision: "allow" | "deny";
-    /** "本会话始终允许"：裁决仍是 allow，规则由 Host 的 broker 记住。 */
-    sessionPermissionUpdates?: PermissionUpdate[];
-  }): Promise<void>;
-
-  setComposerText(text: string): void;
-  clearError(): void;
-  setError(message: string): void;
-
-  applyFrame(frame: ConversationFrame): void;
-  /** 释放当前会话的事件订阅。由 StoreProvider 在卸载时调用。 */
-  disposeSubscription(): void;
-}
+export type { AppInfo, WorkbenchActions, WorkbenchState } from "./workbenchTypes.js";
 
 const EMPTY_ROWS: ConversationRow[] = [];
 
-/** `IAppService.info()` 的投影；`dataDir` 为 null 表示 Host 没有可展示的数据目录。 */
-export interface AppInfo {
-  version: string;
-  platform: string;
-  dataDir: string | null;
-}
+/** 快速连点任务的代际：open 是异步的，慢请求回来时可能已选了别的；对齐 ZCode `useProjectTaskNavigation` 的 sequence。 */
+let selectionGeneration = 0;
 
 /**
- * 服务访问器：由 StoreProvider 注入一次。
- *
- * 与 ZCode 的差异：ZCode 把 `broadcastService` 这类依赖通过 props 传进
- * `StoreProvider`，Vela 同理——只是这里注入的是整个服务访问器。
- * 不再用模块级 `clientRef` 单例：那会让测试无法注入替身，
- * 也让 HMR 下的旧实例无法判定。
+ * 服务访问器：由 StoreProvider 注入一次（ZCode 经 props 注入依赖同理）。
+ * 不用模块级单例：测试无法注入替身，HMR 下的旧实例也无法判定。
  */
 let serviceAccess: ServiceAccess | null = null;
 
@@ -146,15 +60,6 @@ function requireServices(): ServiceAccess {
   if (!serviceAccess) throw new Error("Vela services are not initialized");
   return serviceAccess;
 }
-
-/**
- * 当前事件订阅。
- *
- * 放在模块级而不是 store 里：`IDisposable` 不是可序列化状态，
- * 放进 store 会污染快照比较（selector 比较可能因引用变化而误判）。
- * 它也不是"事实"，只是订阅句柄，因此不进入 state。
- */
-let subscription: IDisposable | null = null;
 
 export const useWorkbench = create<WorkbenchState & WorkbenchActions>((set, get) => ({
   connected: false,
@@ -169,19 +74,39 @@ export const useWorkbench = create<WorkbenchState & WorkbenchActions>((set, get)
   rows: EMPTY_ROWS,
   totalCount: 0,
   firstRowId: null,
+  logEpoch: "",
 
   control: EMPTY_CONTROL,
   meta: EMPTY_META,
   usage: emptySessionUsage(),
   pendingInteractions: [],
+  inputRouting: EMPTY_INPUT_ROUTING,
+  queue: EMPTY_QUEUE,
+  queueEditing: null,
   revision: 0,
   seq: 0,
 
-  composerText: "",
+  composerDrafts: readComposerDrafts(),
   errorMessage: null,
   loadingSessions: false,
+  loadingOlder: false,
+  sessionLoading: false,
+  sessionLoadError: null,
+  draftModel: null,
+  draftPermissionMode: null,
 
   setConnected: (connected) => set({ connected }),
+
+  peerDisconnected() {
+    // Host 只接受一次 attach（已知限制），断线后无法自动重连：亮断线徽标、
+    // 活跃会话换断线面板，并全部退订防止迟到帧写进死连接。
+    disposeSessionDataLayer();
+    set((state) => ({
+      connected: false,
+      sessionLoading: false,
+      sessionLoadError: state.activeSessionId ? t("vela.hostDisconnected") : null,
+    }));
+  },
 
   async loadAppInfo() {
     const services = requireServices();
@@ -192,6 +117,8 @@ export const useWorkbench = create<WorkbenchState & WorkbenchActions>((set, get)
     const services = requireServices();
     const projects = await services.projectService.list();
     set({ projects });
+    // 一次性拉全部会话：侧栏需要跨项目任务。
+    await get().loadSessions();
     // 首次进入自动选中最近使用的项目，避免用户面对一个空工作台。
     if (!get().activeProjectId && projects.length > 0) {
       const first = projects[0];
@@ -207,6 +134,7 @@ export const useWorkbench = create<WorkbenchState & WorkbenchActions>((set, get)
   async saveProvider(input) {
     const services = requireServices();
     try {
+      // 保存后的列表更新由 onDynamicProviderChanged 事件推回，不整表重拉。
       const saved = await services.providerService.upsert({
         ...(input.id ? { id: input.id } : {}),
         name: input.name.trim(),
@@ -219,10 +147,9 @@ export const useWorkbench = create<WorkbenchState & WorkbenchActions>((set, get)
         ...(input.models !== undefined ? { models: input.models } : {}),
         ...(input.enabled !== undefined ? { enabled: input.enabled } : {}),
       });
-      await get().loadProviders();
       return saved;
     } catch (error) {
-      set({ errorMessage: describe(error) });
+      set({ errorMessage: describeError(error) });
       throw error;
     }
   },
@@ -230,10 +157,10 @@ export const useWorkbench = create<WorkbenchState & WorkbenchActions>((set, get)
   async removeProvider(providerId) {
     const services = requireServices();
     try {
+      // 删除同样靠事件回推列表。
       await services.providerService.remove({ providerId });
-      await get().loadProviders();
     } catch (error) {
-      set({ errorMessage: describe(error) });
+      set({ errorMessage: describeError(error) });
       throw error;
     }
   },
@@ -245,98 +172,300 @@ export const useWorkbench = create<WorkbenchState & WorkbenchActions>((set, get)
       await get().loadProjects();
       await get().selectProject(project.id);
     } catch (error) {
-      set({ errorMessage: describe(error) });
+      set({ errorMessage: describeError(error) });
+    }
+  },
+
+  async updateProject(input) {
+    const services = requireServices();
+    try {
+      // 置顶/改名后的列表由 onDynamicProjectChanged 事件回推，不本地猜最终值。
+      await services.projectService.update(input);
+    } catch (error) {
+      set({ errorMessage: describeError(error) });
+    }
+  },
+
+  async removeProject(projectId) {
+    const services = requireServices();
+    try {
+      await services.projectService.remove({ projectId });
+      const projects = await services.projectService.list();
+      set({ projects });
+
+      // 项目移出侧栏即丢弃投影，不等 keep-warm。
+      for (const session of get().sessions) {
+        if (session.projectId === projectId) forgetSession(session.id);
+      }
+
+      if (get().activeProjectId === projectId) {
+        const previous = get().activeSessionId;
+        if (previous) releaseSession(previous);
+        set({
+          activeProjectId: null,
+          activeSessionId: null,
+          sessionLoading: false,
+          sessionLoadError: null,
+          ...emptySessionProjection(),
+        });
+      }
+
+      // 列表按剩余项目过滤；活跃会话若属被移除项目由 loadSessions 清掉补选。
+      await get().loadSessions();
+      if (!get().activeSessionId && projects[0]) await get().selectProject(projects[0].id);
+    } catch (error) {
+      set({ errorMessage: describeError(error) });
     }
   },
 
   async selectProject(projectId) {
+    // 点当前项目是 no-op（ZCode `ProjectComposerMenu` 对 checked 项不派发导航）：
+    // 旧实现会 release + 清投影再补选，界面闪一次 loading、阅读位置也丢了。
+    if (projectId === get().activeProjectId && get().activeSessionId !== null) return;
     const services = requireServices();
+    // 任何一次新的导航意图都要作废在途的 selectSession：
+    // 否则切项目后，之前跨项目点任务的慢 open 回来会把选择又改回去。
+    const request = ++selectionGeneration;
     await services.projectService.open({ projectId });
-    get().disposeSubscription();
-    set({ activeProjectId: projectId, activeSessionId: null, rows: EMPTY_ROWS });
-    await get().loadSessions(projectId);
+    if (request !== selectionGeneration) return;
+    // 切项目只是换选择，不销毁旧会话：交给 keep-warm，30s 内切回来仍是热的。
+    const previous = get().activeSessionId;
+    if (previous) releaseSession(previous);
+    set({
+      activeProjectId: projectId,
+      activeSessionId: null,
+      sessionLoading: false,
+      sessionLoadError: null,
+      ...emptySessionProjection(),
+    });
+    // 侧栏已经持有全部会话，切项目时不需要再跑一次 list。
+    const candidate = get().sessions.find((session) => session.projectId === projectId);
+    if (candidate) await get().selectSession(candidate.id);
   },
 
-  async loadSessions(projectId) {
+  async loadSessions(preferredSessionId) {
     const services = requireServices();
     set({ loadingSessions: true });
     try {
-      const sessions = await services.sessionService.list({ projectId });
+      const projectIds = new Set(get().projects.map((project) => project.id));
+      const all = await services.sessionService.list({});
+      // 项目被软删除后会话仍在库里；侧栏只展示现存项目，避免孤儿行。
+      const sessions = all.filter((session) => projectIds.has(session.projectId));
       set({ sessions });
+
       const active = get().activeSessionId;
-      // 已选会话仍存在时保持不变，否则自动选最新的一个。
-      if (!active || !sessions.some((session) => session.id === active)) {
-        const first = sessions[0];
-        if (first) await get().selectSession(first.id);
+      if (active && !sessions.some((session) => session.id === active)) {
+        // 当前会话被删除或归档：立即丢弃它的投影与订阅（不留 keep-warm），
+        // 再从同一项目里补选最近一条。
+        forgetSession(active);
+        set({
+          activeSessionId: null,
+          sessionLoading: false,
+          sessionLoadError: null,
+          ...emptySessionProjection(),
+        });
+      }
+
+      if (!get().activeSessionId) {
+        const projectId = get().activeProjectId;
+        // 只补选当前项目的会话：项目选择由 loadProjects / selectProject 决定。
+        // createSession 传入 preferredSessionId 时只认这一条；找不到就交给调用方
+        // 显式 select，绝不回落到"项目第一条"，否则会先选中旧会话再切走。
+        const preferred = preferredSessionId
+          ? sessions.find((session) => session.id === preferredSessionId)
+          : undefined;
+        const candidate =
+          preferred ??
+          (preferredSessionId
+            ? undefined
+            : projectId
+              ? sessions.find((session) => session.projectId === projectId)
+              : undefined);
+        if (candidate) await get().selectSession(candidate.id);
       }
     } finally {
       set({ loadingSessions: false });
     }
   },
 
+  applySessionChange: (change) =>
+    set((state) => ({ sessions: applySessionChangeToSessions(state.sessions, change) })),
+
+  applyProjectChange: (change) =>
+    set((state) => ({ projects: applyProjectChangeToProjects(state.projects, change) })),
+
+  applyProviderChange: (change) =>
+    set((state) => ({ providers: applyProviderChangeToProviders(state.providers, change) })),
+
+  async startNewTask(projectId) {
+    const services = requireServices();
+    const targetProjectId = projectId ?? get().activeProjectId;
+    if (!targetProjectId) return;
+    // 新建任务也是导航：作废在途的任务切换，避免慢请求把草稿页顶掉。
+    const request = ++selectionGeneration;
+
+    // 对齐 ZCode deferred draft task：新建任务只切到草稿态，首次发送才落会话行。
+    // 立即建行会留下 0 行任务——既不是草稿页也没有时间线，侧栏还会多出空任务。
+    // 草稿沿用目标项目最近一条任务（跨项目）或当前任务的模型/权限。
+    const source =
+      targetProjectId === get().activeProjectId
+        ? get().sessions.find((entry) => entry.id === get().activeSessionId)
+        : [...get().sessions]
+            .filter((entry) => entry.projectId === targetProjectId)
+            .sort((a, b) => b.updatedAt - a.updatedAt)[0];
+    const model = source ? (source.model ?? get().draftModel) : get().draftModel;
+    const permissionMode = source ? source.permissionMode : get().draftPermissionMode;
+
+    if (targetProjectId !== get().activeProjectId) {
+      try {
+        await services.projectService.open({ projectId: targetProjectId });
+      } catch (error) {
+        set({ errorMessage: describeError(error) });
+        return;
+      }
+      if (request !== selectionGeneration) return;
+    }
+
+    // 进草稿同样只是离开当前会话；keep-warm 让用户在 30s 内回来仍是从前的位置。
+    const previous = get().activeSessionId;
+    if (previous) releaseSession(previous);
+    set({
+      activeProjectId: targetProjectId,
+      activeSessionId: null,
+      sessionLoading: false,
+      sessionLoadError: null,
+      draftModel: model ?? null,
+      draftPermissionMode: permissionMode ?? null,
+      ...emptySessionProjection(),
+    });
+  },
+
   async createSession() {
     const services = requireServices();
     const projectId = get().activeProjectId;
-    if (!projectId) return;
+    if (!projectId) return null;
 
-    // 默认模型取第一个已配置密钥的 Provider，避免新建会话后无法直接发送。
-    const provider = get().providers.find((entry) => entry.hasApiKey && entry.enabled);
-    const model = provider
-      ? { providerId: provider.id, modelId: provider.models[0]?.id ?? "" }
-      : null;
-
-    if (model && !model.modelId) {
-      set({ errorMessage: t("vela.providerNoModels") });
-      return;
-    }
+    // 新建任务沿用草稿页选择，其次继承当前会话，最后才回落默认 Provider。
+    const active = get().sessions.find((entry) => entry.id === get().activeSessionId);
+    const model = get().draftModel ?? active?.model ?? pickDefaultModel(get().providers);
+    const permissionMode = get().draftPermissionMode ?? active?.permissionMode ?? null;
 
     try {
       const session = await services.sessionService.create({
         projectId,
         ...(model ? { model } : {}),
       });
-      await get().loadSessions(projectId);
-      await get().selectSession(session.id);
+      // create 契约没有 permissionMode：非默认档先 patch，保证首帧快照就是所选档。
+      if (permissionMode && permissionMode !== session.permissionMode) {
+        await services.sessionService.patch({ sessionId: session.id, permissionMode });
+      }
+      await get().loadSessions(session.id);
+      // loadSessions 可能已经补选刚创建的会话；再 select 一次会先退订再重订，
+      // 白白重建 emitter。只有补选到别的会话时才显式切换。
+      if (get().activeSessionId !== session.id) await get().selectSession(session.id);
+      set({ draftModel: null, draftPermissionMode: null });
 
       if (!model) {
-        set({
-          errorMessage: t("vela.providerNoApiKey"),
-        });
+        const hasKey = get().providers.some((entry) => entry.hasApiKey && entry.enabled);
+        set({ errorMessage: t(hasKey ? "vela.providerNoModels" : "vela.providerNoApiKey") });
       }
+      return session.id;
     } catch (error) {
-      set({ errorMessage: describe(error) });
+      set({ errorMessage: describeError(error) });
+      return null;
     }
   },
 
   async selectSession(sessionId) {
     const services = requireServices();
+    // 对齐 ZCode `useProjectTaskNavigation` 的 sequence：慢的 open 返回时，
+    // 用户可能已点了另一条任务，旧请求不能再改 activeProjectId 或建订阅。
+    const request = ++selectionGeneration;
 
-    // 先解旧订阅再清状态：否则旧会话的帧会在新 snapshot 到达前
-    // 短暂写进新会话的行列表（"切会话看到上一段对话"的经典表现）。
-    get().disposeSubscription();
+    // 时间线 / 搜索结果可以跨项目选中任务：先把 activeProjectId 跟过去，
+    // 否则 composer 顶部的项目、终端与文件面板仍停留在上一个项目。
+    const target = get().sessions.find((session) => session.id === sessionId);
+    if (target && target.projectId !== get().activeProjectId) {
+      try {
+        await services.projectService.open({ projectId: target.projectId });
+      } catch (error) {
+        set({ errorMessage: describeError(error) });
+      }
+      if (request !== selectionGeneration) return;
+      set({ activeProjectId: target.projectId });
+    }
 
+    // 旧会话只释放引用：ZCode 的 SessionDataLayer 会保留订阅 30s（keep-warm），
+    // 这期间的帧继续更新它自己的投影，切回来直接命中，不再闪 loading。
+    const previous = get().activeSessionId;
+    if (previous && previous !== sessionId) releaseSession(previous);
+
+    // acquire 会返回已有投影（冷会话是空投影 + connecting）；一份 set 同时切换
+    // activeSessionId 与投影，避免"新会话 id + 旧会话行"的中间帧。
+    const entry = acquireSession(services, sessionId);
     set({
       activeSessionId: sessionId,
-      rows: EMPTY_ROWS,
-      totalCount: 0,
-      firstRowId: null,
-      control: EMPTY_CONTROL,
-      meta: EMPTY_META,
-      usage: emptySessionUsage(),
-      pendingInteractions: [],
-      revision: 0,
-      seq: 0,
+      ...(entry.hasSnapshot ? entry.projection : emptySessionProjection()),
+      sessionLoading: entry.status === "connecting" && !entry.hasSnapshot,
+      sessionLoadError: entry.error ? describeError(entry.error) : null,
     });
+  },
 
-    subscribeToSession(services, sessionId);
+  async retrySessionSubscription() {
+    const services = requireServices();
+    const sessionId = get().activeSessionId;
+    if (!sessionId) return;
+
+    // 对齐 ZCode `SessionSubscriptionErrorPanel` 的 reconnect：重新建立订阅并
+    // 让 Host 再投一次全量快照。保留已有投影（含 meta），避免重试期间标题闪回。
+    retrySession(services, sessionId);
   },
 
   async removeSession(sessionId) {
     const services = requireServices();
-    if (get().activeSessionId === sessionId) get().disposeSubscription();
-    await services.sessionService.remove({ sessionId });
-    const projectId = get().activeProjectId;
-    if (projectId) await get().loadSessions(projectId);
+    try {
+      await services.sessionService.remove({ sessionId });
+      // 删除成功即丢弃投影（无论是否活跃）：迟到帧不能把已删会话写回缓存。
+      forgetSession(sessionId);
+      await get().loadSessions();
+    } catch (error) {
+      set({ errorMessage: describeError(error) });
+    }
+  },
+
+  async patchSession(input) {
+    const services = requireServices();
+    try {
+      const session = await services.sessionService.patch(input);
+
+      if (input.archived === true) {
+        const wasActive = get().activeSessionId === session.id;
+        // 归档等同离开：无论是否活跃都不留 keep-warm，
+        // 避免后台订阅继续持有归档会话、迟到帧又把它写回缓存。
+        forgetSession(session.id);
+        set((state) => ({
+          sessions: state.sessions.filter((entry) => entry.id !== session.id),
+          ...(wasActive
+            ? {
+                activeSessionId: null,
+                sessionLoading: false,
+                sessionLoadError: null,
+                ...emptySessionProjection(),
+              }
+            : {}),
+        }));
+        // 归档后侧栏与当前选中都要回到权威列表，避免留下半更新状态。
+        if (wasActive) await get().loadSessions();
+        return;
+      }
+
+      // 用服务端返回的会话整体替换，避免本地拼出一个与库里不一致的对象。
+      set((state) => ({
+        sessions: state.sessions.map((entry) => (entry.id === session.id ? session : entry)),
+      }));
+    } catch (error) {
+      set({ errorMessage: describeError(error) });
+    }
   },
 
   async patchActiveSession(patch) {
@@ -350,22 +479,12 @@ export const useWorkbench = create<WorkbenchState & WorkbenchActions>((set, get)
         sessions: state.sessions.map((entry) => (entry.id === sessionId ? session : entry)),
       }));
     } catch (error) {
-      set({ errorMessage: describe(error) });
+      set({ errorMessage: describeError(error) });
     }
   },
 
-  async sendMessage(text) {
-    const services = requireServices();
-    const sessionId = get().activeSessionId;
-    if (!sessionId || text.trim().length === 0) return;
-
-    try {
-      await services.agentService.send({ sessionId, text });
-      set({ composerText: "" });
-    } catch (error) {
-      set({ errorMessage: describe(error) });
-    }
-  },
+  // 发送链路拆到 sendActions.ts（workbench 600 行上限）；动作形状不变。
+  sendMessage: (text, options) => sendMessageAction(set, get, requireServices, text, options),
 
   async cancelRun() {
     const services = requireServices();
@@ -373,6 +492,23 @@ export const useWorkbench = create<WorkbenchState & WorkbenchActions>((set, get)
     if (!sessionId) return;
     await services.agentService.cancel({ sessionId }).catch(() => undefined);
   },
+
+  async loadOlder() {
+    const sessionId = get().activeSessionId;
+    if (!sessionId) return;
+    // 单飞 / epoch / 游标校验在会话数据层（ZCode loadOlder 的宿主化改写）。
+    loadOlderSession(requireServices(), sessionId);
+  },
+
+  // 队列动作（删除 / 编辑 / 重排 / 立即发送 / 继续）在 queueActions.ts。
+  ...queueActions(set, get, requireServices),
+
+  // 编辑态只是本地 UI 状态：文本进 composer，真正替换发生在 sendMessage。
+  startQueueEdit: (queueItemId, text) => {
+    set({ queueEditing: { queueItemId } });
+    get().setComposerText(text);
+  },
+  cancelQueueEdit: () => set({ queueEditing: null }),
 
   async respondPermission(input) {
     const services = requireServices();
@@ -388,122 +524,30 @@ export const useWorkbench = create<WorkbenchState & WorkbenchActions>((set, get)
           ? { sessionPermissionUpdates: input.sessionPermissionUpdates }
           : {}),
       })
-      .catch((error: unknown) => set({ errorMessage: describe(error) }));
+      .catch((error: unknown) => set({ errorMessage: describeError(error) }));
   },
 
-  setComposerText: (text) => set({ composerText: text }),
+  setComposerText: (text) =>
+    set((state) => {
+      const scope = composerScopeKey(state);
+      if (!scope) return {};
+      const drafts = { ...state.composerDrafts };
+      // 对齐 ZCode：空白草稿等同于删除，不持久化一串空格。
+      if (text.trim().length === 0) delete drafts[scope];
+      else drafts[scope] = text;
+      writeComposerDrafts(drafts);
+      return { composerDrafts: drafts };
+    }),
+  setDraftModel: (draftModel) => set({ draftModel }),
+  setDraftPermissionMode: (draftPermissionMode) => set({ draftPermissionMode }),
   clearError: () => set({ errorMessage: null }),
   setError: (message) => set({ errorMessage: message }),
 
-  /**
-   * 应用一帧增量。
-   *
-   * 关键判定：**只有连续 seq 才追加**。
-   * 一旦发现跳号（推送丢失、页面挂起后恢复），直接丢弃并重新订阅拿快照，
-   * 而不是尝试"修复"。修复逻辑永远有边界情况，重新拉快照是唯一可靠的做法。
-   */
-  applyFrame(frame) {
-    const state = get();
-
-    if (frame.payload.kind === "snapshot") {
-      const snapshot = frame.payload;
-      set({
-        rows: snapshot.rows.window,
-        totalCount: snapshot.rows.totalCount,
-        firstRowId: snapshot.rows.firstRowId,
-        control: snapshot.control,
-        meta: snapshot.meta,
-        usage: snapshot.usage,
-        pendingInteractions: snapshot.pendingInteractions,
-        revision: snapshot.revision,
-        seq: frame.toSeq,
-      });
-      return;
-    }
-
-    if (frame.fromSeq !== state.seq) {
-      void resync();
-      return;
-    }
-
-    let next: ProjectionState = {
-      rows: state.rows,
-      totalCount: state.totalCount,
-      firstRowId: state.firstRowId,
-      control: state.control,
-      meta: state.meta,
-      usage: state.usage,
-      pendingInteractions: state.pendingInteractions,
-      revision: state.revision,
-    };
-    for (const delta of frame.payload.deltas) {
-      next = applyDelta(next, delta);
-    }
-
-    set({ ...next, seq: frame.toSeq });
-  },
-
   disposeSubscription() {
-    subscription?.dispose();
-    subscription = null;
-    // 递增代际：重连/切会话后，旧订阅仍在途的帧必须被丢弃。
-    subscriptionGeneration += 1;
+    // 窗口卸载：与 ZCode `SessionDataLayer.dispose` 一致，全部退订；
+    // 普通切会话走 releaseSession 的 keep-warm，不经过这里。
+    disposeSessionDataLayer();
   },
 }));
 
-/**
- * 订阅代际。
- *
- * Host 的帧里没有可用的"这是第几次订阅"标识（subscriptionId 目前等于 sessionId），
- * 而 `dispose` 是异步 RPC：切会话后旧订阅仍可能推来一帧。代际在客户端闭环解决
- * —— 旧代际的回调直接丢弃，绝不把 A 会话的行写进 B 会话。
- */
-let subscriptionGeneration = 0;
-let resyncInFlight = false;
-
-/**
- * 建立某个会话的事件订阅。
- *
- * 注意 `onDynamicSessionEvent` 返回的是 `Event`（订阅函数）：
- * 调用它并传入回调才真正触发 `rpc.listen`；返回的 `IDisposable` 触发 `rpc.dispose`。
- * 这就是 ZCode 的 `listen` 生命周期——没有这一步，"退订"永远得不到执行。
- */
-function subscribeToSession(services: ServiceAccess, sessionId: string): void {
-  const event = services.agentService.onDynamicSessionEvent({ sessionId });
-  const generation = ++subscriptionGeneration;
-  subscription = event((frame) => {
-    if (generation !== subscriptionGeneration) return;
-    useWorkbench.getState().applyFrame(frame);
-  });
-}
-
-/**
- * 重新订阅以拿新快照（seq 断档时）。
- *
- * 先解旧订阅：否则旧订阅继续推送，与新的快照互相覆盖。
- * 同一时刻只允许一个 resync：两帧 gap 连续到达时，两个并发订阅
- * 只有最后一个句柄被保留，前一个会泄漏并重复推送。
- */
-async function resync(): Promise<void> {
-  if (resyncInFlight) return;
-  resyncInFlight = true;
-  try {
-    const state = useWorkbench.getState();
-    const sessionId = state.activeSessionId;
-    if (!sessionId) return;
-
-    state.disposeSubscription();
-    subscribeToSession(requireServices(), sessionId);
-  } finally {
-    resyncInFlight = false;
-  }
-}
-
-/**
- * 纯函数：应用单条 delta（实现见 `projection.ts`；这里重新导出保持测试入口不变）。
- */
-
-function describe(error: unknown): string {
-  if (error instanceof Error) return error.message;
-  return String(error);
-}
+attachSessionDataLayer(useWorkbench);

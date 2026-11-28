@@ -151,7 +151,7 @@ export function DraftGreeting({ className }: { className?: string }) {
   return (
     <div
       className={cn(
-        "relative mb-10 flex w-full flex-col items-center justify-center gap-6 sm:mb-8",
+        "relative mb-10 flex w-full flex-col items-center justify-center gap-6 sm:mb-8 animate-in fade-in-0 slide-in-from-bottom-2 duration-200 motion-reduce:animate-none",
         className,
       )}
     >

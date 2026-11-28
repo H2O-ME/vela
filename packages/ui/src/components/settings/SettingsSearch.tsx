@@ -2,9 +2,10 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Search, X } from "lucide-react";
 import { cn } from "../../lib/cn.js";
+import { usePresence } from "../../lib/usePresence.js";
 import { t } from "../../i18n/messages.js";
 
-export type SettingsSectionId = "general" | "appearance" | "modelProvider";
+export type SettingsSectionId = "general" | "appearance" | "modelProvider" | "archives";
 
 interface SearchEntry {
   id: string;
@@ -38,6 +39,8 @@ export function SettingsSearch({
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
+  // 与 ZCode Dialog 一致：关闭时保留 150ms 播退出动画，再卸载。
+  const { mounted, exiting } = usePresence(open, 150);
 
   const entries = useMemo<SearchEntry[]>(() => {
     const sectionLabel = (section: SettingsSectionId): string =>
@@ -45,7 +48,9 @@ export function SettingsSearch({
         ? t("settings.systemTitle")
         : section === "appearance"
           ? t("settings.appearanceTitle")
-          : t("settings.modelProviderTitle");
+          : section === "archives"
+            ? t("settings.archivesTitle")
+            : t("settings.modelProviderTitle");
     const items: Array<{
       id: string;
       section: SettingsSectionId;
@@ -72,6 +77,13 @@ export function SettingsSearch({
         section: "modelProvider",
         label: t("settings.modelProviderTitle"),
         keywords: "model provider 模型 供应商 provider api",
+        isSection: true,
+      },
+      {
+        id: "archives",
+        section: "archives",
+        label: t("settings.archivesTitle"),
+        keywords: "archives archive 归档 已归档 取消归档 unarchive",
         isSection: true,
       },
       {
@@ -111,6 +123,12 @@ export function SettingsSearch({
         keywords: "theme mode 界面主题 浅色 深色 跟随系统",
       },
       {
+        id: "appearance-font-size",
+        section: "appearance",
+        label: t("settings.uiFontSize"),
+        keywords: "ui font size 界面字号 文字大小",
+      },
+      {
         id: "general-data-dir",
         section: "general",
         label: t("settings.about.dataDir"),
@@ -147,7 +165,19 @@ export function SettingsSearch({
     setActiveIndex((index) => (results.length === 0 ? 0 : Math.min(index, results.length - 1)));
   }, [results.length]);
 
-  if (!open) return null;
+  // 与 ZCode Dialog 一致：Escape 是浮层级快捷键，不依赖输入框保持焦点。
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [onClose, open]);
+
+  if (!mounted) return null;
 
   const select = (entry: SearchEntry | undefined): void => {
     if (!entry) return;
@@ -157,7 +187,12 @@ export function SettingsSearch({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[80] flex items-start justify-center bg-[var(--color-overlay)] p-4 pt-[15vh]"
+      className={cn(
+        "fixed inset-0 z-[80] flex items-start justify-center bg-[var(--color-overlay)] p-4 pt-[15vh] duration-150",
+        exiting
+          ? "pointer-events-none animate-out fade-out-0 fill-mode-forwards"
+          : "animate-in fade-in-0",
+      )}
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) onClose();
       }}
@@ -166,7 +201,12 @@ export function SettingsSearch({
         role="dialog"
         aria-modal="true"
         aria-label={t("settings.search.title")}
-        className="flex max-h-[70vh] w-full max-w-xl flex-col overflow-hidden rounded-xl border border-[var(--color-border)] bg-[var(--color-panel)] shadow-[var(--shadow-menu)]"
+        className={cn(
+          "flex max-h-[70vh] w-full max-w-xl flex-col overflow-hidden rounded-xl border border-[var(--color-border)] bg-[var(--color-panel)] shadow-[var(--shadow-menu)] duration-150",
+          exiting
+            ? "animate-out fade-out-0 zoom-out-95 fill-mode-forwards"
+            : "animate-in fade-in-0 zoom-in-95 slide-in-from-top-2",
+        )}
       >
         <div className="flex items-center gap-2 border-b border-[var(--color-border)] px-3">
           <Search className="size-4 shrink-0 text-[var(--color-foreground-subtlest)]" />

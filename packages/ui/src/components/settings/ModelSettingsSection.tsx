@@ -18,7 +18,12 @@ import { ProviderGlyph } from "./SettingsControls.js";
  * 与 ZCode 的差异：ZCode 的供应商导航支持拖拽排序、预置卡片与 Coding Plan；
  * Vela 只有内置与自定义两类，排序沿用 position（新建追加），不提供拖拽。
  */
-export function ModelSettingsSection() {
+export function ModelSettingsSection({
+  onDirtyChange,
+}: {
+  /** 表单脏态上报（设置页用它在分区切换/返回前弹「丢弃」确认）。 */
+  onDirtyChange?: (dirty: boolean) => void;
+} = {}) {
   const providers = useVelaStore((state) => state.providers);
   const loadProviders = useVelaStore((state) => state.loadProviders);
 
@@ -116,6 +121,7 @@ export function ModelSettingsSection() {
               <ProviderDetailForm
                 key={`draft-${String(draftKey)}`}
                 provider={null}
+                onDirtyChange={onDirtyChange}
                 onSaved={(saved) => {
                   setDrafting(false);
                   setSelectedId(saved.id);
@@ -130,6 +136,7 @@ export function ModelSettingsSection() {
               <ProviderDetailForm
                 key={selected.id}
                 provider={selected}
+                onDirtyChange={onDirtyChange}
                 onSaved={(saved) => setSelectedId(saved.id)}
                 onDeleted={() => setSelectedId(null)}
                 onCancelDraft={() => setSelectedId(null)}

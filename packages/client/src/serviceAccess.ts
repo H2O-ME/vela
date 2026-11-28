@@ -2,6 +2,7 @@ import { ProxyChannel, type ChannelClient, type IDisposable } from "@vela/rpc";
 import {
   IAgentService,
   IAppService,
+  IAttachmentService,
   IFileService,
   IGitService,
   IProjectService,
@@ -26,6 +27,7 @@ export class ServiceAccess implements IServiceAccessor, IDisposable {
   readonly agentService: IAgentService;
   readonly providerService: IProviderService;
   readonly fileService: IFileService;
+  readonly attachmentService: IAttachmentService;
   readonly gitService: IGitService;
   readonly terminalService: ITerminalService;
   readonly appService: IAppService;
@@ -45,6 +47,9 @@ export class ServiceAccess implements IServiceAccessor, IDisposable {
     );
     this.fileService = ProxyChannel.toService<IFileService>(
       channelClient.getChannel(IFileService.channelName),
+    );
+    this.attachmentService = ProxyChannel.toService<IAttachmentService>(
+      channelClient.getChannel(IAttachmentService.channelName),
     );
     this.gitService = ProxyChannel.toService<IGitService>(
       channelClient.getChannel(IGitService.channelName),

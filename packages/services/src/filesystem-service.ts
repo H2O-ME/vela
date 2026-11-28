@@ -2,9 +2,11 @@ import { open, readdir, stat } from "node:fs/promises";
 import { join, normalize, resolve, sep } from "node:path";
 import {
   FILE_TEXT_READ_LIMITS,
+  WORKSPACE_FILE_LIST_LIMITS,
   type FileEntry,
   type FileEntryType,
   type FileTextSlice,
+  type WorkspaceFileList,
 } from "@vela/shared";
 
 /**
@@ -55,6 +57,59 @@ export class FileSystemService {
       if (left.type !== right.type) return left.type === "directory" ? -1 : 1;
       return left.name.localeCompare(right.name);
     });
+  }
+
+  /**
+   * workspace 全量文件索引（composer @ 文件引用）。
+   *
+   * 迭代式深度优先遍历：不跟随符号链接目录（避免环），跳过固定忽略目录
+   * （依赖产物 / VCS / 虚拟环境），隐藏目录默认保留（`.github` 里的工作流
+   * 也是有效引用目标），只有 `.git` 这类显式列入忽略集的不进入。
+   * 索引有硬上限，达到后停止遍历并标记 `truncated`——搜索面板只需可用子集，
+   * 不能为了一次 @ 菜单把整个超大仓库读进来。
+   */
+  async listWorkspaceFiles(input: {
+    rootPath: string;
+    limit?: number;
+  }): Promise<WorkspaceFileList> {
+    const root = normalize(resolve(input.rootPath));
+    const limit = clampFileListLimit(input.limit);
+    const files: string[] = [];
+    const stack: string[] = [""];
+    let truncated = false;
+
+    while (stack.length > 0) {
+      const relativeDirectory = stack.pop() ?? "";
+      const absoluteDirectory = this.resolveInside(root, relativeDirectory);
+      let entries;
+      try {
+        entries = await readdir(absoluteDirectory, { withFileTypes: true });
+      } catch {
+        // 单个目录读失败（权限 / 竞态删除）不阻断整份索引；该目录直接跳过。
+        continue;
+      }
+
+      for (const entry of entries) {
+        if (entry.isSymbolicLink()) continue;
+        const relativePath = joinRelative(relativeDirectory, entry.name);
+        if (entry.isDirectory()) {
+          if (!WORKSPACE_FILE_LIST_IGNORED_DIRECTORIES.has(entry.name)) {
+            stack.push(relativePath);
+          }
+          continue;
+        }
+        if (!entry.isFile()) continue;
+        files.push(relativePath);
+        if (files.length >= limit) {
+          truncated = true;
+          stack.length = 0;
+          break;
+        }
+      }
+    }
+
+    files.sort((left, right) => left.localeCompare(right));
+    return { files, truncated };
   }
 
   async readTextFile(input: {
@@ -134,6 +189,37 @@ export class FileSystemService {
 /** 相对路径统一用 `/`，Windows 的 `join` 只用于拼绝对路径。 */
 function joinRelative(parent: string, name: string): string {
   return parent === "" ? name : parent + "/" + name;
+}
+
+/**
+ * 文件索引跳过的目录名：VCS、依赖、构建产物与虚拟环境。
+ * 这是 ZCode `.zcodeignore` 默认段的子集（Vela 暂不支持用户自定义忽略规则）。
+ */
+const WORKSPACE_FILE_LIST_IGNORED_DIRECTORIES = new Set([
+  ".git",
+  ".svn",
+  ".hg",
+  "node_modules",
+  "dist",
+  "build",
+  "out",
+  "coverage",
+  ".next",
+  ".nuxt",
+  ".turbo",
+  ".cache",
+  ".venv",
+  "venv",
+  "__pycache__",
+  "target",
+]);
+
+function clampFileListLimit(limit?: number): number {
+  if (!Number.isFinite(limit)) return WORKSPACE_FILE_LIST_LIMITS.defaultFiles;
+  return Math.min(
+    Math.max(Math.trunc(limit ?? WORKSPACE_FILE_LIST_LIMITS.defaultFiles), 1),
+    WORKSPACE_FILE_LIST_LIMITS.maxFiles,
+  );
 }
 
 function clampReadLength(length?: number): number {

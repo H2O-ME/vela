@@ -83,7 +83,7 @@ export function ComposerWorkspaceHeader() {
             <div className="fixed inset-0 z-20" onClick={() => setMenuOpen(false)} />
             <div
               role="menu"
-              className="absolute bottom-full left-0 z-30 mb-1 flex w-72 max-w-[calc(100vw-2rem)] flex-col rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] p-1 shadow-[var(--shadow-menu)]"
+              className="absolute bottom-full left-0 z-30 mb-1 flex w-72 max-w-[calc(100vw-2rem)] origin-bottom-left flex-col rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] p-1 shadow-[var(--shadow-menu)] duration-100 animate-in fade-in-0 zoom-in-95 slide-in-from-bottom-1 motion-reduce:animate-none"
             >
               <div className="max-h-60 min-h-0 overflow-y-auto">
                 {projects.length === 0 ? (

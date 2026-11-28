@@ -66,8 +66,18 @@ export class DenyAllPermissionBroker implements PermissionBroker {
  * 完整的规则引擎，`guarded` 的"有风险"按工具副作用取 `execute`：文件写入
  * 自动放行，命令执行仍询问（见 AGENTS 已知偏离第 1 条）。
  */
+/**
+ * 会话级 allow 规则（照 ZCode `PermissionRuleValue` 的会话记忆子集）。
+ * ruleContent 缺省 = 整个工具都允许；有值时按工具的 scope 前缀匹配
+ * （Bash = 命令前缀），让"Bash:npm 始终允许"不会连 `rm -rf` 一起放行。
+ */
+export interface SessionAllowRule {
+  toolName: string;
+  ruleContent?: string;
+}
+
 export class PolicyPermissionBroker implements PermissionBroker {
-  private readonly sessionAllowlist = new Set<string>();
+  private readonly sessionRules = new Map<string, SessionAllowRule[]>();
   private readonly delegate: PermissionBroker;
   private readonly resolveMode: ((sessionId: string) => SessionPermissionMode) | undefined;
 
@@ -80,7 +90,7 @@ export class PolicyPermissionBroker implements PermissionBroker {
   }
 
   async request(request: PermissionRequest, signal: AbortSignal): Promise<PermissionDecision> {
-    if (this.sessionAllowlist.has(allowKey(request.sessionId, request.toolName))) return "allow";
+    if (this.hasMatchingSessionRule(request)) return "allow";
 
     // 模式只看 session 的当前值：切换后立即生效，不需要重建 broker。
     const mode = this.resolveMode?.(request.sessionId) ?? "build";
@@ -97,18 +107,48 @@ export class PolicyPermissionBroker implements PermissionBroker {
    * 因为"哪些规则能落到会话"是协议层的决定，broker 只负责存储与命中。
    */
   applySessionRules(sessionId: string, rules: readonly PermissionRuleValue[]): void {
+    const next = [...(this.sessionRules.get(sessionId) ?? [])];
     for (const rule of rules) {
-      this.sessionAllowlist.add(allowKey(sessionId, rule.toolName));
+      next.push({
+        toolName: rule.toolName,
+        ...(rule.ruleContent !== undefined ? { ruleContent: rule.ruleContent } : {}),
+      });
     }
+    this.sessionRules.set(sessionId, next);
   }
 
   forgetSession(sessionId: string): void {
-    for (const key of [...this.sessionAllowlist]) {
-      if (key.startsWith(sessionId + ":")) this.sessionAllowlist.delete(key);
-    }
+    this.sessionRules.delete(sessionId);
+  }
+
+  private hasMatchingSessionRule(request: PermissionRequest): boolean {
+    const rules = this.sessionRules.get(request.sessionId);
+    return rules !== undefined && hasMatchingSessionRuleFor(rules, request);
   }
 }
 
-function allowKey(sessionId: string, toolName: string): string {
-  return sessionId + ":" + toolName;
+/** 请求的规则 scope：Bash 是命令行本身；其它工具没有 scope。 */
+function invocationScope(request: PermissionRequest): string | null {
+  if (request.toolName !== "Bash") return null;
+  const input = request.input;
+  if (typeof input !== "object" || input === null) return null;
+  const command = (input as { command?: unknown }).command;
+  if (typeof command !== "string") return null;
+  const trimmed = command.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+function hasMatchingSessionRuleFor(
+  rules: readonly SessionAllowRule[],
+  request: PermissionRequest,
+): boolean {
+  return rules.some((rule) => {
+    if (rule.toolName !== request.toolName) return false;
+    // 无内容的规则 = 整个工具；有内容的规则按词边界前缀匹配（无 scope 不命中）：
+    // `npm` 覆盖 `npm run …`，但不会把 `npm-test …` 一起放行。
+    if (rule.ruleContent === undefined) return true;
+    const scope = invocationScope(request);
+    if (scope === null) return false;
+    return scope === rule.ruleContent || scope.startsWith(rule.ruleContent + " ");
+  });
 }

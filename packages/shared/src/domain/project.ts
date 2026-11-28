@@ -34,3 +34,14 @@ export const projectUpdateInputSchema = z
   .strict();
 
 export type ProjectUpdateInput = z.infer<typeof projectUpdateInputSchema>;
+
+/**
+ * 项目变更事件（ZCode 项目列表的推送态；会话事件同款模式）。
+ * removed 只带 id：软删除后的项目行不再可靠，客户端按 id 移除。
+ */
+export const projectChangeSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("upserted"), project: projectSchema }),
+  z.object({ kind: z.literal("removed"), projectId: idSchema }),
+]);
+
+export type ProjectChange = z.infer<typeof projectChangeSchema>;

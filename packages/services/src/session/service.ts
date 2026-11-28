@@ -1,6 +1,15 @@
-import type { ConversationRow, Session, SessionPermissionMode } from "@vela/shared";
+import type {
+  ConversationRow,
+  RowsRangeQuery,
+  RowsRangeResult,
+  Session,
+  SessionChange,
+  SessionPermissionMode,
+} from "@vela/shared";
+import type { Event } from "@vela/rpc";
 import type { ISessionService } from "#src/session/contract.js";
 import type { SessionRepository } from "#src/session-repository.js";
+import { logEpochOf } from "#src/session-snapshot.js";
 
 /**
  * SessionService 实现。
@@ -68,5 +77,37 @@ export class SessionService implements ISessionService {
 
   async rows(input: { sessionId: string }): Promise<ConversationRow[]> {
     return this.sessions.readRows(input.sessionId);
+  }
+
+  async rowsRange(input: RowsRangeQuery): Promise<RowsRangeResult> {
+    const session = this.sessions.findById(input.sessionId);
+    if (!session) throw new Error("session.not-found");
+
+    const page = this.sessions.readRowsRange(input.sessionId, {
+      ...(input.beforeRowId !== undefined ? { beforeRowId: input.beforeRowId } : {}),
+      limit: input.limit,
+    });
+    // Vela 只有一条帧流：atSeq 与 atRevision 同源。客户端用 atLogEpoch 判定
+    // 这一页和当前快照是否来自同一代行日志，跨代数据不能拼接。
+    const seq = this.sessions.currentSeq(input.sessionId);
+    return {
+      rows: page.rows,
+      atSeq: seq,
+      atRevision: seq,
+      atLogEpoch: logEpochOf(session),
+      hasMore: page.hasMore,
+    };
+  }
+
+  onDynamicSessionChanged(params: { projectId?: string }): Event<SessionChange> {
+    const projectId = params.projectId;
+    return (listener) =>
+      this.sessions.onDidChange((change) => {
+        // 归档会话仍要推给客户端：它需要从列表里移除，而不是"看起来没变化"。
+        const changedProjectId =
+          change.kind === "removed" ? change.projectId : change.session.projectId;
+        if (projectId !== undefined && changedProjectId !== projectId) return;
+        listener(change);
+      });
   }
 }

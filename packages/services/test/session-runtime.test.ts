@@ -10,8 +10,10 @@ import type {
   ConversationRowOf,
   ConversationSnapshot,
   PendingInteraction,
+  SessionChange,
 } from "@vela/shared";
 import {
+  AgentService,
   ProjectRepository,
   SessionRepository,
   SessionRuntime,
@@ -45,7 +47,10 @@ interface Harness {
   dispose(): void;
 }
 
-async function createHarness(provider: ModelProvider): Promise<Harness> {
+async function createHarness(
+  provider: ModelProvider,
+  options: { subscribeFrames?: boolean; createProvider?: () => ModelProvider } = {},
+): Promise<Harness> {
   const unique = randomUUID();
   const database = await openDatabase(join(dir, "db-" + unique + ".sqlite"));
   const projects = new ProjectRepository(database.db, database.sqlite);
@@ -62,12 +67,17 @@ async function createHarness(provider: ModelProvider): Promise<Harness> {
   const runtime = new SessionRuntime({
     sessions,
     projects,
-    createProvider: () => provider,
+    createProvider: options.createProvider ?? (() => provider),
     resolveProviderConfig: () => ({ baseUrl: null, apiKey: null, kind: "mock" }),
   });
 
   const frames: ConversationFrame[] = [];
-  const subscription = runtime.onDidEmitFrame(session.id)((frame) => frames.push(frame));
+  // 订阅会阻止 runtime 在最后一个监听器离开时回收 emitter；验证重新订阅的
+  // 回归用例必须关掉它，否则测不到“缓存了已删除 emitter”的路径。
+  const subscription =
+    options.subscribeFrames === false
+      ? null
+      : runtime.onDidEmitFrame(session.id)((frame) => frames.push(frame));
 
   return {
     runtime,
@@ -76,7 +86,7 @@ async function createHarness(provider: ModelProvider): Promise<Harness> {
     projectRoot,
     frames,
     dispose: () => {
-      subscription.dispose();
+      subscription?.dispose();
       runtime.dispose();
       database.close();
     },
@@ -138,7 +148,7 @@ test("text turn: turnHeader, assistantText.state, control and meta", async () =>
   ]);
   const harness = await createHarness(provider);
   try {
-    await harness.runtime.send(harness.sessionId, "hi there");
+    await harness.runtime.startTurn(harness.sessionId, "hi there");
 
     const snapshot = latestSnapshot(harness.runtime, harness.sessionId);
     assert.equal(snapshot.control.phase, "completedSuccess");
@@ -193,7 +203,7 @@ test("permission is pendingInteractions state; allow executes the tool", async (
   ]);
   const harness = await createHarness(provider);
   try {
-    const sendPromise = harness.runtime.send(harness.sessionId, "write a file");
+    const sendPromise = harness.runtime.startTurn(harness.sessionId, "write a file");
 
     await waitFor(() => pendingFromFrames(harness.frames).length > 0);
     const pending = pendingFromFrames(harness.frames)[0];
@@ -245,7 +255,7 @@ test("deny: tool row is cancelled without an error, turn still completes", async
   ]);
   const harness = await createHarness(provider);
   try {
-    const sendPromise = harness.runtime.send(harness.sessionId, "run something");
+    const sendPromise = harness.runtime.startTurn(harness.sessionId, "run something");
     await waitFor(() => pendingFromFrames(harness.frames).length > 0);
     const pending = pendingFromFrames(harness.frames)[0];
     assert.ok(pending);
@@ -283,7 +293,7 @@ test("stop: phase and text row settle as interrupted, pending interaction is cle
   };
   const harness = await createHarness(provider);
   try {
-    const sendPromise = harness.runtime.send(harness.sessionId, "start");
+    const sendPromise = harness.runtime.startTurn(harness.sessionId, "start");
     // 等待首个正文行真正落库：`send` 开始时的 state.updated 帧不能作为
     // "模型已产出内容"的依据，否则会在流式行建立前就取消。
     await waitFor(() =>
@@ -315,6 +325,335 @@ test("stop: phase and text row settle as interrupted, pending interaction is cle
     );
     assert.ok(header);
     assert.equal(header.state, "completedInterrupted");
+  } finally {
+    harness.dispose();
+  }
+});
+
+test("AgentService: re-subscribe after last listener leaves still receives deltas", async () => {
+  const provider = scriptedProvider([
+    [{ type: "text.delta", text: "ok" }, { type: "finish", reason: "stop" }],
+  ]);
+  const harness = await createHarness(provider, { subscribeFrames: false });
+  try {
+    const agent = new AgentService(harness.runtime);
+
+    // 先订阅再退订：runtime 在最后一个监听器离开时会回收 emitter。
+    // 曾被 AgentService 按 sessionId 缓存的旧 Event 会继续指向这个死 emitter，
+    // 重新订阅只能拿到 snapshot，后续广播全部丢失。
+    agent.onDynamicSessionEvent({ sessionId: harness.sessionId })(() => {}).dispose();
+
+    const frames: ConversationFrame[] = [];
+    const second = agent.onDynamicSessionEvent({ sessionId: harness.sessionId })((frame) =>
+      frames.push(frame),
+    );
+
+    await harness.runtime.startTurn(harness.sessionId, "after re-subscribe");
+
+    await waitFor(() =>
+      frames.some(
+        (frame) =>
+          frame.payload.kind === "deltas" &&
+          frame.payload.deltas.some(
+            (delta) => delta.op === "row.appended" && delta.row.kind === "assistantText",
+          ),
+      ),
+    );
+    second.dispose();
+  } finally {
+    harness.dispose();
+  }
+});
+
+test("AgentService: subscribing a missing session fails fast", async () => {
+  const harness = await createHarness(scriptedProvider([]));
+  try {
+    const agent = new AgentService(harness.runtime);
+
+    // 已删除的会话若在 listen 阶段静默成功，客户端只能等首帧超时才看到失败；
+    // 服务端同步抛错才能转成 rpc.listen 的错误回包。
+    assert.throws(
+      () => agent.onDynamicSessionEvent({ sessionId: "ses_missing" }),
+      /session\.not-found/,
+    );
+  } finally {
+    harness.dispose();
+  }
+});
+
+test("send: a setup failure after the header lands settles as failed", async () => {
+  const harness = await createHarness(scriptedProvider([]), {
+    createProvider: () => {
+      throw new Error("provider factory exploded");
+    },
+  });
+  try {
+    // 以前 createProvider 在 try 之外抛错：turnHeader 永远停在 running，
+    // activeTurns 又没登记，界面既不能停止也收不到失败帧。
+    await harness.runtime.startTurn(harness.sessionId, "will fail at setup");
+
+    const snapshot = latestSnapshot(harness.runtime, harness.sessionId);
+    const header = snapshot.rows.window[0] as ConversationRowOf<"turnHeader">;
+    assert.equal(header.state, "failed");
+    assert.equal(snapshot.control.phase, "error");
+    assert.equal(snapshot.control.canStop, false);
+    assert.equal(snapshot.control.lastError?.code, "fault.turnFailed");
+  } finally {
+    harness.dispose();
+  }
+});
+
+test("queue: running submit enqueues, then auto-drains after the turn completes", async () => {
+  let release = (): void => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const calls: StreamChatParams[] = [];
+  const provider: ModelProvider = {
+    id: "mock",
+    modelId: "mock-1",
+    async *streamChat(params: StreamChatParams): AsyncIterable<StreamEvent> {
+      calls.push({ ...params, messages: structuredClone(params.messages) });
+      if (calls.length === 1) {
+        yield { type: "text.delta", text: "first" };
+        await gate;
+        yield { type: "finish", reason: "stop" };
+        return;
+      }
+      yield { type: "text.delta", text: "second" };
+      yield { type: "finish", reason: "stop" };
+    },
+  };
+  const harness = await createHarness(provider);
+  try {
+    const first = harness.runtime.startTurn(harness.sessionId, "one");
+    await waitFor(() => harness.runtime.isRunning(harness.sessionId));
+
+    // 运行中提交：入队而不是 session.busy；队列进状态面。
+    assert.equal(harness.runtime.submit(harness.sessionId, "two"), "enqueue");
+    const queued = latestSnapshot(harness.runtime, harness.sessionId).queue;
+    assert.equal(queued.items.length, 1);
+    assert.equal(queued.items[0]?.text, "two");
+    assert.equal(queued.autoDrain, true);
+
+    release();
+    await first;
+    // 队列项在 turn 正常结束后自动续跑（ZCode assistantComplete 即消费）。
+    await waitFor(() => calls.length === 2);
+    await waitFor(() => !harness.runtime.isRunning(harness.sessionId));
+
+    const snapshot = latestSnapshot(harness.runtime, harness.sessionId);
+    assert.equal(snapshot.queue.items.length, 0);
+    const userTexts = snapshot.rows.window.flatMap((row) =>
+      row.kind === "userInput" ? [row.text] : [],
+    );
+    assert.deepEqual(userTexts, ["one", "two"]);
+  } finally {
+    release();
+    harness.dispose();
+  }
+});
+
+test("queue: user stop pauses auto-drain and keeps the item", async () => {
+  let release = (): void => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const provider: ModelProvider = {
+    id: "mock",
+    modelId: "mock-1",
+    async *streamChat(): AsyncIterable<StreamEvent> {
+      yield { type: "text.delta", text: "working" };
+      await gate;
+      yield { type: "finish", reason: "stop" };
+    },
+  };
+  const harness = await createHarness(provider);
+  try {
+    const first = harness.runtime.startTurn(harness.sessionId, "one");
+    await waitFor(() => harness.runtime.isRunning(harness.sessionId));
+    harness.runtime.enqueue(harness.sessionId, "two");
+
+    harness.runtime.cancel(harness.sessionId);
+    release();
+    await first;
+
+    const snapshot = latestSnapshot(harness.runtime, harness.sessionId);
+    assert.equal(snapshot.control.phase, "completedInterrupted");
+    assert.equal(snapshot.queue.items.length, 1, "interrupted turn must not consume the queue");
+    assert.equal(snapshot.queue.autoDrain, false);
+    assert.equal(snapshot.queue.pauseReason, "stopped");
+
+    // 「继续」之后 idle 立即消费队首（ZCode setAutoDrain(true) 语义）。
+    harness.runtime.setAutoDrain(harness.sessionId, true);
+    await waitFor(() => harness.runtime.isRunning(harness.sessionId));
+    release();
+    await waitFor(() => !harness.runtime.isRunning(harness.sessionId));
+  } finally {
+    release();
+    harness.dispose();
+  }
+});
+
+test("queue: edit + reorder rewrite pending items (ZCode editQueueItem / reorderQueueItem)", async () => {
+  let release = (): void => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const calls: StreamChatParams[] = [];
+  const provider: ModelProvider = {
+    id: "mock",
+    modelId: "mock-1",
+    async *streamChat(params: StreamChatParams): AsyncIterable<StreamEvent> {
+      calls.push({ ...params, messages: structuredClone(params.messages) });
+      if (calls.length === 1) {
+        yield { type: "text.delta", text: "first" };
+        await gate;
+      }
+      yield { type: "finish", reason: "stop" };
+    },
+  };
+  const harness = await createHarness(provider);
+  try {
+    const first = harness.runtime.startTurn(harness.sessionId, "one");
+    await waitFor(() => harness.runtime.isRunning(harness.sessionId));
+    harness.runtime.submit(harness.sessionId, "two");
+    harness.runtime.submit(harness.sessionId, "three");
+
+    const before = latestSnapshot(harness.runtime, harness.sessionId).queue.items;
+    const second = before[0];
+    const third = before[1];
+    assert.ok(second && third);
+
+    // 原地编辑 + 上移（reorderQueueItem：插到目标之前）。
+    harness.runtime.editQueued(harness.sessionId, third.queueItemId, "three-edited");
+    harness.runtime.reorderQueued(harness.sessionId, third.queueItemId, second.queueItemId);
+    const after = latestSnapshot(harness.runtime, harness.sessionId).queue;
+    assert.deepEqual(after.items.map((item) => item.text), ["three-edited", "two"]);
+
+    release();
+    await first;
+    await waitFor(() => !harness.runtime.isRunning(harness.sessionId));
+    // 消费顺序跟随新队列：编辑后的文本按重排后的位置入轮。
+    const userTexts = latestSnapshot(harness.runtime, harness.sessionId).rows.window.flatMap(
+      (row) => (row.kind === "userInput" ? [row.text] : []),
+    );
+    assert.deepEqual(userTexts, ["one", "three-edited", "two"]);
+  } finally {
+    release();
+    harness.dispose();
+  }
+});
+
+test("requestedDelivery=startNow preempts the running turn and keeps queued items", async () => {
+  let release = (): void => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const calls: StreamChatParams[] = [];
+  const provider: ModelProvider = {
+    id: "mock",
+    modelId: "mock-1",
+    async *streamChat(params: StreamChatParams): AsyncIterable<StreamEvent> {
+      calls.push({ ...params });
+      if (calls.length === 1) {
+        yield { type: "text.delta", text: "first" };
+        await gate;
+        yield { type: "finish", reason: "stop" };
+        return;
+      }
+      yield { type: "finish", reason: "stop" };
+    },
+  };
+  const harness = await createHarness(provider);
+  try {
+    const first = harness.runtime.startTurn(harness.sessionId, "one");
+    await waitFor(() => harness.runtime.isRunning(harness.sessionId));
+    harness.runtime.submit(harness.sessionId, "two");
+
+    // startNow 抢占（ZCode requestedDelivery）：不经过队列接纳，队列原样保留。
+    assert.equal(harness.runtime.submit(harness.sessionId, "preempt", "startNow"), "startNow");
+    release();
+    await first;
+
+    // 抢占文本立即开跑（promoted 通道），此后队列照常自动续跑。
+    await waitFor(() => !harness.runtime.isRunning(harness.sessionId));
+    const snapshot = latestSnapshot(harness.runtime, harness.sessionId);
+    const userTexts = snapshot.rows.window.flatMap((row) =>
+      row.kind === "userInput" ? [row.text] : [],
+    );
+    assert.deepEqual(userTexts, ["one", "preempt", "two"]);
+    // 被抢占的轮是 interrupted；抢占不触发队列暂停（这是抢占不是停止）。
+    const headerStates = snapshot.rows.window.flatMap((row) =>
+      row.kind === "turnHeader" ? [row.state] : [],
+    );
+    assert.equal(headerStates[0], "completedInterrupted");
+    assert.equal(snapshot.queue.items.length, 0);
+    assert.equal(snapshot.queue.autoDrain, true);
+  } finally {
+    release();
+    harness.dispose();
+  }
+});
+
+test("session changes: create / phase / patch / remove are pushed", async () => {
+  const harness = await createHarness(scriptedProvider([]));
+  try {
+    const projectId = harness.sessions.findById(harness.sessionId)?.projectId;
+    assert.ok(projectId);
+
+    const changes: SessionChange[] = [];
+    const subscription = harness.sessions.onDidChange((change) => changes.push(change));
+
+    const created = harness.sessions.create({ projectId });
+    harness.sessions.setPhase(created.id, "running");
+    harness.sessions.patch(created.id, { title: "renamed" });
+    harness.sessions.remove(created.id);
+    subscription.dispose();
+
+    assert.deepEqual(
+      changes.map((change) => change.kind),
+      ["upserted", "upserted", "upserted", "removed"],
+    );
+    const lastUpsert = changes[2];
+    assert.equal(lastUpsert?.kind === "upserted" ? lastUpsert.session.title : null, "renamed");
+    const removed = changes[3];
+    assert.equal(removed?.kind === "removed" ? removed.sessionId : null, created.id);
+    assert.equal(removed?.kind === "removed" ? removed.projectId : null, projectId);
+  } finally {
+    harness.dispose();
+  }
+});
+
+test("rowsRange: cursor page is ascending and reports hasMore", async () => {
+  const provider = scriptedProvider([
+    [
+      { type: "reasoning.delta", text: "thinking" },
+      { type: "text.delta", text: "hello" },
+      { type: "finish", reason: "stop" },
+    ],
+  ]);
+  const harness = await createHarness(provider);
+  try {
+    await harness.runtime.startTurn(harness.sessionId, "hi");
+
+    const tail = harness.sessions.readRowsRange(harness.sessionId, { limit: 2 });
+    assert.deepEqual(
+      tail.rows.map((row) => row.rowId),
+      [...tail.rows.map((row) => row.rowId)].sort((left, right) => left - right),
+      "page must be ascending",
+    );
+    assert.equal(tail.rows.length, 2);
+    assert.equal(tail.hasMore, true);
+
+    const beforeRowId = tail.rows[0]?.rowId;
+    assert.ok(beforeRowId !== undefined);
+    const older = harness.sessions.readRowsRange(harness.sessionId, {
+      beforeRowId,
+      limit: 20,
+    });
+    assert.equal(older.hasMore, false);
+    assert.ok(older.rows.every((row) => row.rowId < beforeRowId));
   } finally {
     harness.dispose();
   }

@@ -9,7 +9,6 @@ import {
 } from "./channels.shared.js";
 import {
   Emitter,
-  Event,
   type CancellationToken,
   type Event as EventType,
   type IDisposable,
@@ -114,11 +113,18 @@ export class ChannelClient implements IChannelClient, IDisposable {
   ): EventType<TEvent> {
     let subscriptionId: string | null = null;
     let failure: Error | null = null;
+    // 订阅失败发生在 `rpc.listen` 的回包里，而事件流本身没有错误通道。
+    // 把错误交给调用方注册的 onError 回调，避免 UI 永远停在"加载中"。
+    const errorHandlers = new Set<(error: unknown) => void>();
+    const notifyError = (error: unknown): void => {
+      for (const handler of [...errorHandlers]) handler(error);
+    };
 
     const emitter = new Emitter<TEvent>({
       onWillAddFirstListener: () => {
         if (this.disposed) {
           failure = new Error("ChannelClient is disposed");
+          notifyError(failure);
           return;
         }
 
@@ -136,6 +142,7 @@ export class ChannelClient implements IChannelClient, IDisposable {
           emitter.dispose();
           failure = error instanceof Error ? error : new Error(String(error));
           console.error("RPC event subscription failed:", channelName + "." + event, failure);
+          notifyError(failure);
         });
       },
 
@@ -149,10 +156,22 @@ export class ChannelClient implements IChannelClient, IDisposable {
       },
     });
 
-    if (failure) {
-      return Event.None as EventType<TEvent>;
-    }
-    return emitter.event;
+    // 不在构造期判断 failure：listen 是异步的，失败只会发生在首个监听器之后。
+    // 后加入的监听器也必须能拿到已经发生的失败，否则重试方看不到原因。
+    return ((listener, onError) => {
+      if (failure) {
+        onError?.(failure);
+        return { dispose() {} };
+      }
+      if (onError) errorHandlers.add(onError);
+      const disposable = emitter.event(listener);
+      return {
+        dispose: () => {
+          if (onError) errorHandlers.delete(onError);
+          disposable.dispose();
+        },
+      };
+    }) as EventType<TEvent>;
   }
 
   private disposeOnServer(subscriptionId: string): void {

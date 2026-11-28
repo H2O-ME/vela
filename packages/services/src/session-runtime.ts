@@ -1,19 +1,19 @@
 import type {
+  ChatAttachmentRef,
   ConversationFrame,
-  ConversationRow,
   ConversationRowOf,
-  DeltaOp,
+  InputRouting,
   ModelSelection,
-  PendingInteraction,
   PermissionDecision,
   PermissionUpdate,
+  QueueItem,
+  QueueState,
+  RequestedDelivery,
   SessionControl,
   SessionErrorInfo,
   SessionMetaState,
-  StatePatch,
-  WireConversationRow,
 } from "@vela/shared";
-import { PROTOCOL_LIMITS, createId, nowMs } from "@vela/shared";
+import { createId, nowMs } from "@vela/shared";
 import {
   PolicyPermissionBroker,
   ToolRegistry,
@@ -21,51 +21,53 @@ import {
   registerMcpTools,
   runTurn,
   type ModelProvider,
-  type PermissionRequest as RuntimePermissionRequest,
   type ReadFileStateMap,
 } from "@vela/agent-core";
 import type { McpPort } from "@vela/shared";
-import { Emitter, type Event } from "@vela/rpc";
+import type { Event } from "@vela/rpc";
 import type { SessionRepository } from "./session-repository.js";
 import type { ProjectRepository } from "./project-repository.js";
 import { SessionStateStore } from "./session-state.js";
-import { buildSnapshotFrame, projectControl } from "./session-snapshot.js";
+import { projectControl } from "./session-snapshot.js";
+import { SessionFramePublisher } from "./session-frame-publisher.js";
+import { SessionInputQueue } from "./session-input-queue.js";
+import { SessionPermissionCoordinator } from "./session-permission-coordinator.js";
 import {
   buildSystemPrompt,
+  buildUserMessageContent,
   deriveTitle,
   isAbort,
   toChatHistory,
 } from "./session-turn-input.js";
-import { TurnProjection, type NewRowPartial, type TurnUsage } from "./session-turn-projection.js";
+import { TurnProjection } from "./session-turn-projection.js";
+import { finalizeTurnRow } from "./session-turn-finalize.js";
+import type { AttachmentContentReader } from "./attachment-store.js";
 
 /**
  * 会话运行时：把"Agent 执行"翻译成"可订阅的行增量 + 会话状态"。
  *
- * 职责边界刻意收得很窄：
- * - 它拥有**正在运行**的 turn（AbortController、当前订阅者）与会话控制面。
- * - 它不拥有持久化（交给 SessionRepository），也不拥有协议（交给 rpc peer）。
- * - 它对前端的唯一输出是 ConversationFrame。
+ * 职责边界：拥有运行中的 turn（AbortController）与控制面；不拥有持久化
+ * （SessionRepository）、协议（rpc peer）或队列状态机（SessionInputQueue）。
+ * 对前端的唯一输出是 ConversationFrame。
  *
- * 状态所有权（照 ZCode `product-projection.ts`）：
- * - 行：TurnProjection 写；
- * - `control` / `meta` / `usage` / `pendingInteractions`：本类写；
- * - 两者都通过同一个 `broadcastState` / 行写入通道推进 seq，客户端只认 seq。
+ * 状态所有权（照 ZCode `product-projection.ts`）：行由 TurnProjection 写；
+ * `control` / `meta` / `usage` / `pendingInteractions` / `queue` 由本类写；
+ * 两者走同一个帧通道推进 seq，客户端只认 seq。
  *
- * 权限请求是**状态**（`pendingInteractions`），不是 Host 反向 RPC 请求。
+ * 权限请求是**状态**（`pendingInteractions`），不是 Host 反向 RPC 请求：
  * 一次性请求在重连后就丢了，而挂起交互必须能从快照恢复。
+ * 输入队列同样对齐 ZCode snapshot 的 queue 段：运行中入队，正常结束后续跑，不落库。
  */
-
-export interface ConversationSubscriber {
-  subscriptionId: string;
-  sessionId: string;
-  onFrame(frame: ConversationFrame): void;
-}
 
 interface ActiveTurn {
   abort: AbortController;
   turnId: string;
   projection: TurnProjection;
   stopping: boolean;
+  /** 已结束的权限等待累计；ZCode `activeMs` 排除这段等待。 */
+  permissionWaitMs: number;
+  /** 当前正在等待权限的起点；null = 没有挂起审批。 */
+  permissionWaitStartedAt: number | null;
 }
 
 export interface SessionRuntimeDeps {
@@ -91,10 +93,21 @@ export interface SessionRuntimeDeps {
    * （`notifications/tools/list_changed`），缓存跨轮会让模型一直看不到新工具。
    */
   mcp?: McpPort;
+  /**
+   * 附件内容读取（图片 → base64、文本 → 字符串）。
+   *
+   * Host 注入 AttachmentStore；不在 runtime 内直接碰磁盘，便于测试替身。
+   * 缺省时附件只保留在行里、不进模型输入（历史仍可读）。
+   */
+  attachmentReader?: AttachmentContentReader;
 }
 
 export class SessionRuntime {
-  private readonly emitters = new Map<string, Emitter<ConversationFrame>>();
+  /**
+   * 帧通道（帧构造、seq 推进、订阅分发）独立成类；runtime 只提供快照里的
+   * 控制面 / 用量 / 挂起交互——那是它拥有的状态。
+   */
+  private readonly frames: SessionFramePublisher;
   private readonly activeTurns = new Map<string, ActiveTurn>();
   /**
    * 挂起的权限交互与用量。interactionId 与 `pendingInteractions[].interactionId`
@@ -102,18 +115,56 @@ export class SessionRuntime {
    */
   private readonly state = new SessionStateStore();
   /**
-   * 会话级"已读文件"状态。
-   *
-   * 必须跨 turn 持有：第 1 轮 Read 过的文件，第 2 轮 Edit 仍应算"读过"。
-   * 按会话隔离 —— 另一个会话没有读过这个文件，不应继承编辑许可。
+   * 会话级"已读文件"状态：跨 turn 持有（第 1 轮 Read 过，第 2 轮 Edit 仍算
+   * "读过"）；按会话隔离，另一个会话不继承。
    */
   private readonly readFileStates = new Map<string, ReadFileStateMap>();
+  /**
+   * 输入队列（Host 内存权威，不落库）。生命周期与队列状态机都在
+   * `SessionInputQueue` 里；runtime 只提供"是否在跑 / 停止 / 开始一轮"。
+   */
+  private readonly inputQueue: SessionInputQueue;
   private readonly permissionBroker: PolicyPermissionBroker;
+  /** 挂起审批状态机（拆分原因见 session-permission-coordinator.ts 文件头）。 */
+  private readonly permissions: SessionPermissionCoordinator;
 
   constructor(private readonly deps: SessionRuntimeDeps) {
+    this.inputQueue = new SessionInputQueue({
+      isRunning: (sessionId) => this.activeTurns.has(sessionId),
+      cancel: (sessionId) => this.cancel(sessionId),
+      startTurn: (sessionId, text, attachments) => {
+        if (this.activeTurns.has(sessionId) || !this.hasSession(sessionId)) return;
+        void this.startTurn(sessionId, text, attachments).catch((error: unknown) => {
+          // 只有前置校验会在这里抛出（落行之后的失败由 startTurn 内部收尾）；
+          // 把文本放回队首，用户的输入意图不能因为一次配置错误消失。
+          console.error("[vela-host] queued turn failed", error);
+          this.inputQueue.restore(sessionId, text, attachments);
+        });
+      },
+      onChange: (sessionId) => {
+        this.frames.broadcastState(sessionId, { queue: this.inputQueue.stateFor(sessionId) });
+      },
+    });
+    this.frames = new SessionFramePublisher({
+      sessions: deps.sessions,
+      snapshotInput: (sessionId) => ({
+        control: this.controlFor(sessionId),
+        usage: this.state.usageFor(sessionId),
+        pendingInteractions: this.state.pendingInteractionsFor(sessionId),
+        inputRouting: this.inputRoutingFor(sessionId),
+        queue: this.inputQueue.stateFor(sessionId),
+      }),
+    });
+    this.permissions = new SessionPermissionCoordinator({
+      state: this.state,
+      frames: this.frames,
+      activeTurn: (sessionId) => this.activeTurns.get(sessionId),
+      applySessionRules: (sessionId, rules) =>
+        this.permissionBroker.applySessionRules(sessionId, rules),
+    });
     this.permissionBroker = new PolicyPermissionBroker(
       {
-        request: (request, signal) => this.requestPermission(request, signal),
+        request: (request, signal) => this.permissions.request(request, signal),
       },
       // 模式是会话状态而不是 broker 内部状态：每次裁决都读库里的当前值，
       // 用户在运行中切换模式也立即生效（与 ZCode 的 session mode 一致）。
@@ -123,44 +174,24 @@ export class SessionRuntime {
 
   /**
    * 订阅会话帧。返回退订函数（照 ZCode 的 `Event` 形制）。
-   *
-   * 第一个订阅者加入时会立即收到一帧全量 snapshot——客户端不必
-   * "先拉一次再订阅"，消除了两者之间的竞态窗口。
    */
   onDidEmitFrame(sessionId: string): Event<ConversationFrame> {
-    let emitter = this.emitters.get(sessionId);
-    if (!emitter) {
-      emitter = new Emitter<ConversationFrame>();
-      this.emitters.set(sessionId, emitter);
-    }
-    const target = emitter;
-    return (listener) => {
-      const disposable = target.event(listener);
-      // snapshot 在订阅**之后**投递：既要保证新订阅者立刻有数据，
-      // 也要保证它不会错过 snapshot 与首帧 delta 之间的任何一条。
-      const snapshot = this.buildSnapshot(sessionId);
-      if (snapshot) listener(snapshot);
-      return {
-        dispose: () => {
-          disposable.dispose();
-          if (target.listenerCount() === 0) {
-            this.emitters.delete(sessionId);
-          }
-        },
-      };
-    };
+    return this.frames.onDidEmitFrame(sessionId);
   }
 
   isRunning(sessionId: string): boolean {
     return this.activeTurns.has(sessionId);
   }
 
+  /** 会话是否仍存在。订阅前校验用：已删除的会话不能假装订阅成功。 */
+  hasSession(sessionId: string): boolean {
+    return this.deps.sessions.findById(sessionId) !== null;
+  }
+
   /**
-   * 发送前置校验。
-   *
-   * 必须在 `agent.send` 返回 ok **之前**同步执行：`send` 本身是 fire-and-forget
-   * （否则界面要等整轮结束才拿得到响应），但"模型没配 / 会话忙 / 项目不存在"
-   * 这类前置错误属于调用失败，必须让调用方立刻看到，否则用户点了发送毫无反应。
+   * 发送前置校验：必须在 `agent.send` 返回 ok **之前**同步执行。`send` 是
+   * fire-and-forget，"模型没配 / 会话忙 / 项目不存在"这类前置错误若不同步抛出，
+   * 会被吞成日志、用户点了发送毫无反应。
    */
   assertCanSend(sessionId: string): {
     session: NonNullable<ReturnType<SessionRepository["findById"]>>;
@@ -185,68 +216,105 @@ export class SessionRuntime {
   }
 
   /**
-   * 发送用户输入并启动一轮执行。
+   * 发送用户输入并启动一轮执行。立即写入用户行并返回，不等模型结束（否则慢模型下
+   * "点了发送没反应"）；进展全部走订阅推送。前置校验在 assertCanSend，这里重复
+   * 检查一次是防校验与调用之间被并发插入（TOCTOU）。
    *
-   * 立即写入用户行并返回，不等模型结束：界面必须马上显示用户说了什么，
-   * 否则在慢模型下会显得"点了发送没反应"。之后的进展全部通过订阅推送。
-   *
-   * 前置条件由 `assertCanSend` 负责；这里重复检查一次是为了防止
-   * 校验与调用之间被其他请求插入（并发下的 TOCTOU）。
+   * 方法名不用 `send`：这个类不负责传输，`send` 会与 RPC/Transport 的发送入口
+   * 同名混淆；它的职责是"开启一轮 turn"，`startTurn` 与调用链语义一致。
    */
-  async send(sessionId: string, text: string): Promise<void> {
+  async startTurn(
+    sessionId: string,
+    text: string,
+    attachments?: readonly ChatAttachmentRef[],
+  ): Promise<void> {
     const prepared = this.assertCanSend(sessionId);
     const { session, project, model, providerConfig } = prepared;
-
-    // 历史必须在写入本轮 userInput **之前**截取：`runTurn` 会自己追加
-    // 当前输入，先写行再读历史会让同一条用户消息出现两次。
-    const history = toChatHistory(this.deps.sessions.readRows(sessionId));
 
     const turnId = createId("evt");
     const abort = new AbortController();
 
     // 1) turn 边界行：ZCode 的 turnHeader 在 userInput 之前，state=running。
-    const header = this.appendRow(sessionId, turnId, {
+    const header = this.frames.appendRow(sessionId, turnId, {
       kind: "turnHeader",
       origin: "userInput",
       state: "running",
       startedAt: nowMs(),
     }) as ConversationRowOf<"turnHeader">;
 
-    // 2) 用户输入行：先落库再广播，保证"看到的"与"存下的"一致。
-    this.appendRow(sessionId, turnId, { kind: "userInput", text });
-
-    // 3) 自动标题（照 ZCode titleSource）：只覆盖 default，生成后置 generated。
-    let meta: SessionMetaState = { title: session.title, titleSource: session.titleSource };
-    if (session.titleSource === "default") {
-      const nextTitle = deriveTitle(text);
-      this.deps.sessions.setAutoTitle(sessionId, nextTitle);
-      meta = { title: nextTitle, titleSource: "generated" };
-    }
-
-    this.deps.sessions.setPhase(sessionId, "running", null);
-
-    const provider = this.deps.createProvider({
-      providerId: model.providerId,
-      modelId: model.modelId,
-      baseUrl: providerConfig.baseUrl,
-      apiKey: providerConfig.apiKey,
-      kind: providerConfig.kind,
-    });
-
     // 行投影独立于编排：runtime 只管事件，投影决定行怎么变。
     // 工具行缓存随投影 per-turn 持有，跨轮复用会让上一轮的行被本轮覆盖。
     const projection = new TurnProjection({
-      append: (partial) => this.appendRow(sessionId, turnId, partial),
-      update: (row, op) => this.updateRow(sessionId, row, op),
+      append: (partial) => this.frames.appendRow(sessionId, turnId, partial),
+      update: (row, op) => this.frames.updateRow(sessionId, row, op),
     });
-    this.activeTurns.set(sessionId, { abort, turnId, projection, stopping: false });
 
-    this.broadcastState(sessionId, { control: this.controlFor(sessionId), meta });
-
+    let meta: SessionMetaState = { title: session.title, titleSource: session.titleSource };
     let outcome: ConversationRowOf<"turnHeader">["state"] = "completedSuccess";
     let lastError: SessionErrorInfo | null = null;
 
+    // header 落库后的失败必须走 finally 收尾：抛错后 turnHeader 永远 running、
+    // activeTurns 未登记，界面无法停止。
     try {
+      this.deps.sessions.setPhase(sessionId, "running", null);
+
+      const provider = this.deps.createProvider({
+        providerId: model.providerId,
+        modelId: model.modelId,
+        baseUrl: providerConfig.baseUrl,
+        apiKey: providerConfig.apiKey,
+        kind: providerConfig.kind,
+      });
+
+      // 先登记 running 再进行异步水合：历史里的图片/文本附件需要读盘，是异步的。
+      // 若等水合完成才登记，队列续跑会出现"上一轮已结束、下一轮还没开始"的
+      // 空闲窗口（isRunning=false），UI 与等待方都会把它当成真正空闲；
+      // ZCode 的 turn 同样是先进入 running 再读历史。
+      this.activeTurns.set(sessionId, {
+        abort,
+        turnId,
+        projection,
+        stopping: false,
+        permissionWaitMs: 0,
+        permissionWaitStartedAt: null,
+      });
+
+      this.frames.broadcastState(sessionId, {
+        control: this.controlFor(sessionId),
+        meta,
+        inputRouting: this.inputRoutingFor(sessionId),
+      });
+
+      // 历史必须在写入本轮 userInput **之前**截取：`runTurn` 会自己追加
+      // 当前输入，先写行再读历史会让同一条用户消息出现两次。
+      const history = await toChatHistory(
+        this.deps.sessions.readRows(sessionId),
+        this.deps.attachmentReader,
+      );
+
+      // 本轮输入同上：图片附件进视觉输入，文本附件内联进 prompt 文本。
+      const userContent = await buildUserMessageContent(
+        text,
+        attachments,
+        this.deps.attachmentReader,
+      );
+
+      // 2) 用户输入行：先落库再广播，保证"看到的"与"存下的"一致。
+      //    附件只存引用元数据；文件本体已在 attachment.put 时落盘。
+      this.frames.appendRow(sessionId, turnId, {
+        kind: "userInput",
+        text,
+        ...(attachments && attachments.length > 0 ? { attachments: [...attachments] } : {}),
+      });
+
+      // 3) 自动标题（照 ZCode titleSource）：只覆盖 default，生成后置 generated。
+      //    纯附件消息没有文本可提炼，保留默认标题。
+      if (session.titleSource === "default" && text.trim().length > 0) {
+        const nextTitle = deriveTitle(text);
+        this.deps.sessions.setAutoTitle(sessionId, nextTitle);
+        meta = { title: nextTitle, titleSource: "generated" };
+      }
+
       await runTurn({
         sessionId,
         turnId,
@@ -254,6 +322,7 @@ export class SessionRuntime {
         systemPrompt: buildSystemPrompt(project.rootPath),
         history,
         userInput: text,
+        ...(typeof userContent === "string" ? {} : { userContent }),
         provider,
         tools: this.buildToolRegistry(),
         permissions: this.permissionBroker,
@@ -282,11 +351,29 @@ export class SessionRuntime {
         projection.settle("failed");
       }
     } finally {
-      this.finalizeTurn(sessionId, header.rowId, outcome, projection.currentUsage());
+      // 权限等待不属于执行工时（ZCode header.activeMs）：收尾时把仍在挂起的
+      // 等待也算进去，避免"等待授权 5 分钟"被显示成"已工作 5 分钟"。
+      const active = this.activeTurns.get(sessionId);
+      const permissionWaitMs =
+        active === undefined
+          ? 0
+          : active.permissionWaitMs +
+            (active.permissionWaitStartedAt === null
+              ? 0
+              : Math.max(0, nowMs() - active.permissionWaitStartedAt));
+      finalizeTurnRow({
+        sessions: this.deps.sessions,
+        frames: this.frames,
+        sessionId,
+        rowId: header.rowId,
+        state: outcome,
+        usage: projection.currentUsage(),
+        permissionWaitMs,
+      });
       this.activeTurns.delete(sessionId);
-      this.resolvePendingPermissions(sessionId, "deny");
+      this.permissions.resolveAll(sessionId, "deny");
       this.permissionBroker.forgetSession(sessionId);
-      this.recordUsage(sessionId, projection.currentUsage());
+      this.state.recordUsage(sessionId, projection.currentUsage());
       // 行终态用 turnHeader 的闭集（failed），会话阶段用 phase 的闭集（error）：
       // 两者是同一事实的两个投影，但不能共用枚举 —— 阶段里没有 "failed"，
       // 行的状态里没有 "error"。
@@ -295,11 +382,45 @@ export class SessionRuntime {
         outcome === "failed" ? "error" : outcome,
         lastError,
       );
-      this.broadcastState(sessionId, {
+      this.frames.broadcastState(sessionId, {
         control: this.controlFor(sessionId),
+        // 自动标题可能在准备阶段已写入：失败收尾也要带 meta，否则侧栏标题会滞后。
+        meta,
         usage: this.state.usageFor(sessionId),
+        inputRouting: this.inputRoutingFor(sessionId),
       });
+      // 队列续跑必须放在所有收尾之后：此时 activeTurns 已清空、phase 已落库，
+      // 下一轮 send 的 assertCanSend 看到的是干净的会话状态。
+      this.inputQueue.afterTurn(sessionId, outcome);
     }
+  }
+
+  /**
+   * 提交一条用户输入，按权威路由处理（ZCode `inputRouting`）：运行中入队
+   * （不写行、不报 session.busy），空闲立即开始；前置校验只在 startNow 同步抛出。
+   * `requestedDelivery` 是显式覆盖（修饰键发送只作用本次）：startNow 抢占、queue 强制入队。
+   */
+  submit(
+    sessionId: string,
+    text: string,
+    requestedDelivery?: RequestedDelivery,
+    attachments?: readonly ChatAttachmentRef[],
+  ): InputRouting["mode"] {
+    if (requestedDelivery === "startNow") {
+      // 运行中抢占不做前置校验（会话忙对抢占无意义）；空闲路径照常校验。
+      if (!this.activeTurns.has(sessionId)) this.assertCanSend(sessionId);
+      this.inputQueue.preemptWith(sessionId, text, attachments);
+      return "startNow";
+    }
+    if (requestedDelivery === "queue" || this.activeTurns.has(sessionId)) {
+      this.enqueue(sessionId, text, attachments);
+      return "enqueue";
+    }
+    this.assertCanSend(sessionId);
+    void this.startTurn(sessionId, text, attachments).catch((error: unknown) => {
+      console.error("[vela-host] turn failed", error);
+    });
+    return "startNow";
   }
 
   cancel(sessionId: string): void {
@@ -311,8 +432,52 @@ export class SessionRuntime {
     // 先进入 stopping 再 abort：UI 需要立刻看到"正在停止"，
     // 而不是等整轮收口后直接跳到终态。
     active.stopping = true;
-    this.broadcastState(sessionId, { control: this.controlFor(sessionId) });
+    this.frames.broadcastState(sessionId, { control: this.controlFor(sessionId) });
     active.abort.abort();
+  }
+
+  // ── 输入队列（ZCode queue 段；状态机在 SessionInputQueue）──────────────────
+
+  queueStateFor(sessionId: string): QueueState {
+    return this.inputQueue.stateFor(sessionId);
+  }
+
+  /**
+   * 运行中追加一条用户输入。
+   *
+   * 与 ZCode `inputRouting.mode=enqueue` 同义：输入进入 Host 内存队列，
+   * 当前 turn 正常结束后按序续跑。入队**不写行**——队列项还不是对话内容。
+   */
+  enqueue(
+    sessionId: string,
+    text: string,
+    attachments?: readonly ChatAttachmentRef[],
+  ): QueueItem {
+    if (!this.hasSession(sessionId)) throw new Error("session.not-found");
+    if (text.trim().length === 0 && (attachments?.length ?? 0) === 0) {
+      throw new Error("agent.empty-input");
+    }
+    return this.inputQueue.enqueue(sessionId, text, attachments);
+  }
+
+  removeQueued(sessionId: string, queueItemId: string): void {
+    this.inputQueue.remove(sessionId, queueItemId);
+  }
+
+  editQueued(sessionId: string, queueItemId: string, text: string): void {
+    this.inputQueue.edit(sessionId, queueItemId, text);
+  }
+
+  reorderQueued(sessionId: string, queueItemId: string, beforeQueueItemId: string | null): void {
+    this.inputQueue.reorder(sessionId, queueItemId, beforeQueueItemId);
+  }
+
+  sendQueuedNow(sessionId: string, queueItemId: string): void {
+    this.inputQueue.sendNow(sessionId, queueItemId);
+  }
+
+  setAutoDrain(sessionId: string, autoDrain: boolean): void {
+    this.inputQueue.setAutoDrain(sessionId, autoDrain);
   }
 
   /**
@@ -324,63 +489,34 @@ export class SessionRuntime {
   forgetSession(sessionId: string): void {
     this.cancel(sessionId);
     this.readFileStates.delete(sessionId);
-    for (const entry of this.state.pendingEntriesFor(sessionId)) {
-      this.state.deletePending(entry.interaction.interactionId);
-      entry.resolve("deny");
-    }
+    this.permissions.resolveAll(sessionId, "deny");
     this.state.deleteSession(sessionId);
-    const emitter = this.emitters.get(sessionId);
-    emitter?.dispose();
-    this.emitters.delete(sessionId);
+    this.inputQueue.forget(sessionId);
+    this.frames.forget(sessionId);
     this.permissionBroker.forgetSession(sessionId);
   }
 
-  /**
-   * 回应用户裁决。
-   *
-   * `sessionPermissionUpdates` 是"本会话始终允许"的协议表达（照 ZCode
-   * `sessionPermissionUpdates`）：裁决仍是 `allow`，额外规则由 broker 记住。
-   * 只有 allow 行为会生效 —— deny/ask 的会话规则属于策略层，当前没有消费方。
-   */
+  /** 回应用户裁决（会话校验与"始终允许"规则的处理在协调器里）。 */
   respondPermission(
     sessionId: string,
     interactionId: string,
     decision: PermissionDecision,
     sessionPermissionUpdates: readonly PermissionUpdate[] = [],
   ): void {
-    const pending = this.state.getPending(interactionId);
-    // 按会话校验：interactionId 全局唯一，但调用方仍必须证明它属于该会话，
-    // 避免一个窗口代答另一个会话的授权请求。
-    if (!pending || pending.sessionId !== sessionId) {
-      throw new Error("permission.not-found");
-    }
-
-    const allowRules = sessionPermissionUpdates.flatMap((update) =>
-      update.behavior === "allow" ? update.rules : [],
-    );
-    if (allowRules.length > 0) {
-      this.permissionBroker.applySessionRules(pending.sessionId, allowRules);
-    }
-    pending.resolve(decision);
+    this.permissions.respond(sessionId, interactionId, decision, sessionPermissionUpdates);
   }
 
   dispose(): void {
     for (const [, active] of this.activeTurns) active.abort.abort();
     this.activeTurns.clear();
-    for (const emitter of this.emitters.values()) emitter.dispose();
-    this.emitters.clear();
+    this.frames.dispose();
     this.readFileStates.clear();
+    this.inputQueue.clear();
     this.state.clear();
   }
 
-  // -------------------------------------------------------------------------
-
-  /**
-   * 组装本轮工具表：内置工具 + 当前已连接的 MCP 工具。
-   *
-   * MCP 工具的重名会在注册期抛错（配置错误应当显式失败），而单个服务器
-   * 断开时它的工具自然从清单里消失 —— 这正是"配置是权威来源"的表现。
-   */
+  /** 组装本轮工具表：内置 + MCP。MCP 重名注册期抛错（配置错误应显式失败）；单个
+   *  服务器断开时其工具自然消失——"配置是权威来源"的表现。 */
   private buildToolRegistry(): ToolRegistry {
     const registry = new ToolRegistry(defaultTools);
     if (this.deps.mcp) {
@@ -398,122 +534,17 @@ export class SessionRuntime {
     return state;
   }
 
-  private recordUsage(sessionId: string, turnUsage: TurnUsage): void {
-    this.state.recordUsage(sessionId, turnUsage);
-  }
-
-  private requestPermission(
-    request: RuntimePermissionRequest,
-    signal: AbortSignal,
-  ): Promise<PermissionDecision> {
-    return new Promise<PermissionDecision>((resolve) => {
-      const settle = (decision: PermissionDecision): void => {
-        this.state.deletePending(request.requestId);
-        signal.removeEventListener("abort", onAbort);
-        this.broadcastPendingInteractions(request.sessionId);
-        resolve(decision);
-      };
-      const onAbort = (): void => settle("deny");
-      signal.addEventListener("abort", onAbort, { once: true });
-
-      // 先投影行的等待态，再登记交互：用户看到"正在等待授权"与审批条出现
-      // 必须是同一时刻。对齐 ZCode `onPermissionRequested`：按 toolCallId
-      // 找到工具行并置 `pendingApproval`，授权结束后由 ToolCallStarted
-      // 推进到 running。
-      const active = this.activeTurns.get(request.sessionId);
-      active?.projection.markToolRowWaitingApproval(request.toolCallId);
-
-      const interaction: PendingInteraction = {
-        interactionId: request.requestId,
-        kind: "permission",
-        anchorRowId: active?.projection.toolRowId(request.toolCallId) ?? null,
-        createdAt: nowMs(),
-        payload: {
-          kind: "permission",
-          toolCallId: request.toolCallId,
-          toolName: request.toolName,
-          summary: request.reason,
-          detail: request.input,
-        },
-      };
-
-      this.state.addPending({
-        sessionId: request.sessionId,
-        interaction,
-        resolve: settle,
-      });
-      this.broadcastPendingInteractions(request.sessionId);
-    });
-  }
-
-  private broadcastPendingInteractions(sessionId: string): void {
-    this.broadcastState(sessionId, {
-      pendingInteractions: this.state.pendingInteractionsFor(sessionId),
-    });
-  }
-
   /**
-   * 会话被中止/删除时撤销全部挂起交互。
-   *
-   * 不撤销的话，UI 审批条会一直挂着、输入框一直禁用，用户完全不知道
-   * 轮次已经结束。撤销本身通过状态 patch 下发，不需要额外通知通道。
+   * 输入路由（ZCode `inputRouting`）：运行中提交只能入队；空闲立即开始。
+   * Vela 没有 steer/命令拦截，不会下发 guide / reject / choice。
    */
-  private resolvePendingPermissions(sessionId: string, decision: PermissionDecision): void {
-    for (const entry of this.state.pendingEntriesFor(sessionId)) {
-      this.state.deletePending(entry.interaction.interactionId);
-      entry.resolve(decision);
-    }
-  }
-
-  private appendRow(
-    sessionId: string,
-    turnId: string,
-    partial: NewRowPartial,
-  ): WireConversationRow {
-    const rowId = this.deps.sessions.allocateRowId(sessionId);
-    const row = {
-      rowId,
-      turnId,
-      createdAt: nowMs(),
-      ...partial,
-    } as WireConversationRow;
-    const seq = this.deps.sessions.appendRow(sessionId, row);
-    this.broadcast(sessionId, seq, [{ op: "row.appended", row }]);
-    return row;
-  }
-
-  private updateRow(sessionId: string, row: ConversationRow, op: DeltaOp): void {
-    // 只有 wire 行会被写回存储；unreadable 占位行只存在于消费端。
-    if (row.kind === "unreadable") return;
-    const seq = this.deps.sessions.replaceRow(sessionId, row);
-    this.broadcast(sessionId, seq, [op]);
-  }
-
-  private finalizeTurn(
-    sessionId: string,
-    rowId: number,
-    state: ConversationRowOf<"turnHeader">["state"],
-    usage: TurnUsage,
-  ): void {
-    const rows = this.deps.sessions.readRows(sessionId);
-    const header = rows.find((row) => row.rowId === rowId);
-    if (!header || header.kind !== "turnHeader") return;
-
-    const next: ConversationRowOf<"turnHeader"> = {
-      ...header,
-      state,
-      endedAt: nowMs(),
-      ...(usage.outputTokens !== null ? { outputTokens: usage.outputTokens } : {}),
-    };
-    this.updateRow(sessionId, next, { op: "row.upserted", row: next });
+  private inputRoutingFor(sessionId: string): InputRouting {
+    return this.activeTurns.has(sessionId) ? { mode: "enqueue" } : { mode: "startNow" };
   }
 
   /**
-   * 控制面快照。
-   *
-   * `phase` 来自持久化状态；`canStop` / `stopState` / `stopTargetKind`
-   * 来自运行中的 turn。`lastError` 每次从库里读 —— 它属于持久事实，
-   * 不是本进程的临时变量（Host 重启后界面仍要能解释上一个错误）。
+   * 控制面快照：`phase` 来自持久化状态；`canStop` / `stopState` 来自运行中的
+   * turn；`lastError` 每次从库里读（持久事实，Host 重启后仍要能解释上个错误）。
    */
   private controlFor(sessionId: string): SessionControl {
     const session = this.deps.sessions.findById(sessionId);
@@ -523,65 +554,6 @@ export class SessionRuntime {
       active: active === undefined ? undefined : { stopping: active.stopping },
       lastError: this.deps.sessions.readLastError(sessionId),
     });
-  }
-
-  private buildSnapshot(sessionId: string): ConversationFrame | null {
-    const session = this.deps.sessions.findById(sessionId);
-    if (!session) return null;
-
-    return buildSnapshotFrame({
-      session,
-      rows: this.deps.sessions.readRows(sessionId),
-      seq: this.deps.sessions.currentSeq(sessionId),
-      control: this.controlFor(sessionId),
-      usage: this.state.usageFor(sessionId),
-      pendingInteractions: this.state.pendingInteractionsFor(sessionId),
-    });
-  }
-
-  /**
-   * 广播状态补丁。
-   *
-   * 状态变化必须**推进 seq**：客户端只在 fromSeq === 本地 seq 时应用。
-   * 曾经复用 currentSeq，导致每个状态转换都被判成断档并整轮 resync。
-   *
-   * `revision` 与 seq 同源：Vela 只有一条帧流，没有 ZCode 那种"帧序号 +
-   * 状态版本"两条独立计数器，用一个单调序号同时表达两者不会产生歧义。
-   */
-  private broadcastState(sessionId: string, patch: StatePatch): void {
-    // 会话可能已被删除（删除后到达的收尾 patch）：不对不存在的会话推进序号。
-    if (!this.deps.sessions.findById(sessionId)) return;
-    this.deps.sessions.bumpSeq(sessionId);
-    const seq = this.deps.sessions.currentSeq(sessionId);
-    this.broadcast(sessionId, seq, [
-      { op: "state.updated", patch: { ...patch, revision: seq } },
-    ]);
-  }
-
-  /**
-   * 广播增量。
-   *
-   * 只有存在监听者时才构造并投递：`Emitter.listenerCount()` 为 0 时直接返回，
-   * 避免"没人看也在算帧"的浪费（与 ZCode 的 `Emitter` 懒语义一致）。
-   *
-   * 帧大小上限照 ZCode `PROTOCOL_V4_LIMITS.maxFrameBytes`：超限帧直接丢弃，
-   * 客户端靠 seq 断档 resync。绝不发送半截帧——那会让客户端解析失败，
-   * 进而停在一个更糟的状态。
-   */
-  private broadcast(sessionId: string, seq: number, deltas: DeltaOp[]): void {
-    const emitter = this.emitters.get(sessionId);
-    if (!emitter || emitter.listenerCount() === 0) return;
-
-    const frame: ConversationFrame = {
-      subscriptionId: sessionId,
-      fromSeq: seq - 1,
-      toSeq: seq,
-      payload: { kind: "deltas", deltas },
-    };
-    if (Buffer.byteLength(JSON.stringify(frame), "utf8") > PROTOCOL_LIMITS.maxFrameBytes) {
-      return;
-    }
-    emitter.fire(frame);
   }
 }
 

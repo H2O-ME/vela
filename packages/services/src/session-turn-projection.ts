@@ -63,6 +63,8 @@ export class TurnProjection implements AgentLoopEvents {
   private readonly toolRows = new Map<string, ConversationRowOf<"toolCall">>();
   private streamingText: AssistantTextRow | null = null;
   private streamingReasoning: ReasoningRow | null = null;
+  /** 思考开始时间：settle 时折算成 ReasoningRow.durationMs（ZCode 有该字段）。 */
+  private reasoningStartedAt: number | null = null;
   private usage: TurnUsage = { inputTokens: null, outputTokens: null };
 
   constructor(private readonly writer: TurnProjectionWriter) {}
@@ -85,10 +87,12 @@ export class TurnProjection implements AgentLoopEvents {
    */
   settle(outcome: "complete" | "interrupted" | "failed"): void {
     this.settleReasoning(outcome === "complete" ? "complete" : "interrupted");
-    if (this.streamingText === null) return;
-    const settled: AssistantTextRow = { ...this.streamingText, state: outcome };
-    this.streamingText = settled;
-    this.writer.update(settled, { op: "row.upserted", row: settled });
+    this.settleText(outcome);
+    // 收口不变量照 ZCode `closeOpenToolRows`：turn 结束时仍在
+    // inputStreaming/pendingApproval/running 的工具行必须有终态。
+    // 漏掉这一步时，provider 在 toolCall.start 之后断流（无 scheduled / result / error）
+    // 会留下永久"准备中"的行，重连或冷快照后 UI 仍把它当成正在执行。
+    this.settleOpenToolRows(outcome);
   }
 
   /**
@@ -97,10 +101,15 @@ export class TurnProjection implements AgentLoopEvents {
    * 由权限请求驱动（ZCode `onPermissionRequested` 同形），不是工具执行事件：
    * 授权等待属于交互，不属于执行。找不到行时静默返回。
    */
-  markToolRowWaitingApproval(toolCallId: string): void {
+  markToolRowWaitingApproval(toolCallId: string, interactionId: string): void {
     const existing = this.toolRows.get(toolCallId);
     if (!existing) return;
-    const next: ConversationRowOf<"toolCall"> = { ...existing, status: "pendingApproval" };
+    const next: ConversationRowOf<"toolCall"> = {
+      ...existing,
+      status: "pendingApproval",
+      // 与 pendingInteractions 双向关联；审批结束/工具开跑后清空。
+      approvalInteractionId: interactionId,
+    };
     this.toolRows.set(toolCallId, next);
     this.writer.update(next, { op: "row.upserted", row: next });
   }
@@ -129,6 +138,7 @@ export class TurnProjection implements AgentLoopEvents {
 
   onReasoningDelta(text: string): void {
     if (this.streamingReasoning === null) {
+      this.reasoningStartedAt = nowMs();
       this.streamingReasoning = this.writer.append({
         kind: "reasoning",
         text,
@@ -194,6 +204,7 @@ export class TurnProjection implements AgentLoopEvents {
       ...existing,
       toolName: event.toolName,
       input: event.input,
+      approvalInteractionId: undefined,
     };
     this.toolRows.set(event.toolCallId, next);
     this.writer.update(next, { op: "row.upserted", row: next });
@@ -206,6 +217,7 @@ export class TurnProjection implements AgentLoopEvents {
       ...existing,
       status: "running",
       startedAt: event.startedAt,
+      approvalInteractionId: undefined,
     };
     this.toolRows.set(event.toolCallId, next);
     this.writer.update(next, { op: "row.upserted", row: next });
@@ -224,6 +236,7 @@ export class TurnProjection implements AgentLoopEvents {
       ...existing,
       status: event.result.success ? "success" : "error",
       output: { text: event.result.content },
+      approvalInteractionId: undefined,
       error: event.result.success
         ? undefined
         : {
@@ -256,6 +269,7 @@ export class TurnProjection implements AgentLoopEvents {
       ...existing,
       status: cancelled ? "cancelled" : "error",
       error,
+      approvalInteractionId: undefined,
       endedAt: nowMs(),
     };
     this.toolRows.set(event.toolCallId, next);
@@ -263,23 +277,87 @@ export class TurnProjection implements AgentLoopEvents {
   }
 
   onUsage(usage: TurnUsage): void {
-    this.usage = usage;
+    // ZCode v4 `product-projection.ts` 的 turn usage 是**累计值**：一个 turn
+    // 可以包含多次 runModelRound（每次工具后继续），每个 streamText 各发一次
+    // usage；覆盖式赋值会让带工具的执行只统计最后一轮，turnHeader.outputTokens
+    // 与会话累计都系统性偏低。null 表示该轮未上报，不能把已有累计清零。
+    const add = (left: number | null, right: number | null): number | null => {
+      if (left === null) return right;
+      if (right === null) return left;
+      return left + right;
+    };
+    this.usage = {
+      inputTokens: add(this.usage.inputTokens, usage.inputTokens),
+      outputTokens: add(this.usage.outputTokens, usage.outputTokens),
+    };
   }
 
   // -------------------------------------------------------------------------
 
+  /**
+   * turn 结束时收口仍在进行中的工具行。
+   *
+   * ZCode v4 `closeOpenToolRows`：turn 终态必须给所有 foreground 未终态
+   * tool row 一个终态；用户停止 → cancelled（清 error），失败/正常结束但
+   * 行仍开着 → error(`fault.runtime.toolLifecycleIncomplete`)。
+   * provider 在 `toolCall.start` 之后断流时不会再发 result/error，没有这一步
+   * 行会永远停在 inputStreaming，冷快照恢复后 UI 仍显示"准备中"。
+   */
+  private settleOpenToolRows(outcome: "complete" | "interrupted" | "failed"): void {
+    const status: "cancelled" | "error" = outcome === "interrupted" ? "cancelled" : "error";
+    const endedAt = nowMs();
+    for (const [toolCallId, row] of this.toolRows) {
+      if (!isOpenToolStatus(row.status)) continue;
+      const next: ConversationRowOf<"toolCall"> = {
+        ...row,
+        status,
+        endedAt,
+        approvalInteractionId: undefined,
+        ...(status === "error"
+          ? {
+              error: {
+                code: "fault.runtime.toolLifecycleIncomplete",
+                message: "Tool call ended without a terminal event.",
+              },
+            }
+          : { error: undefined }),
+      };
+      this.toolRows.set(toolCallId, next);
+      this.writer.update(next, { op: "row.upserted", row: next });
+    }
+  }
+
   private settleText(state: AssistantTextRow["state"]): void {
     if (this.streamingText === null || this.streamingText.state !== "streaming") return;
     const settled: AssistantTextRow = { ...this.streamingText, state };
-    this.streamingText = settled;
+    // 结算后必须清空：下一段模型 response（工具执行完继续说话）必须新开一行。
+    // 旧实现保留 settled 引用，后续 delta 会 append 进已完成的旧行，把
+    // "工具前 / 工具后"两段正文合并成一行，破坏 rowId 与 turn 的顺序语义。
+    this.streamingText = null;
     this.writer.update(settled, { op: "row.upserted", row: settled });
   }
 
   private settleReasoning(state: ReasoningRow["state"]): void {
     if (this.streamingReasoning === null) return;
     if (this.streamingReasoning.state !== "streaming") return;
-    const settled: ReasoningRow = { ...this.streamingReasoning, state };
-    this.streamingReasoning = settled;
+    // 思考耗时只在结算时写一次：ZCode ReasoningRow 的 durationMs 是完成事实，
+    // 不是每秒变化的展示状态。首包时间在 onReasoningDelta 里记录。
+    const durationMs =
+      this.reasoningStartedAt === null
+        ? undefined
+        : Math.max(0, nowMs() - this.reasoningStartedAt);
+    const settled: ReasoningRow = {
+      ...this.streamingReasoning,
+      state,
+      ...(durationMs === undefined ? {} : { durationMs }),
+    };
+    this.streamingReasoning = null;
+    this.reasoningStartedAt = null;
     this.writer.update(settled, { op: "row.upserted", row: settled });
   }
+}
+
+/** 与 ZCode `isOpenForegroundToolRow` 同口径：这些状态必须在 turn 结束时收口。 */
+function isOpenToolStatus(status: ConversationRowOf<"toolCall">["status"]): boolean {
+  return status === "inputStreaming" || status === "pendingApproval" || status === "running";
 }

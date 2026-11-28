@@ -40,11 +40,14 @@ export class ChannelServer<TContext = string> implements IChannelServer<TContext
   private readonly subscriptions = new Map<string, IDisposable>();
   /** 频道尚未注册时挂起的调用，按频道名分组；注册后回放。 */
   private readonly deferred = new Map<string, Array<DeferredRequest<TContext>>>();
+  /** peer 关闭时自动释放订阅；否则断线的窗口会一直在 Host 侧保留事件监听。 */
+  private readonly peerCloseSubscription: IDisposable;
   private disposed = false;
 
   constructor(peer: RpcPeer, ctx: TContext) {
     this.peer = peer;
     this.ctx = ctx;
+    this.peerCloseSubscription = peer.onDidClose(() => this.dispose());
 
     this.peer.register(RpcVerbs.Call, async (params, signal) =>
       this.handleCall(params as CallRequest, signal),
@@ -74,6 +77,7 @@ export class ChannelServer<TContext = string> implements IChannelServer<TContext
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.peerCloseSubscription.dispose();
     for (const subscription of this.subscriptions.values()) {
       subscription.dispose();
     }

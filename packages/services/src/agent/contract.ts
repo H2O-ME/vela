@@ -1,5 +1,11 @@
 import { ServiceChannels } from "@vela/shared";
-import type { ConversationFrame, PermissionDecision, PermissionUpdate } from "@vela/shared";
+import type {
+  ChatAttachmentRef,
+  ConversationFrame,
+  PermissionDecision,
+  PermissionUpdate,
+  RequestedDelivery,
+} from "@vela/shared";
 import type { Event } from "@vela/rpc";
 import { createServiceDescriptor } from "../descriptors.js";
 
@@ -39,9 +45,40 @@ export interface IAgentService {
    * 立即返回（fire-and-forget）：界面必须马上显示用户说了什么，
    * 而不是等整轮执行结束。但**前置校验同步失败**必须抛出，
    * 否则"模型未配置"这类错误会被吞成日志。
+   *
+   * 运行中提交不会报错：Host 按 `inputRouting` 入队（ZCode 同义），
+   * turn 结束后自动续跑。客户端不必先判断 `control.canStop`。
+   *
+   * `requestedDelivery` 是显式覆盖（ZCode `sendText.requestedDelivery`，
+   * Desktop Ctrl/Cmd+Enter 只覆盖本次提交）：`startNow` 抢占当前 turn
+   * 立即发送（队列保留），`queue` 强制入队；缺省按权威路由。
    */
-  send(input: { sessionId: string; text: string }): Promise<{ ok: true }>;
+  send(input: {
+    sessionId: string;
+    text: string;
+    requestedDelivery?: RequestedDelivery;
+    /** 已由 attachment.put 落盘的附件引用（图片 / 文本文件）。 */
+    attachments?: ChatAttachmentRef[];
+  }): Promise<{ ok: true }>;
   cancel(input: { sessionId: string }): Promise<{ ok: true }>;
+  /** 删除一条队列项（ZCode `deleteQueueItem`）。 */
+  removeQueued(input: { sessionId: string; queueItemId: string }): Promise<{ ok: true }>;
+  /** 原地替换队列项文本（ZCode `editQueueItem`；单窗口无编辑锁）。 */
+  editQueued(input: {
+    sessionId: string;
+    queueItemId: string;
+    text: string;
+  }): Promise<{ ok: true }>;
+  /** 重排队列项（ZCode `reorderQueueItem`：插到 beforeQueueItemId 之前，null=队尾）。 */
+  reorderQueued(input: {
+    sessionId: string;
+    queueItemId: string;
+    beforeQueueItemId: string | null;
+  }): Promise<{ ok: true }>;
+  /** 立即发送队列项（ZCode `sendQueuedNow`：停止当前 turn 并消费该项）。 */
+  sendQueuedNow(input: { sessionId: string; queueItemId: string }): Promise<{ ok: true }>;
+  /** 恢复 / 暂停自动续跑（ZCode `setAutoDrain`）。idle 时恢复会立即消费队首。 */
+  setAutoDrain(input: { sessionId: string; autoDrain: boolean }): Promise<{ ok: true }>;
   respondPermission(input: {
     sessionId: string;
     /**

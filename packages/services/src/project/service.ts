@@ -1,4 +1,5 @@
-import type { Project } from "@vela/shared";
+import type { Event } from "@vela/rpc";
+import type { Project, ProjectChange } from "@vela/shared";
 import type { IProjectService } from "#src/project/contract.js";
 import type { ProjectRepository } from "#src/project-repository.js";
 
@@ -29,6 +30,10 @@ export class ProjectService implements IProjectService {
     pinned?: boolean;
   }): Promise<Project> {
     return this.projects.update(input.projectId, input);
+  }
+
+  onDynamicProjectChanged(): Event<ProjectChange> {
+    return (listener) => this.projects.onDidChange(listener);
   }
 
   async remove(input: { projectId: string }): Promise<{ ok: true }> {

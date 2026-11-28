@@ -20,6 +20,64 @@ export const settingsSelectClass = cn(
   "appearance-none pr-8",
 );
 
+/**
+ * 设置卡片与设置行。
+ *
+ * 结构照 ZCode `settings/SettingsPageParts.tsx` 的 `SettingsGroupCard` /
+ * `SettingsRow`：卡片只负责圆角、边框与裁切，行之间用上边框分隔；
+ * 每行是「标签 + 说明」左列、「控件」右列（192px），需要整行输入时
+ * 通过 `detail` 放到下方。常规与外观分区共用这一套，避免各写一份
+ * 间距和字号。
+ */
+export function SettingsGroupCard({ children }: { children: ReactNode }) {
+  return (
+    <div className="overflow-hidden rounded-xl border border-[var(--color-border)] bg-[var(--color-card)]">
+      {children}
+    </div>
+  );
+}
+
+export function SettingsRow({
+  label,
+  description,
+  control,
+  detail,
+  controlLayout = "default",
+}: {
+  label: string;
+  description?: string;
+  control: ReactNode;
+  detail?: ReactNode;
+  /** wide 给 260px 级下拉框留位置；默认列宽对齐 ZCode 的 192px。 */
+  controlLayout?: "default" | "wide";
+}) {
+  return (
+    <div className="border-t border-[var(--color-border)] px-4 py-3 first:border-t-0">
+      <div
+        className={cn(
+          "grid grid-cols-1 items-center gap-4",
+          controlLayout === "wide"
+            ? "sm:grid-cols-[minmax(0,1fr)_280px]"
+            : "sm:grid-cols-[minmax(0,1fr)_192px]",
+        )}
+      >
+        <div className="min-w-0">
+          <div className="text-ui-base font-medium text-[var(--color-foreground)]">{label}</div>
+          {description ? (
+            <div className="mt-1 text-ui-base leading-6 text-[var(--color-foreground-subtle)]">
+              {description}
+            </div>
+          ) : null}
+        </div>
+        <div className="flex w-full min-w-0 flex-nowrap items-center justify-end gap-2">
+          {control}
+        </div>
+      </div>
+      {detail ? <div className="mt-3">{detail}</div> : null}
+    </div>
+  );
+}
+
 export function Field({
   label,
   htmlFor,
