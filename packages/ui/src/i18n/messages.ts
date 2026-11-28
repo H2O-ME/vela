@@ -231,6 +231,33 @@ export const messages = {
   "chat.table.previewTitle": "表格预览",
   "chat.table.previewDescription": "按 Esc 或点击遮罩关闭",
   "chat.table.close": "关闭",
+  // 轮尾文件变更卡与撤销（文案照 ZCode chat.changeSummary.*）。
+  "chat.changeSummary.filesChanged.one": "{count} 个文件已更改",
+  "chat.changeSummary.filesChanged.other": "{count} 个文件已更改",
+  "chat.changeSummary.expand": "展开已更改文件",
+  "chat.changeSummary.collapse": "收起已更改文件",
+  "chat.changeSummary.diffUnavailable": "暂时无法预览这份 Diff。",
+  "chat.changeSummary.rewind": "撤销",
+  "chat.changeSummary.rewindLocked":
+    "会话正在运行或有待处理的请求，完成后可撤销",
+  "chat.changeSummary.reverted": "已撤销",
+  "chat.changeSummary.rewindDialog.title": "撤销文件改动",
+  "chat.changeSummary.rewindDialog.description":
+    "撤销前会重新检查当前文件内容；如果文件已被其他进程改过，本次不会写入任何文件。",
+  "chat.changeSummary.rewindDialog.loading": "正在检查可撤销文件…",
+  "chat.changeSummary.rewindDialog.safeTitle": "可安全撤销 {count}",
+  "chat.changeSummary.rewindDialog.unsafeTitle": "不能安全撤销 {count}",
+  "chat.changeSummary.rewindDialog.noSafeFiles": "没有可安全撤销的文件。",
+  "chat.changeSummary.rewindDialog.noUnsafeFiles": "没有发现不安全文件。",
+  "chat.changeSummary.rewindDialog.noPreview": "暂时没有预检结果。",
+  "chat.changeSummary.rewindDialog.confirm": "撤销文件",
+  "chat.changeSummary.rewindDialog.cannotApply":
+    "存在不能安全撤销的文件，未写入任何文件。",
+  "chat.changeSummary.rewindDialog.error": "文件撤销请求失败，请稍后再试。",
+  "chat.changeSummary.rewindDialog.reason.externalModified":
+    "当前文件已被外部修改",
+  "chat.changeSummary.rewindDialog.reason.fileMissing":
+    "当前文件不存在或无法读取",
   // 文案照 ZCode `i18n/locales/zh-CN.ts` 的 chat.history.loadOlderMessages。
   "chat.history.loadOlderMessages": "加载更早消息",
   "chat.history.loadingOlderMessages": "正在加载更早消息...",

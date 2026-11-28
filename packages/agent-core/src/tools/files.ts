@@ -1,9 +1,19 @@
-import { readFile, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { dirname } from "node:path";
 import type { AgentTool } from "../tool.js";
 import { resolveInsideWorkspace, toDisplayPath } from "./path.js";
-import { errorResult, optionalInteger, parseArgs, requireString } from "./input.js";
+import {
+  errorResult,
+  optionalInteger,
+  parseArgs,
+  requireString,
+} from "./input.js";
 import { listFilesTool, searchFilesTool } from "./search.js";
-import { checkFileFreshness, createReadStateEntry, setReadState } from "../read-state.js";
+import {
+  checkFileFreshness,
+  createReadStateEntry,
+  setReadState,
+} from "../read-state.js";
 
 /**
  * 文件读写工具：Read / Write / Edit。
@@ -35,7 +45,8 @@ export const readFileTool: AgentTool = {
     properties: {
       file_path: {
         type: "string",
-        description: "Path to the file, absolute or relative to the workspace root",
+        description:
+          "Path to the file, absolute or relative to the workspace root",
       },
       offset: {
         type: "integer",
@@ -67,7 +78,11 @@ export const readFileTool: AgentTool = {
 
     const requestedOffset = optionalInteger(input, "offset") ?? 0;
     const limit = optionalInteger(input, "limit") ?? DEFAULT_READ_LINES;
-    if (stats.size > MAX_READ_BYTES && input.offset === undefined && input.limit === undefined) {
+    if (
+      stats.size > MAX_READ_BYTES &&
+      input.offset === undefined &&
+      input.limit === undefined
+    ) {
       // 照 ZCode：整文件过大时引导分页，而不是直接拒绝整个读取。
       return errorResult(
         "File content exceeds the maximum allowed size. Use offset and limit to read specific portions.",
@@ -91,7 +106,9 @@ export const readFileTool: AgentTool = {
           isPartialView: false,
         }),
       );
-      return { text: "<system-reminder>Warning: the file exists but the contents are empty.</system-reminder>" };
+      return {
+        text: "<system-reminder>Warning: the file exists but the contents are empty.</system-reminder>",
+      };
     }
 
     // 行号格式照 ZCode `addReadLineNumbers`：`${lineNumber}\t${line}`。
@@ -129,7 +146,8 @@ export const readFileTool: AgentTool = {
 
 export const writeFileTool: AgentTool = {
   name: "Write",
-  description: "Create or overwrite a file in the workspace with the given content.",
+  description:
+    "Create or overwrite a file in the workspace with the given content.",
   sideEffect: "write",
   needsApproval: true,
   inputSchema: {
@@ -137,7 +155,8 @@ export const writeFileTool: AgentTool = {
     properties: {
       file_path: {
         type: "string",
-        description: "Path to the file, absolute or relative to the workspace root",
+        description:
+          "Path to the file, absolute or relative to the workspace root",
       },
       content: { type: "string", description: "Full content to write" },
     },
@@ -154,6 +173,10 @@ export const writeFileTool: AgentTool = {
     const content = requireString(input, "content", true);
 
     const existing = await stat(absolute).catch(() => null);
+    // 覆盖写入要先留一份旧内容，否则这一轮无法撤销。读不出来（二进制/权限）
+    // 时不伪造 checkpoint：把"未知旧内容"当成 null 会让撤销误删已有文件。
+    let before: string | null = null;
+    let checkpointable = existing === null;
     if (existing !== null) {
       // 已存在的文件必须先完整读过：否则模型可能用几分钟前的认知覆盖
       // 用户或 linter 刚刚做过的修改（ZCode 同款 read-before-write 约束）。
@@ -162,8 +185,17 @@ export const writeFileTool: AgentTool = {
         sizeBytes: existing.size,
       });
       if (!freshness.ok) return errorResult(freshness.message);
+      try {
+        before = await readFile(absolute, "utf8");
+        checkpointable = true;
+      } catch {
+        checkpointable = false;
+      }
     }
 
+    // 新建文件允许带目录：模型经常直接写 `src/foo/bar.ts`，
+    // 父目录不存在时失败会迫使其额外调用一次 shell（ZCode Write 同样自动建目录）。
+    if (existing === null) await mkdir(dirname(absolute), { recursive: true });
     await writeFile(absolute, content, "utf8");
     const written = await stat(absolute);
     setReadState(
@@ -177,6 +209,13 @@ export const writeFileTool: AgentTool = {
     );
 
     const display = toDisplayPath(context.rootPath, absolute);
+    if (checkpointable) {
+      context.recordFileChange?.({
+        relativePath: display,
+        before,
+        after: content,
+      });
+    }
     const bytes = Buffer.byteLength(content, "utf8");
     return {
       text: JSON.stringify({
@@ -202,7 +241,8 @@ export const editFileTool: AgentTool = {
       new_string: { type: "string", description: "Replacement text" },
       replace_all: {
         type: "boolean",
-        description: "Replace every occurrence instead of requiring a unique match",
+        description:
+          "Replace every occurrence instead of requiring a unique match",
       },
     },
     required: ["file_path", "old_string", "new_string"],
@@ -253,9 +293,16 @@ export const editFileTool: AgentTool = {
       }),
     );
 
+    const display = toDisplayPath(context.rootPath, absolute);
+    context.recordFileChange?.({
+      relativePath: display,
+      before: original,
+      after: updated,
+    });
+
     return {
       text: JSON.stringify({
-        filePath: toDisplayPath(context.rootPath, absolute),
+        filePath: display,
         replacements: replaceAll ? occurrences : 1,
       }),
     };

@@ -7,9 +7,13 @@ import type {
   ToolCallPart,
 } from "./provider.js";
 import type { PermissionBroker } from "./permission.js";
-import type { ToolRegistry } from "./tool.js";
+import type { ToolContext, ToolRegistry } from "./tool.js";
 import type { ReadFileStateMap } from "./read-state.js";
-import { dispatchToolCall, encodeOutcome, type ToolOutcome } from "./execute-tool.js";
+import {
+  dispatchToolCall,
+  encodeOutcome,
+  type ToolOutcome,
+} from "./execute-tool.js";
 
 /**
  * Agent 主循环。
@@ -55,7 +59,12 @@ import { dispatchToolCall, encodeOutcome, type ToolOutcome } from "./execute-too
  * - 每一步都检查 abort，保证 UI 的"停止"能立即生效，而不是等当前网络请求超时。
  */
 
-export type FinishReason = "stop" | "toolUse" | "length" | "error" | "content-filter";
+export type FinishReason =
+  | "stop"
+  | "toolUse"
+  | "length"
+  | "error"
+  | "content-filter";
 
 export interface ToolCallScheduledEvent {
   toolCallId: string;
@@ -103,7 +112,10 @@ export interface AgentLoopEvents {
   /** 执行本身失败（ZCode `ToolCallError`）；中止走 cancelled 语义。 */
   onToolCallError(event: ToolCallErrorEvent): void;
 
-  onUsage(usage: { inputTokens: number | null; outputTokens: number | null }): void;
+  onUsage(usage: {
+    inputTokens: number | null;
+    outputTokens: number | null;
+  }): void;
 }
 
 export interface RunTurnInput {
@@ -131,6 +143,8 @@ export interface RunTurnInput {
    * 不传时本轮使用临时 map（只保证 turn 内 Read→Edit 生效）。
    */
   readFileState?: ReadFileStateMap;
+  /** 本轮文件写入 checkpoint 上报；runtime 用它汇总轮尾文件变更与撤销数据。 */
+  recordFileChange?: ToolContext["recordFileChange"];
   /** 单轮内最多允许的模型往返次数。**默认不设上限**（ZCode 的 turn loop 是 while(true)）。 */
   maxSteps?: number;
 }
@@ -154,7 +168,9 @@ export async function runTurn(input: RunTurnInput): Promise<void> {
     {
       role: "user",
       content:
-        input.userContent && input.userContent.length > 0 ? input.userContent : input.userInput,
+        input.userContent && input.userContent.length > 0
+          ? input.userContent
+          : input.userInput,
     },
   ];
   const readFileState = input.readFileState ?? new Map();
@@ -239,6 +255,9 @@ async function executeToolCall(
       permissions: input.permissions,
       signal: input.signal,
       readFileState,
+      ...(input.recordFileChange
+        ? { recordFileChange: input.recordFileChange }
+        : {}),
       onBeforeInvoke: reportStart,
     });
 
@@ -284,7 +303,11 @@ async function executeToolCall(
       // 而不是 error —— 否则用户点了"停止"，界面却显示一条红色失败。
       input.events.onToolCallError({
         toolCallId: call.toolCallId,
-        error: { type: "ToolCancelled", message: "Tool cancelled", code: TOOL_CANCELLED_CODE },
+        error: {
+          type: "ToolCancelled",
+          message: "Tool cancelled",
+          code: TOOL_CANCELLED_CODE,
+        },
       });
     } else {
       input.events.onToolCallError({
@@ -305,7 +328,10 @@ interface ModelRound {
   finishReason: FinishReason;
 }
 
-async function runModelRound(messages: ChatMessage[], input: RunTurnInput): Promise<ModelRound> {
+async function runModelRound(
+  messages: ChatMessage[],
+  input: RunTurnInput,
+): Promise<ModelRound> {
   const assistantText: string[] = [];
   const toolCalls = new Map<string, ToolCallPart>();
   const finishReason: FinishReason = "stop";
@@ -350,7 +376,10 @@ async function runModelRound(messages: ChatMessage[], input: RunTurnInput): Prom
       case "toolCall.delta": {
         const part = toolCalls.get(event.toolCallId);
         if (part) part.inputText += event.inputTextDelta;
-        inputTexts.set(event.toolCallId, (inputTexts.get(event.toolCallId) ?? "") + event.inputTextDelta);
+        inputTexts.set(
+          event.toolCallId,
+          (inputTexts.get(event.toolCallId) ?? "") + event.inputTextDelta,
+        );
         input.events.onToolInputDelta({
           toolCallId: event.toolCallId,
           delta: event.inputTextDelta,
@@ -387,7 +416,10 @@ async function runModelRound(messages: ChatMessage[], input: RunTurnInput): Prom
     input.events.onToolCallScheduled({
       toolCallId: call.toolCallId,
       toolName: call.toolName,
-      input: finalInput !== undefined ? finalInput : safeParseInput(inputTexts.get(call.toolCallId) ?? ""),
+      input:
+        finalInput !== undefined
+          ? finalInput
+          : safeParseInput(inputTexts.get(call.toolCallId) ?? ""),
     });
   }
 

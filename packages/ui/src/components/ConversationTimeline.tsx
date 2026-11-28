@@ -6,7 +6,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { ArrowDown, ChevronRight, LoaderCircle } from "lucide-react";
+import { ArrowDown, LoaderCircle } from "lucide-react";
 import type {
   ConversationRow,
   ConversationRowOf,
@@ -15,7 +15,6 @@ import type {
 import { cn } from "../lib/cn.js";
 import { CONVERSATION_CONTENT_WIDTH_CLASS_NAME } from "../lib/conversationLayout.js";
 import { useStickToBottom } from "../lib/useStickToBottom.js";
-import { formatWorkDuration } from "../lib/workDuration.js";
 import { t } from "../i18n/messages.js";
 import {
   AssistantTextActions,
@@ -27,6 +26,11 @@ import {
 import { CollapsiblePanel } from "./ui/collapsible.js";
 import { Button } from "./ui/button.js";
 import { ConversationTurnNavigator } from "./ConversationTurnNavigator.js";
+import { ConversationFileSummary } from "./ConversationFileSummary.js";
+import {
+  TurnHistoryStatus,
+  WorkingIndicator,
+} from "./ConversationTurnStatus.js";
 
 /**
  * 会话时间线。
@@ -232,6 +236,7 @@ export function ConversationTimeline({
               <TurnSection
                 key={turn.key}
                 turn={turn}
+                sessionId={sessionId}
                 showWorking={showWorking && index === turns.length - 1}
               />
             ))}
@@ -297,9 +302,11 @@ function groupIntoTurns(rows: ConversationRow[]): TurnGroup[] {
 
 function TurnSection({
   turn,
+  sessionId,
   showWorking,
 }: {
   turn: TurnGroup;
+  sessionId: string | null;
   showWorking: boolean;
 }) {
   const header = turn.header;
@@ -398,6 +405,14 @@ function TurnSection({
               ) : null}
             </div>
           ) : null}
+          {/* 轮尾文件变更卡（ZCode ConversationFileSummaryPanel 挂载位置：
+              轮内容之后、工作指示之前）。运行中 header 还没有汇总值，
+              这里只在终态出现。 */}
+          {!running && header?.fileChanges && sessionId ? (
+            <div className="mt-5">
+              <ConversationFileSummary sessionId={sessionId} header={header} />
+            </div>
+          ) : null}
           {showIndicator ? (
             <div
               className={cn(
@@ -415,106 +430,6 @@ function TurnSection({
       ) : null}
     </section>
   );
-}
-
-/** 轮尾工作指示：ZCode `ChatLoading` 的文案与计时口径。 */
-function WorkingIndicator({ startedAt }: { startedAt: number | null }) {
-  const [elapsedMs, setElapsedMs] = useState(0);
-
-  useEffect(() => {
-    if (startedAt === null) return;
-    const tick = () => setElapsedMs(Math.max(0, Date.now() - startedAt));
-    tick();
-    const timer = window.setInterval(tick, 1000);
-    return () => window.clearInterval(timer);
-  }, [startedAt]);
-
-  return (
-    <div
-      role="status"
-      className="inline-flex w-fit animate-in items-center gap-2 text-ui-base text-[var(--color-foreground-subtle)] fade-in-0 duration-200 motion-reduce:animate-none"
-    >
-      <LoaderCircle
-        className="size-4 shrink-0 animate-spin"
-        strokeWidth={2}
-        aria-hidden="true"
-      />
-      <span className="animated-gradient-text">
-        {t("chat.loading.working")}
-      </span>
-      {startedAt !== null ? (
-        <span className="font-mono text-ui-caption text-[var(--color-foreground-subtlest)] tabular-nums">
-          {formatWorkDuration(elapsedMs)}
-        </span>
-      ) : null}
-    </div>
-  );
-}
-
-/** 轮状态行：对齐 ZCode `AssistantHistoryStatus` 的左对齐文案 + 底部分隔线。 */
-function TurnHistoryStatus({
-  header,
-  open,
-  collapsible,
-  onToggle,
-}: {
-  header: TurnHeaderRow;
-  open: boolean;
-  collapsible: boolean;
-  onToggle: () => void;
-}) {
-  const label = workStatusLabel(header);
-  const content = (
-    <>
-      <span className="truncate">{label}</span>
-      {collapsible ? (
-        <ChevronRight
-          aria-hidden="true"
-          className={cn(
-            "size-4 shrink-0 text-[var(--color-foreground-subtlest)] opacity-70 transition-transform duration-200",
-            open ? "rotate-90" : "rotate-0",
-          )}
-          strokeWidth={2}
-        />
-      ) : null}
-    </>
-  );
-
-  return (
-    <div className="flex w-full flex-wrap items-center justify-between gap-2 border-b border-[var(--color-border)]/50 pb-2">
-      {collapsible ? (
-        <button
-          type="button"
-          aria-expanded={open}
-          onClick={onToggle}
-          className="group/history-message inline-flex max-w-full items-center gap-2 text-left text-ui-base text-[var(--color-foreground-subtle)] transition-colors focus-visible:outline-none"
-        >
-          {content}
-        </button>
-      ) : (
-        <span className="inline-flex max-w-full items-center gap-2 text-ui-base text-[var(--color-foreground-subtle)]">
-          {content}
-        </span>
-      )}
-    </div>
-  );
-}
-
-function workStatusLabel(header: TurnHeaderRow): string {
-  if (header.state === "completedInterrupted") return t("chat.history.stopped");
-  // ZCode 的失败轮 workStatus 仍是 completed，状态行照常显示"已工作 N"；
-  // 失败细节由强制展开的工具行/错误行呈现，不在状态行重复贴"失败"。
-  const durationMs =
-    header.activeMs ??
-    (header.endedAt !== undefined
-      ? Math.max(0, header.endedAt - header.startedAt)
-      : header.modelDurationMs);
-  if (durationMs !== undefined && durationMs > 0) {
-    return t("chat.history.workedFor", {
-      duration: formatWorkDuration(durationMs),
-    });
-  }
-  return t("chat.history.worked");
 }
 
 function isRowRunning(row: WorkRow): boolean {

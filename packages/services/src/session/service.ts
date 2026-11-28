@@ -5,6 +5,8 @@ import type {
   Session,
   SessionChange,
   SessionPermissionMode,
+  TurnFileChangeItem,
+  TurnFileRewindPreview,
 } from "@vela/shared";
 import type { Event } from "@vela/rpc";
 import type { ISessionService } from "#src/session/contract.js";
@@ -22,6 +24,17 @@ import { logEpochOf } from "#src/session-snapshot.js";
 export interface SessionRuntimeControl {
   isRunning(sessionId: string): boolean;
   forgetSession(sessionId: string): void;
+  fileChanges: {
+    fileChangesFor(sessionId: string, turnId: string): TurnFileChangeItem[];
+    previewFileRewind(
+      sessionId: string,
+      turnId: string,
+    ): Promise<TurnFileRewindPreview>;
+    rewindFiles(
+      sessionId: string,
+      turnId: string,
+    ): Promise<TurnFileRewindPreview & { applied: boolean }>;
+  };
 }
 
 export class SessionService implements ISessionService {
@@ -84,7 +97,9 @@ export class SessionService implements ISessionService {
     if (!session) throw new Error("session.not-found");
 
     const page = this.sessions.readRowsRange(input.sessionId, {
-      ...(input.beforeRowId !== undefined ? { beforeRowId: input.beforeRowId } : {}),
+      ...(input.beforeRowId !== undefined
+        ? { beforeRowId: input.beforeRowId }
+        : {}),
       limit: input.limit,
     });
     // Vela 只有一条帧流：atSeq 与 atRevision 同源。客户端用 atLogEpoch 判定
@@ -99,13 +114,51 @@ export class SessionService implements ISessionService {
     };
   }
 
-  onDynamicSessionChanged(params: { projectId?: string }): Event<SessionChange> {
+  async fileChanges(input: {
+    sessionId: string;
+    turnId: string;
+  }): Promise<TurnFileChangeItem[]> {
+    if (!this.runtime) throw new Error("fileChanges.unsupported");
+    return this.runtime.fileChanges.fileChangesFor(
+      input.sessionId,
+      input.turnId,
+    );
+  }
+
+  async previewFileRewind(input: {
+    sessionId: string;
+    turnId: string;
+  }): Promise<TurnFileRewindPreview> {
+    if (!this.runtime) throw new Error("fileChanges.unsupported");
+    return this.runtime.fileChanges.previewFileRewind(
+      input.sessionId,
+      input.turnId,
+    );
+  }
+
+  async rewindFiles(input: {
+    sessionId: string;
+    turnId: string;
+  }): Promise<TurnFileRewindPreview & { applied: boolean }> {
+    if (!this.runtime) throw new Error("fileChanges.unsupported");
+    // 运行中拒绝：ZCode `availability.rewindFiles` 同样要求没有 active work，
+    // 否则回写会与正在执行的 Write/Edit 互相覆盖。
+    if (this.runtime.isRunning(input.sessionId))
+      throw new Error("session.busy");
+    return this.runtime.fileChanges.rewindFiles(input.sessionId, input.turnId);
+  }
+
+  onDynamicSessionChanged(params: {
+    projectId?: string;
+  }): Event<SessionChange> {
     const projectId = params.projectId;
     return (listener) =>
       this.sessions.onDidChange((change) => {
         // 归档会话仍要推给客户端：它需要从列表里移除，而不是"看起来没变化"。
         const changedProjectId =
-          change.kind === "removed" ? change.projectId : change.session.projectId;
+          change.kind === "removed"
+            ? change.projectId
+            : change.session.projectId;
         if (projectId !== undefined && changedProjectId !== projectId) return;
         listener(change);
       });

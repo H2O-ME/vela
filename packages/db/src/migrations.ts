@@ -42,7 +42,9 @@ export const migrations: readonly SqliteMigration[] = [
     id: "0001_initial",
     appVersion: "0.1.0",
     // 旧实现用语义标签当 checksum；算法改为哈希 DDL 后保留旧值以平滑升级。
-    previousChecksums: ["0b52164705c6108873546ba820006e005fc0d6e4796f48f83b3e5cb7a021d6d9"],
+    previousChecksums: [
+      "0b52164705c6108873546ba820006e005fc0d6e4796f48f83b3e5cb7a021d6d9",
+    ],
     statements: [
       `CREATE TABLE IF NOT EXISTS projects (
         id TEXT PRIMARY KEY,
@@ -135,6 +137,34 @@ export const migrations: readonly SqliteMigration[] = [
      */
     statements: [
       `ALTER TABLE sessions ADD COLUMN permission_mode TEXT NOT NULL DEFAULT 'build'`,
+    ],
+  },
+  {
+    id: "0004_turn_file_checkpoints",
+    appVersion: "0.1.0",
+    /**
+     * 轮级文件 checkpoint（ZCode `CheckpointCreated` 的持久化对应物）。
+     *
+     * 一行 = 一轮内某个文件从首次写入前到最后一次写入后的完整内容。
+     * 轮尾聚合值另存在 turnHeader 行里；这张表只在展开明细 / 撤销预检时读，
+     * 不进入会话快照，避免长会话帧体积随历史线性膨胀。
+     *
+     * `reverted_at` 为空表示仍可撤销；撤销后保留内容以便审计，但不再重复应用。
+     */
+    statements: [
+      `CREATE TABLE IF NOT EXISTS turn_file_checkpoints (
+        session_id TEXT NOT NULL,
+        turn_id TEXT NOT NULL,
+        relative_path TEXT NOT NULL,
+        before_content TEXT,
+        after_content TEXT,
+        additions INTEGER NOT NULL,
+        deletions INTEGER NOT NULL,
+        sequence INTEGER NOT NULL,
+        reverted_at INTEGER,
+        PRIMARY KEY (session_id, turn_id, relative_path)
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_turn_file_checkpoints_turn ON turn_file_checkpoints(session_id, turn_id)`,
     ],
   },
 ];

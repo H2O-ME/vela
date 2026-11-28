@@ -1,4 +1,4 @@
-import type { ConversationRowOf } from "@vela/shared";
+import type { ConversationRowOf, TurnFileChangeSummary } from "@vela/shared";
 import { nowMs } from "@vela/shared";
 import type { SessionRepository } from "./session-repository.js";
 import type { SessionFramePublisher } from "./session-frame-publisher.js";
@@ -22,6 +22,8 @@ export function finalizeTurnRow(input: {
   usage: TurnUsage;
   /** 本轮累计的审批等待时长；未传 = 0。 */
   permissionWaitMs?: number;
+  /** 本轮 Write/Edit 汇总；没有写文件时缺省，header 不出现文件变更卡。 */
+  fileChanges?: TurnFileChangeSummary;
 }): void {
   const rows = input.sessions.readRows(input.sessionId);
   const header = rows.find((row) => row.rowId === input.rowId);
@@ -32,8 +34,17 @@ export function finalizeTurnRow(input: {
     ...header,
     state: input.state,
     endedAt,
-    activeMs: Math.max(0, endedAt - header.startedAt - (input.permissionWaitMs ?? 0)),
-    ...(input.usage.outputTokens !== null ? { outputTokens: input.usage.outputTokens } : {}),
+    activeMs: Math.max(
+      0,
+      endedAt - header.startedAt - (input.permissionWaitMs ?? 0),
+    ),
+    ...(input.usage.outputTokens !== null
+      ? { outputTokens: input.usage.outputTokens }
+      : {}),
+    ...(input.fileChanges ? { fileChanges: input.fileChanges } : {}),
   };
-  input.frames.updateRow(input.sessionId, next, { op: "row.upserted", row: next });
+  input.frames.updateRow(input.sessionId, next, {
+    op: "row.upserted",
+    row: next,
+  });
 }

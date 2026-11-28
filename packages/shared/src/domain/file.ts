@@ -60,3 +60,37 @@ export const FILE_TEXT_READ_LIMITS = {
   defaultBytes: 256 * 1024,
   maxBytes: 256 * 1024,
 } as const;
+
+/**
+ * 一轮写入的文件 checkpoint（ZCode `CheckpointCreated` 的持久化形态）。
+ *
+ * `beforeContent` 是撤销的依据；新建文件为 null，撤销时删除该文件。
+ * 只记录 Read/Write/Edit 工具，不记录 Bash 对文件的间接修改——shell 命令
+ * 无法可靠还原，ZCode 的 file-rewind 同样把 bash 改动排除在 `canApply` 之外。
+ */
+export interface TurnFileCheckpoint {
+  relativePath: string;
+  beforeContent: string | null;
+  afterContent: string | null;
+  additions: number;
+  deletions: number;
+  /** 同一轮内的写入顺序；撤销按逆序回放。 */
+  sequence: number;
+}
+
+/** 文件变更明细行（不包含正文，避免把整文件内容传到 UI）。 */
+export interface TurnFileChangeItem {
+  relativePath: string;
+  additions: number;
+  deletions: number;
+}
+
+/** 撤销预检：safe 可还原，unsafe 带机器可判的原因。 */
+export interface TurnFileRewindPreview {
+  items: TurnFileChangeItem[];
+  unsafe: {
+    relativePath: string;
+    reason: "externalModified" | "fileMissing";
+  }[];
+  canApply: boolean;
+}

@@ -67,11 +67,33 @@ export const turnHeaderOriginSchema = z.enum([
 
 export type TurnHeaderOrigin = z.infer<typeof turnHeaderOriginSchema>;
 
+/**
+ * 一轮内的文件变更摘要（照 ZCode `turnHeaderRowSchema.fileChanges`）。
+ *
+ * 只有聚合值：`files` / `additions` / `deletions` 与撤销状态。逐文件明细
+ * （路径、行数、补丁）由文件变更服务按需查询，不放进每一份快照——
+ * 长期会话累计的明细会让帧体积失控，而多数轮次用户并不会展开。
+ */
+export const turnFileChangeSummarySchema = z.object({
+  additions: z.number().int().nonnegative(),
+  deletions: z.number().int().nonnegative(),
+  files: z.number().int().nonnegative(),
+  /** `reverted` 后卡片保留并显示「已撤销」，撤销按钮消失（ZCode 同款）。 */
+  state: z.enum(["active", "reverted"]).optional(),
+});
+
+export type TurnFileChangeSummary = z.infer<typeof turnFileChangeSummarySchema>;
+
 export const turnHeaderRowSchema = rowBaseSchema.extend({
   kind: z.literal("turnHeader"),
   origin: turnHeaderOriginSchema,
   /** 终态闭集照 ZCode：`cancelled` 不是独立状态，中断收口为 completedInterrupted。 */
-  state: z.enum(["running", "completedSuccess", "completedInterrupted", "failed"]),
+  state: z.enum([
+    "running",
+    "completedSuccess",
+    "completedInterrupted",
+    "failed",
+  ]),
   startedAt: timestampSchema,
   endedAt: timestampSchema.optional(),
   /**
@@ -81,6 +103,8 @@ export const turnHeaderRowSchema = rowBaseSchema.extend({
   activeMs: z.number().nonnegative().optional(),
   outputTokens: z.number().int().nonnegative().optional(),
   modelDurationMs: z.number().nonnegative().optional(),
+  /** Write/Edit 产生的文件变更汇总；没有写文件时缺省。 */
+  fileChanges: turnFileChangeSummarySchema.optional(),
 });
 
 export type TurnHeaderRow = z.infer<typeof turnHeaderRowSchema>;
@@ -200,7 +224,9 @@ export type TimelineMarkerPayload = z.infer<typeof timelineMarkerPayloadSchema>;
 export const timelineMarkerRowSchema = rowBaseSchema.extend({
   kind: z.literal("timelineMarker"),
   /** 泳道语义由投影裁决，UI 不按 marker type 反推（ZCode 同规则）。 */
-  lane: z.enum(["assistantWork", "turnTailBoundary", "lightBoundary"]).optional(),
+  lane: z
+    .enum(["assistantWork", "turnTailBoundary", "lightBoundary"])
+    .optional(),
   marker: timelineMarkerPayloadSchema,
 });
 
@@ -271,9 +297,14 @@ export const displayConversationRowSchema = z.union([
 /** 消费端能持有的行。渲染侧的 switch 必须覆盖 `unreadable`。 */
 export type ConversationRow = WireConversationRow | UnreadableConversationRow;
 
-export type ConversationRowOf<K extends RowKind> = Extract<WireConversationRow, { kind: K }>;
+export type ConversationRowOf<K extends RowKind> = Extract<
+  WireConversationRow,
+  { kind: K }
+>;
 
 /** 窄化到 wire 行。分享导出、fork 目标等只能作用于真正读得懂的行。 */
-export function isWireConversationRow(row: ConversationRow): row is WireConversationRow {
+export function isWireConversationRow(
+  row: ConversationRow,
+): row is WireConversationRow {
   return row.kind !== "unreadable";
 }

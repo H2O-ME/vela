@@ -18,6 +18,7 @@ import {
 } from "@vela/shared";
 import { Emitter, type Event } from "@vela/rpc";
 import { readRow, readRows } from "./sqlite-util.js";
+import { TurnFileCheckpointRepository } from "./turn-file-checkpoint-repository.js";
 
 /**
  * 会话仓储。
@@ -49,13 +50,18 @@ export class SessionRepository {
    * 如果事件只挂在 SessionService 上，这些最需要推送的变化反而漏掉。
    */
   private readonly changes = new Emitter<SessionChange>();
+  /** 文件 checkpoint 独立仓储；会话行与它的读写节奏完全不同（见该文件头）。 */
+  readonly fileCheckpoints: TurnFileCheckpointRepository;
 
   constructor(
     private readonly db: VelaDb,
     private readonly sqlite: DatabaseSync,
-  ) {}
+  ) {
+    this.fileCheckpoints = new TurnFileCheckpointRepository(sqlite);
+  }
 
-  readonly onDidChange: Event<SessionChange> = (listener) => this.changes.event(listener);
+  readonly onDidChange: Event<SessionChange> = (listener) =>
+    this.changes.event(listener);
 
   private emitUpserted(sessionId: string): void {
     const session = this.findById(sessionId);
@@ -183,7 +189,9 @@ export class SessionRepository {
     // 模型与权限模式是会话设置，不是"用户又做了一件事"：沿用旧时间戳，
     // 否则切一次模型就会把侧栏任务顶到最上面（updatedAt 同时是列表排序键）。
     const updatedAt =
-      patch.title !== undefined || patch.archived !== undefined ? nowMs() : current.updatedAt;
+      patch.title !== undefined || patch.archived !== undefined
+        ? nowMs()
+        : current.updatedAt;
 
     this.sqlite
       .prepare(
@@ -202,7 +210,15 @@ export class SessionRepository {
       );
 
     this.emitUpserted(sessionId);
-    return { ...current, title, titleSource, archived, model, permissionMode, updatedAt };
+    return {
+      ...current,
+      title,
+      titleSource,
+      archived,
+      model,
+      permissionMode,
+      updatedAt,
+    };
   }
 
   /**
@@ -224,8 +240,15 @@ export class SessionRepository {
         .run(phase, nowMs(), sessionId);
     } else {
       this.sqlite
-        .prepare("UPDATE sessions SET status = ?, last_error = ?, updated_at = ? WHERE id = ?")
-        .run(phase, lastError === null ? null : JSON.stringify(lastError), nowMs(), sessionId);
+        .prepare(
+          "UPDATE sessions SET status = ?, last_error = ?, updated_at = ? WHERE id = ?",
+        )
+        .run(
+          phase,
+          lastError === null ? null : JSON.stringify(lastError),
+          nowMs(),
+          sessionId,
+        );
     }
     this.emitUpserted(sessionId);
   }
@@ -249,6 +272,7 @@ export class SessionRepository {
     // 先取 projectId 再删：删除之后无法再回答"它属于哪个项目"，
     // 而客户端需要它决定侧栏里哪一组要更新。
     const projectId = this.findById(sessionId)?.projectId;
+    this.fileCheckpoints.removeSession(sessionId);
     this.sqlite.prepare("DELETE FROM sessions WHERE id = ?").run(sessionId);
     if (projectId) this.changes.fire({ kind: "removed", sessionId, projectId });
   }
@@ -296,7 +320,9 @@ export class SessionRepository {
    */
   replaceRow(sessionId: string, row: WireConversationRow): number {
     this.sqlite
-      .prepare("UPDATE rows SET payload = ?, created_at = ? WHERE session_id = ? AND row_id = ?")
+      .prepare(
+        "UPDATE rows SET payload = ?, created_at = ? WHERE session_id = ? AND row_id = ?",
+      )
       .run(JSON.stringify(row), row.createdAt, sessionId, row.rowId);
     this.bumpSeq(sessionId);
     return this.currentSeq(sessionId);
@@ -372,7 +398,9 @@ export class SessionRepository {
   }
 
   bumpSeq(sessionId: string): void {
-    this.sqlite.prepare("UPDATE sessions SET seq = seq + 1 WHERE id = ?").run(sessionId);
+    this.sqlite
+      .prepare("UPDATE sessions SET seq = seq + 1 WHERE id = ?")
+      .run(sessionId);
   }
 
   /**
@@ -436,7 +464,10 @@ export class SessionRepository {
             state: "completedInterrupted",
             endedAt: parsed.endedAt ?? repairedAt,
           };
-        } else if (parsed.kind === "toolCall" && isOpenToolStatus(parsed.status)) {
+        } else if (
+          parsed.kind === "toolCall" &&
+          isOpenToolStatus(parsed.status)
+        ) {
           next = {
             ...parsed,
             status: "cancelled",
@@ -464,7 +495,11 @@ export class SessionRepository {
 }
 
 function isOpenToolStatus(status: string): boolean {
-  return status === "inputStreaming" || status === "pendingApproval" || status === "running";
+  return (
+    status === "inputStreaming" ||
+    status === "pendingApproval" ||
+    status === "running"
+  );
 }
 
 interface SessionDbRow {

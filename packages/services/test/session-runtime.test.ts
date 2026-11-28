@@ -1,6 +1,13 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -18,7 +25,11 @@ import {
   SessionRepository,
   SessionRuntime,
 } from "@vela/services/node";
-import type { ModelProvider, StreamChatParams, StreamEvent } from "@vela/agent-core";
+import type {
+  ModelProvider,
+  StreamChatParams,
+  StreamEvent,
+} from "@vela/agent-core";
 
 /**
  * SessionRuntime 端到端测试。
@@ -49,7 +60,10 @@ interface Harness {
 
 async function createHarness(
   provider: ModelProvider,
-  options: { subscribeFrames?: boolean; createProvider?: () => ModelProvider } = {},
+  options: {
+    subscribeFrames?: boolean;
+    createProvider?: () => ModelProvider;
+  } = {},
 ): Promise<Harness> {
   const unique = randomUUID();
   const database = await openDatabase(join(dir, "db-" + unique + ".sqlite"));
@@ -68,7 +82,11 @@ async function createHarness(
     sessions,
     projects,
     createProvider: options.createProvider ?? (() => provider),
-    resolveProviderConfig: () => ({ baseUrl: null, apiKey: null, kind: "mock" }),
+    resolveProviderConfig: () => ({
+      baseUrl: null,
+      apiKey: null,
+      kind: "mock",
+    }),
   });
 
   const frames: ConversationFrame[] = [];
@@ -113,7 +131,10 @@ function scriptedProvider(rounds: StreamEvent[][]): ModelProvider & {
 }
 
 /** 订阅一次拿最新快照（订阅回调会同步投递 snapshot）。 */
-function latestSnapshot(runtime: SessionRuntime, sessionId: string): ConversationSnapshot {
+function latestSnapshot(
+  runtime: SessionRuntime,
+  sessionId: string,
+): ConversationSnapshot {
   let snapshot: ConversationSnapshot | null = null;
   const subscription = runtime.onDidEmitFrame(sessionId)((frame) => {
     if (frame.payload.kind === "snapshot") snapshot = frame.payload;
@@ -157,7 +178,12 @@ test("text turn: turnHeader, assistantText.state, control and meta", async () =>
     assert.equal(snapshot.meta.titleSource, "generated");
 
     const kinds = snapshot.rows.window.map((row) => row.kind);
-    assert.deepEqual(kinds, ["turnHeader", "userInput", "reasoning", "assistantText"]);
+    assert.deepEqual(kinds, [
+      "turnHeader",
+      "userInput",
+      "reasoning",
+      "assistantText",
+    ]);
 
     const header = snapshot.rows.window[0] as ConversationRowOf<"turnHeader">;
     assert.equal(header.origin, "userInput");
@@ -187,8 +213,16 @@ test("permission is pendingInteractions state; allow executes the tool", async (
   const provider = scriptedProvider([
     [
       { type: "toolCall.start", toolCallId: "call_1", toolName: "Write" },
-      { type: "toolCall.delta", toolCallId: "call_1", inputTextDelta: '{"file_path":"a.txt",' },
-      { type: "toolCall.delta", toolCallId: "call_1", inputTextDelta: '"content":"hello"}' },
+      {
+        type: "toolCall.delta",
+        toolCallId: "call_1",
+        inputTextDelta: '{"file_path":"a.txt",',
+      },
+      {
+        type: "toolCall.delta",
+        toolCallId: "call_1",
+        inputTextDelta: '"content":"hello"}',
+      },
       {
         type: "toolCall.input",
         toolCallId: "call_1",
@@ -203,7 +237,10 @@ test("permission is pendingInteractions state; allow executes the tool", async (
   ]);
   const harness = await createHarness(provider);
   try {
-    const sendPromise = harness.runtime.startTurn(harness.sessionId, "write a file");
+    const sendPromise = harness.runtime.startTurn(
+      harness.sessionId,
+      "write a file",
+    );
 
     await waitFor(() => pendingFromFrames(harness.frames).length > 0);
     const pending = pendingFromFrames(harness.frames)[0];
@@ -211,13 +248,27 @@ test("permission is pendingInteractions state; allow executes the tool", async (
     assert.equal(pending.kind, "permission");
     assert.equal(pending.payload.toolName, "Write");
     assert.equal(pending.payload.summary.length > 0, true);
-    assert.ok(pending.anchorRowId !== null, "interaction must anchor to the tool row");
+    assert.ok(
+      pending.anchorRowId !== null,
+      "interaction must anchor to the tool row",
+    );
 
-    harness.runtime.respondPermission(harness.sessionId, pending.interactionId, "allow");
+    harness.runtime.respondPermission(
+      harness.sessionId,
+      pending.interactionId,
+      "allow",
+    );
     await sendPromise;
 
-    assert.ok(existsSync(join(harness.projectRoot, "a.txt")), "tool must actually run");
-    assert.deepEqual(pendingFromFrames(harness.frames), [], "interaction clears after response");
+    assert.ok(
+      existsSync(join(harness.projectRoot, "a.txt")),
+      "tool must actually run",
+    );
+    assert.deepEqual(
+      pendingFromFrames(harness.frames),
+      [],
+      "interaction clears after response",
+    );
 
     const snapshot = latestSnapshot(harness.runtime, harness.sessionId);
     const toolRow = snapshot.rows.window.find(
@@ -225,14 +276,19 @@ test("permission is pendingInteractions state; allow executes the tool", async (
     );
     assert.ok(toolRow, "tool row must be persisted");
     assert.equal(toolRow.status, "success");
-    assert.ok(toolRow.output !== undefined, "tool output is a structured object");
+    assert.ok(
+      toolRow.output !== undefined,
+      "tool output is a structured object",
+    );
     assert.match(toolRow.output.text, /a\.txt/);
     assert.equal(toolRow.error, undefined);
 
     // 第二轮的工具结果必须回灌：Provider 的第 2 次调用里应有 role=tool 的消息。
     const secondCall = provider.calls[1];
     assert.ok(secondCall, "provider must be called again after tool result");
-    const toolMessage = secondCall.messages.find((message) => message.role === "tool");
+    const toolMessage = secondCall.messages.find(
+      (message) => message.role === "tool",
+    );
     assert.ok(toolMessage, "tool result must be fed back to the model");
     assert.equal(toolMessage.toolCallId, "call_1");
   } finally {
@@ -255,11 +311,18 @@ test("deny: tool row is cancelled without an error, turn still completes", async
   ]);
   const harness = await createHarness(provider);
   try {
-    const sendPromise = harness.runtime.startTurn(harness.sessionId, "run something");
+    const sendPromise = harness.runtime.startTurn(
+      harness.sessionId,
+      "run something",
+    );
     await waitFor(() => pendingFromFrames(harness.frames).length > 0);
     const pending = pendingFromFrames(harness.frames)[0];
     assert.ok(pending);
-    harness.runtime.respondPermission(harness.sessionId, pending.interactionId, "deny");
+    harness.runtime.respondPermission(
+      harness.sessionId,
+      pending.interactionId,
+      "deny",
+    );
     await sendPromise;
 
     const snapshot = latestSnapshot(harness.runtime, harness.sessionId);
@@ -301,7 +364,8 @@ test("stop: phase and text row settle as interrupted, pending interaction is cle
         (frame) =>
           frame.payload.kind === "deltas" &&
           frame.payload.deltas.some(
-            (delta) => delta.op === "row.appended" && delta.row.kind === "assistantText",
+            (delta) =>
+              delta.op === "row.appended" && delta.row.kind === "assistantText",
           ),
       ),
     );
@@ -315,13 +379,15 @@ test("stop: phase and text row settle as interrupted, pending interaction is cle
     assert.deepEqual(snapshot.pendingInteractions, []);
 
     const text = snapshot.rows.window.find(
-      (row): row is ConversationRowOf<"assistantText"> => row.kind === "assistantText",
+      (row): row is ConversationRowOf<"assistantText"> =>
+        row.kind === "assistantText",
     );
     assert.ok(text);
     assert.equal(text.state, "interrupted");
 
     const header = snapshot.rows.window.find(
-      (row): row is ConversationRowOf<"turnHeader"> => row.kind === "turnHeader",
+      (row): row is ConversationRowOf<"turnHeader"> =>
+        row.kind === "turnHeader",
     );
     assert.ok(header);
     assert.equal(header.state, "completedInterrupted");
@@ -332,7 +398,10 @@ test("stop: phase and text row settle as interrupted, pending interaction is cle
 
 test("AgentService: re-subscribe after last listener leaves still receives deltas", async () => {
   const provider = scriptedProvider([
-    [{ type: "text.delta", text: "ok" }, { type: "finish", reason: "stop" }],
+    [
+      { type: "text.delta", text: "ok" },
+      { type: "finish", reason: "stop" },
+    ],
   ]);
   const harness = await createHarness(provider, { subscribeFrames: false });
   try {
@@ -341,12 +410,14 @@ test("AgentService: re-subscribe after last listener leaves still receives delta
     // 先订阅再退订：runtime 在最后一个监听器离开时会回收 emitter。
     // 曾被 AgentService 按 sessionId 缓存的旧 Event 会继续指向这个死 emitter，
     // 重新订阅只能拿到 snapshot，后续广播全部丢失。
-    agent.onDynamicSessionEvent({ sessionId: harness.sessionId })(() => {}).dispose();
+    agent
+      .onDynamicSessionEvent({ sessionId: harness.sessionId })(() => {})
+      .dispose();
 
     const frames: ConversationFrame[] = [];
-    const second = agent.onDynamicSessionEvent({ sessionId: harness.sessionId })((frame) =>
-      frames.push(frame),
-    );
+    const second = agent.onDynamicSessionEvent({
+      sessionId: harness.sessionId,
+    })((frame) => frames.push(frame));
 
     await harness.runtime.startTurn(harness.sessionId, "after re-subscribe");
 
@@ -355,7 +426,8 @@ test("AgentService: re-subscribe after last listener leaves still receives delta
         (frame) =>
           frame.payload.kind === "deltas" &&
           frame.payload.deltas.some(
-            (delta) => delta.op === "row.appended" && delta.row.kind === "assistantText",
+            (delta) =>
+              delta.op === "row.appended" && delta.row.kind === "assistantText",
           ),
       ),
     );
@@ -480,7 +552,11 @@ test("queue: user stop pauses auto-drain and keeps the item", async () => {
 
     const snapshot = latestSnapshot(harness.runtime, harness.sessionId);
     assert.equal(snapshot.control.phase, "completedInterrupted");
-    assert.equal(snapshot.queue.items.length, 1, "interrupted turn must not consume the queue");
+    assert.equal(
+      snapshot.queue.items.length,
+      1,
+      "interrupted turn must not consume the queue",
+    );
     assert.equal(snapshot.queue.autoDrain, false);
     assert.equal(snapshot.queue.pauseReason, "stopped");
 
@@ -520,23 +596,38 @@ test("queue: edit + reorder rewrite pending items (ZCode editQueueItem / reorder
     harness.runtime.submit(harness.sessionId, "two");
     harness.runtime.submit(harness.sessionId, "three");
 
-    const before = latestSnapshot(harness.runtime, harness.sessionId).queue.items;
+    const before = latestSnapshot(harness.runtime, harness.sessionId).queue
+      .items;
     const second = before[0];
     const third = before[1];
     assert.ok(second && third);
 
     // 原地编辑 + 上移（reorderQueueItem：插到目标之前）。
-    harness.runtime.editQueued(harness.sessionId, third.queueItemId, "three-edited");
-    harness.runtime.reorderQueued(harness.sessionId, third.queueItemId, second.queueItemId);
+    harness.runtime.editQueued(
+      harness.sessionId,
+      third.queueItemId,
+      "three-edited",
+    );
+    harness.runtime.reorderQueued(
+      harness.sessionId,
+      third.queueItemId,
+      second.queueItemId,
+    );
     const after = latestSnapshot(harness.runtime, harness.sessionId).queue;
-    assert.deepEqual(after.items.map((item) => item.text), ["three-edited", "two"]);
+    assert.deepEqual(
+      after.items.map((item) => item.text),
+      ["three-edited", "two"],
+    );
 
     release();
     await first;
     await waitFor(() => !harness.runtime.isRunning(harness.sessionId));
     // 消费顺序跟随新队列：编辑后的文本按重排后的位置入轮。
-    const userTexts = latestSnapshot(harness.runtime, harness.sessionId).rows.window.flatMap(
-      (row) => (row.kind === "userInput" ? [row.text] : []),
+    const userTexts = latestSnapshot(
+      harness.runtime,
+      harness.sessionId,
+    ).rows.window.flatMap((row) =>
+      row.kind === "userInput" ? [row.text] : [],
     );
     assert.deepEqual(userTexts, ["one", "three-edited", "two"]);
   } finally {
@@ -572,7 +663,10 @@ test("requestedDelivery=startNow preempts the running turn and keeps queued item
     harness.runtime.submit(harness.sessionId, "two");
 
     // startNow 抢占（ZCode requestedDelivery）：不经过队列接纳，队列原样保留。
-    assert.equal(harness.runtime.submit(harness.sessionId, "preempt", "startNow"), "startNow");
+    assert.equal(
+      harness.runtime.submit(harness.sessionId, "preempt", "startNow"),
+      "startNow",
+    );
     release();
     await first;
 
@@ -603,7 +697,9 @@ test("session changes: create / phase / patch / remove are pushed", async () => 
     assert.ok(projectId);
 
     const changes: SessionChange[] = [];
-    const subscription = harness.sessions.onDidChange((change) => changes.push(change));
+    const subscription = harness.sessions.onDidChange((change) =>
+      changes.push(change),
+    );
 
     const created = harness.sessions.create({ projectId });
     harness.sessions.setPhase(created.id, "running");
@@ -616,10 +712,19 @@ test("session changes: create / phase / patch / remove are pushed", async () => 
       ["upserted", "upserted", "upserted", "removed"],
     );
     const lastUpsert = changes[2];
-    assert.equal(lastUpsert?.kind === "upserted" ? lastUpsert.session.title : null, "renamed");
+    assert.equal(
+      lastUpsert?.kind === "upserted" ? lastUpsert.session.title : null,
+      "renamed",
+    );
     const removed = changes[3];
-    assert.equal(removed?.kind === "removed" ? removed.sessionId : null, created.id);
-    assert.equal(removed?.kind === "removed" ? removed.projectId : null, projectId);
+    assert.equal(
+      removed?.kind === "removed" ? removed.sessionId : null,
+      created.id,
+    );
+    assert.equal(
+      removed?.kind === "removed" ? removed.projectId : null,
+      projectId,
+    );
   } finally {
     harness.dispose();
   }
@@ -637,10 +742,14 @@ test("rowsRange: cursor page is ascending and reports hasMore", async () => {
   try {
     await harness.runtime.startTurn(harness.sessionId, "hi");
 
-    const tail = harness.sessions.readRowsRange(harness.sessionId, { limit: 2 });
+    const tail = harness.sessions.readRowsRange(harness.sessionId, {
+      limit: 2,
+    });
     assert.deepEqual(
       tail.rows.map((row) => row.rowId),
-      [...tail.rows.map((row) => row.rowId)].sort((left, right) => left - right),
+      [...tail.rows.map((row) => row.rowId)].sort(
+        (left, right) => left - right,
+      ),
       "page must be ascending",
     );
     assert.equal(tail.rows.length, 2);
@@ -659,7 +768,183 @@ test("rowsRange: cursor page is ascending and reports hasMore", async () => {
   }
 });
 
-async function waitFor(predicate: () => boolean, timeoutMs = 3000): Promise<void> {
+test("文件变更：Write 产生 checkpoint，撤销回写 before 并标记 header", async () => {
+  const provider = scriptedProvider([
+    [
+      { type: "toolCall.start", toolCallId: "call_write", toolName: "Write" },
+      {
+        type: "toolCall.input",
+        toolCallId: "call_write",
+        input: {
+          file_path: "notes/added.txt",
+          content: "line one\nline two\n",
+        },
+      },
+      { type: "finish", reason: "toolUse" },
+    ],
+    [
+      { type: "text.delta", text: "done" },
+      { type: "finish", reason: "stop" },
+    ],
+  ]);
+  const harness = await createHarness(provider);
+  try {
+    const sendPromise = harness.runtime.startTurn(
+      harness.sessionId,
+      "write notes",
+    );
+    await waitFor(() => pendingFromFrames(harness.frames).length > 0);
+    const pending = pendingFromFrames(harness.frames)[0];
+    assert.ok(pending);
+    harness.runtime.respondPermission(
+      harness.sessionId,
+      pending.interactionId,
+      "allow",
+    );
+    await sendPromise;
+
+    const header = harness.sessions
+      .readRows(harness.sessionId)
+      .find(
+        (row): row is ConversationRowOf<"turnHeader"> =>
+          row.kind === "turnHeader",
+      );
+    assert.ok(header);
+    assert.deepEqual(header.fileChanges, {
+      files: 1,
+      additions: 2,
+      deletions: 0,
+      state: "active",
+    });
+
+    const items = harness.runtime.fileChanges.fileChangesFor(
+      harness.sessionId,
+      header.turnId,
+    );
+    assert.deepEqual(items, [
+      { relativePath: "notes/added.txt", additions: 2, deletions: 0 },
+    ]);
+
+    const preview = await harness.runtime.fileChanges.previewFileRewind(
+      harness.sessionId,
+      header.turnId,
+    );
+    assert.equal(preview.canApply, true);
+
+    const result = await harness.runtime.fileChanges.rewindFiles(
+      harness.sessionId,
+      header.turnId,
+    );
+    assert.equal(result.applied, true);
+    assert.equal(
+      existsSync(join(harness.projectRoot, "notes/added.txt")),
+      false,
+    );
+
+    const reverted = harness.sessions
+      .readRows(harness.sessionId)
+      .find(
+        (row): row is ConversationRowOf<"turnHeader"> =>
+          row.kind === "turnHeader",
+      );
+    assert.equal(reverted?.fileChanges?.state, "reverted");
+    assert.deepEqual(
+      harness.runtime.fileChanges.fileChangesFor(
+        harness.sessionId,
+        header.turnId,
+      ),
+      [],
+    );
+  } finally {
+    harness.dispose();
+  }
+});
+
+test("文件变更：覆盖已有文件后可撤销回原内容", async () => {
+  const harness = await createHarness(
+    scriptedProvider([
+      [
+        { type: "toolCall.start", toolCallId: "call_read", toolName: "Read" },
+        {
+          type: "toolCall.input",
+          toolCallId: "call_read",
+          input: { file_path: "existing.txt" },
+        },
+        { type: "finish", reason: "toolUse" },
+      ],
+      [
+        {
+          type: "toolCall.start",
+          toolCallId: "call_overwrite",
+          toolName: "Write",
+        },
+        {
+          type: "toolCall.input",
+          toolCallId: "call_overwrite",
+          input: { file_path: "existing.txt", content: "new content\n" },
+        },
+        { type: "finish", reason: "toolUse" },
+      ],
+      [{ type: "finish", reason: "stop" }],
+    ]),
+  );
+  try {
+    writeFileSync(
+      join(harness.projectRoot, "existing.txt"),
+      "old content\n",
+      "utf8",
+    );
+    const sendPromise = harness.runtime.startTurn(
+      harness.sessionId,
+      "overwrite",
+    );
+    await waitFor(() => pendingFromFrames(harness.frames).length > 0);
+    const pending = pendingFromFrames(harness.frames)[0];
+    assert.ok(pending);
+    assert.equal(pending.payload.toolName, "Write");
+    harness.runtime.respondPermission(
+      harness.sessionId,
+      pending.interactionId,
+      "allow",
+    );
+    await sendPromise;
+
+    const header = harness.sessions
+      .readRows(harness.sessionId)
+      .find(
+        (row): row is ConversationRowOf<"turnHeader"> =>
+          row.kind === "turnHeader",
+      );
+    assert.ok(header);
+    assert.deepEqual(header.fileChanges, {
+      files: 1,
+      additions: 1,
+      deletions: 1,
+      state: "active",
+    });
+    assert.equal(
+      readFileSync(join(harness.projectRoot, "existing.txt"), "utf8"),
+      "new content\n",
+    );
+
+    const result = await harness.runtime.fileChanges.rewindFiles(
+      harness.sessionId,
+      header.turnId,
+    );
+    assert.equal(result.applied, true);
+    assert.equal(
+      readFileSync(join(harness.projectRoot, "existing.txt"), "utf8"),
+      "old content\n",
+    );
+  } finally {
+    harness.dispose();
+  }
+});
+
+async function waitFor(
+  predicate: () => boolean,
+  timeoutMs = 3000,
+): Promise<void> {
   const started = Date.now();
   while (!predicate()) {
     if (Date.now() - started > timeoutMs) throw new Error("waitFor timed out");

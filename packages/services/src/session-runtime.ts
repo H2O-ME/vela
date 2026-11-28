@@ -32,6 +32,9 @@ import { projectControl } from "./session-snapshot.js";
 import { SessionFramePublisher } from "./session-frame-publisher.js";
 import { SessionInputQueue } from "./session-input-queue.js";
 import { SessionPermissionCoordinator } from "./session-permission-coordinator.js";
+import { assertCanSend } from "./session-send-guard.js";
+import { TurnFileChangeTracker } from "./session-file-changes.js";
+import { SessionFileChangeService } from "./session-file-change-service.js";
 import {
   buildSystemPrompt,
   buildUserMessageContent,
@@ -127,22 +130,29 @@ export class SessionRuntime {
   private readonly permissionBroker: PolicyPermissionBroker;
   /** 挂起审批状态机（拆分原因见 session-permission-coordinator.ts 文件头）。 */
   private readonly permissions: SessionPermissionCoordinator;
+  /** 文件变更明细 / 撤销（拆分原因见 session-file-change-service.ts 文件头）。 */
+  readonly fileChanges: SessionFileChangeService;
 
   constructor(private readonly deps: SessionRuntimeDeps) {
     this.inputQueue = new SessionInputQueue({
       isRunning: (sessionId) => this.activeTurns.has(sessionId),
       cancel: (sessionId) => this.cancel(sessionId),
       startTurn: (sessionId, text, attachments) => {
-        if (this.activeTurns.has(sessionId) || !this.hasSession(sessionId)) return;
-        void this.startTurn(sessionId, text, attachments).catch((error: unknown) => {
-          // 只有前置校验会在这里抛出（落行之后的失败由 startTurn 内部收尾）；
-          // 把文本放回队首，用户的输入意图不能因为一次配置错误消失。
-          console.error("[vela-host] queued turn failed", error);
-          this.inputQueue.restore(sessionId, text, attachments);
-        });
+        if (this.activeTurns.has(sessionId) || !this.hasSession(sessionId))
+          return;
+        void this.startTurn(sessionId, text, attachments).catch(
+          (error: unknown) => {
+            // 只有前置校验会在这里抛出（落行之后的失败由 startTurn 内部收尾）；
+            // 把文本放回队首，用户的输入意图不能因为一次配置错误消失。
+            console.error("[vela-host] queued turn failed", error);
+            this.inputQueue.restore(sessionId, text, attachments);
+          },
+        );
       },
       onChange: (sessionId) => {
-        this.frames.broadcastState(sessionId, { queue: this.inputQueue.stateFor(sessionId) });
+        this.frames.broadcastState(sessionId, {
+          queue: this.inputQueue.stateFor(sessionId),
+        });
       },
     });
     this.frames = new SessionFramePublisher({
@@ -162,13 +172,19 @@ export class SessionRuntime {
       applySessionRules: (sessionId, rules) =>
         this.permissionBroker.applySessionRules(sessionId, rules),
     });
+    this.fileChanges = new SessionFileChangeService(
+      this.deps.sessions,
+      this.deps.projects,
+      this.frames,
+    );
     this.permissionBroker = new PolicyPermissionBroker(
       {
         request: (request, signal) => this.permissions.request(request, signal),
       },
       // 模式是会话状态而不是 broker 内部状态：每次裁决都读库里的当前值，
       // 用户在运行中切换模式也立即生效（与 ZCode 的 session mode 一致）。
-      (sessionId) => this.deps.sessions.findById(sessionId)?.permissionMode ?? "build",
+      (sessionId) =>
+        this.deps.sessions.findById(sessionId)?.permissionMode ?? "build",
     );
   }
 
@@ -188,31 +204,9 @@ export class SessionRuntime {
     return this.deps.sessions.findById(sessionId) !== null;
   }
 
-  /**
-   * 发送前置校验：必须在 `agent.send` 返回 ok **之前**同步执行。`send` 是
-   * fire-and-forget，"模型没配 / 会话忙 / 项目不存在"这类前置错误若不同步抛出，
-   * 会被吞成日志、用户点了发送毫无反应。
-   */
-  assertCanSend(sessionId: string): {
-    session: NonNullable<ReturnType<SessionRepository["findById"]>>;
-    project: NonNullable<ReturnType<ProjectRepository["findById"]>>;
-    model: ModelSelection;
-    providerConfig: { baseUrl: string | null; apiKey: string | null; kind: string };
-  } {
-    const session = this.deps.sessions.findById(sessionId);
-    if (!session) throw new Error("session.not-found");
-    if (this.activeTurns.has(sessionId)) throw new Error("session.busy");
-
-    const project = this.deps.projects.findById(session.projectId);
-    if (!project) throw new Error("project.not-found");
-
-    const model = session.model;
-    if (!model) throw new Error("session.model-not-configured");
-
-    const providerConfig = this.deps.resolveProviderConfig(model.providerId);
-    if (!providerConfig) throw new Error("provider.not-found");
-
-    return { session, project, model, providerConfig };
+  /** 发送前置校验（完整实现与原因见 session-send-guard.ts）。 */
+  assertCanSend(sessionId: string) {
+    return assertCanSend(this.deps, this.activeTurns, sessionId);
   }
 
   /**
@@ -248,8 +242,14 @@ export class SessionRuntime {
       append: (partial) => this.frames.appendRow(sessionId, turnId, partial),
       update: (row, op) => this.frames.updateRow(sessionId, row, op),
     });
+    // 文件 checkpoint 按轮持有：同一文件多次写入只保留首次 before，
+    // 轮尾统一落库并在 header 上写聚合值（ZCode checkpoint 同职责）。
+    const fileChangeTracker = new TurnFileChangeTracker();
 
-    let meta: SessionMetaState = { title: session.title, titleSource: session.titleSource };
+    let meta: SessionMetaState = {
+      title: session.title,
+      titleSource: session.titleSource,
+    };
     let outcome: ConversationRowOf<"turnHeader">["state"] = "completedSuccess";
     let lastError: SessionErrorInfo | null = null;
 
@@ -304,7 +304,9 @@ export class SessionRuntime {
       this.frames.appendRow(sessionId, turnId, {
         kind: "userInput",
         text,
-        ...(attachments && attachments.length > 0 ? { attachments: [...attachments] } : {}),
+        ...(attachments && attachments.length > 0
+          ? { attachments: [...attachments] }
+          : {}),
       });
 
       // 3) 自动标题（照 ZCode titleSource）：只覆盖 default，生成后置 generated。
@@ -327,6 +329,7 @@ export class SessionRuntime {
         tools: this.buildToolRegistry(),
         permissions: this.permissionBroker,
         readFileState: this.readStateFor(sessionId),
+        recordFileChange: (change) => fileChangeTracker.record(change),
         signal: abort.signal,
         events: projection,
       });
@@ -361,6 +364,16 @@ export class SessionRuntime {
             (active.permissionWaitStartedAt === null
               ? 0
               : Math.max(0, nowMs() - active.permissionWaitStartedAt));
+      const fileChangeSummary = fileChangeTracker.summary();
+      if (fileChangeSummary) {
+        // checkpoint 先落库再写 header：header 一旦带 fileChanges 就代表
+        // "可以展开明细/撤销"，此时明细必须已经可读。
+        this.deps.sessions.fileCheckpoints.save(
+          sessionId,
+          turnId,
+          fileChangeTracker.list(),
+        );
+      }
       finalizeTurnRow({
         sessions: this.deps.sessions,
         frames: this.frames,
@@ -369,6 +382,7 @@ export class SessionRuntime {
         state: outcome,
         usage: projection.currentUsage(),
         permissionWaitMs,
+        ...(fileChangeSummary ? { fileChanges: fileChangeSummary } : {}),
       });
       this.activeTurns.delete(sessionId);
       this.permissions.resolveAll(sessionId, "deny");
@@ -417,9 +431,11 @@ export class SessionRuntime {
       return "enqueue";
     }
     this.assertCanSend(sessionId);
-    void this.startTurn(sessionId, text, attachments).catch((error: unknown) => {
-      console.error("[vela-host] turn failed", error);
-    });
+    void this.startTurn(sessionId, text, attachments).catch(
+      (error: unknown) => {
+        console.error("[vela-host] turn failed", error);
+      },
+    );
     return "startNow";
   }
 
@@ -432,7 +448,9 @@ export class SessionRuntime {
     // 先进入 stopping 再 abort：UI 需要立刻看到"正在停止"，
     // 而不是等整轮收口后直接跳到终态。
     active.stopping = true;
-    this.frames.broadcastState(sessionId, { control: this.controlFor(sessionId) });
+    this.frames.broadcastState(sessionId, {
+      control: this.controlFor(sessionId),
+    });
     active.abort.abort();
   }
 
@@ -468,7 +486,11 @@ export class SessionRuntime {
     this.inputQueue.edit(sessionId, queueItemId, text);
   }
 
-  reorderQueued(sessionId: string, queueItemId: string, beforeQueueItemId: string | null): void {
+  reorderQueued(
+    sessionId: string,
+    queueItemId: string,
+    beforeQueueItemId: string | null,
+  ): void {
     this.inputQueue.reorder(sessionId, queueItemId, beforeQueueItemId);
   }
 
@@ -503,7 +525,12 @@ export class SessionRuntime {
     decision: PermissionDecision,
     sessionPermissionUpdates: readonly PermissionUpdate[] = [],
   ): void {
-    this.permissions.respond(sessionId, interactionId, decision, sessionPermissionUpdates);
+    this.permissions.respond(
+      sessionId,
+      interactionId,
+      decision,
+      sessionPermissionUpdates,
+    );
   }
 
   dispose(): void {
@@ -539,7 +566,9 @@ export class SessionRuntime {
    * Vela 没有 steer/命令拦截，不会下发 guide / reject / choice。
    */
   private inputRoutingFor(sessionId: string): InputRouting {
-    return this.activeTurns.has(sessionId) ? { mode: "enqueue" } : { mode: "startNow" };
+    return this.activeTurns.has(sessionId)
+      ? { mode: "enqueue" }
+      : { mode: "startNow" };
   }
 
   /**
@@ -556,4 +585,3 @@ export class SessionRuntime {
     });
   }
 }
-

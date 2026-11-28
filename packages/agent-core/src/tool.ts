@@ -30,6 +30,21 @@ export interface ToolContext {
    * 工具共享同一张 map；别的工具不要读写它。
    */
   readonly readFileState: ReadFileStateMap;
+  /**
+   * 记录一次文件写入的前后内容（ZCode `CheckpointCreated` 的 Vela 等价物）。
+   *
+   * 由 runtime 按轮收集，用于轮尾文件变更摘要与「撤销本轮文件修改」。
+   * 工具只上报事实，不决定是否可撤销；没注入时（单元测试 / 无 checkpoint
+   * 场景）工具照常工作，不产生副作用记录。
+   */
+  recordFileChange?(change: {
+    /** 项目根内的相对路径，作为撤销条目的稳定键。 */
+    relativePath: string;
+    /** 写入前内容；新建文件为 null。 */
+    before: string | null;
+    /** 写入后内容；删除文件为 null（当前工具集不产生删除）。 */
+    after: string | null;
+  }): void;
 }
 
 export interface ToolResult {
@@ -70,7 +85,8 @@ export class ToolRegistry {
 
   constructor(tools: readonly AgentTool[] = []) {
     for (const tool of tools) {
-      if (this.tools.has(tool.name)) throw new Error(`Duplicate tool: ${tool.name}`);
+      if (this.tools.has(tool.name))
+        throw new Error(`Duplicate tool: ${tool.name}`);
       this.tools.set(tool.name, tool);
     }
   }
@@ -83,7 +99,11 @@ export class ToolRegistry {
     return [...this.tools.values()];
   }
 
-  schemas(): Array<{ name: string; description: string; inputSchema: Record<string, unknown> }> {
+  schemas(): Array<{
+    name: string;
+    description: string;
+    inputSchema: Record<string, unknown>;
+  }> {
     return this.list().map((tool) => ({
       name: tool.name,
       description: tool.description,

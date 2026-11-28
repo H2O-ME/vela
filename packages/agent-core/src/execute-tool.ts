@@ -59,9 +59,11 @@ export type ToolOutcome =
 const DEFAULT_MAX_RESULT_BYTES = 100_000;
 
 const MESSAGES = {
-  unknownTool: "The requested tool does not exist. Choose one of the provided tools.",
+  unknownTool:
+    "The requested tool does not exist. Choose one of the provided tools.",
   invalidInput: "Tool arguments were not valid JSON.",
-  permissionDenied: "The user denied permission. Do not retry; ask how to proceed.",
+  permissionDenied:
+    "The user denied permission. Do not retry; ask how to proceed.",
   executionFailed: "Tool invocation failed.",
 } as const;
 
@@ -70,7 +72,10 @@ export function encodeOutcome(outcome: ToolOutcome): string {
   // `disposition` 是执行器内部的路由信息，不喂给模型：
   // 对模型而言"工具失败"只有一种语义，多一个字段只会诱发它去猜事件类型。
   const { code, detail } = outcome.error;
-  return JSON.stringify({ ok: false, error: detail === undefined ? { code } : { code, detail } });
+  return JSON.stringify({
+    ok: false,
+    error: detail === undefined ? { code } : { code, detail },
+  });
 }
 
 /**
@@ -93,11 +98,15 @@ export interface ToolDispatchRequest {
   signal: AbortSignal;
   /** 会话级已读状态；runtime 跨 turn 持有。缺省时使用本轮临时 map。 */
   readFileState?: ReadFileStateMap;
+  /** 文件写入 checkpoint 上报；缺省时工具不记录（单元测试 / 无撤销场景）。 */
+  recordFileChange?: ToolContext["recordFileChange"];
   /** 即将调用 invoke 之前触发一次；抛错不影响执行（观察者异常不该中断 Agent）。 */
   onBeforeInvoke?(): void;
 }
 
-export async function dispatchToolCall(request: ToolDispatchRequest): Promise<ToolOutcome> {
+export async function dispatchToolCall(
+  request: ToolDispatchRequest,
+): Promise<ToolOutcome> {
   const { call } = request;
 
   const tool = request.tools.get(call.toolName);
@@ -105,7 +114,11 @@ export async function dispatchToolCall(request: ToolDispatchRequest): Promise<To
     // 模型幻觉出不存在的工具是常见情况，必须作为可读结果回灌，而不是抛错中断整轮。
     return {
       ok: false,
-      error: { code: "unknown_tool", detail: MESSAGES.unknownTool, disposition: "error" },
+      error: {
+        code: "unknown_tool",
+        detail: MESSAGES.unknownTool,
+        disposition: "error",
+      },
     };
   }
 
@@ -116,7 +129,11 @@ export async function dispatchToolCall(request: ToolDispatchRequest): Promise<To
   } catch (error) {
     return {
       ok: false,
-      error: { code: "invalid_input", detail: describeError(error), disposition: "error" },
+      error: {
+        code: "invalid_input",
+        detail: describeError(error),
+        disposition: "error",
+      },
     };
   }
 
@@ -128,6 +145,9 @@ export async function dispatchToolCall(request: ToolDispatchRequest): Promise<To
       // 工具进度暂不入行；保留接口以便后续接 toolCall.progress。
     },
     readFileState: request.readFileState ?? new Map(),
+    ...(request.recordFileChange
+      ? { recordFileChange: request.recordFileChange }
+      : {}),
   };
 
   // 授权闸门：**只有** `tool.needsApproval` 为真时才询问 broker。
@@ -160,7 +180,11 @@ export async function dispatchToolCall(request: ToolDispatchRequest): Promise<To
       // （`call-runner.ts` 的 permission 分支），因为工具从未开始执行。
       return {
         ok: false,
-        error: { code: "permission_denied", detail: MESSAGES.permissionDenied, disposition: "error" },
+        error: {
+          code: "permission_denied",
+          detail: MESSAGES.permissionDenied,
+          disposition: "error",
+        },
       };
     }
   }
@@ -177,14 +201,20 @@ export async function dispatchToolCall(request: ToolDispatchRequest): Promise<To
     // ZCode `serializeOutput`：空输出也给占位文案，避免模型把"静默成功"
     // 误读成工具没有返回任何东西。
     const text =
-      result.text.length > 0 ? result.text : "(" + tool.name + " completed with no output)";
+      result.text.length > 0
+        ? result.text
+        : "(" + tool.name + " completed with no output)";
     if (result.isError) {
       // 工具**返回了**失败结果：这是一次完成的执行（例如命令非零退出、
       // MCP server 自己标记 isError），不是执行路径异常。照 ZCode
       // `isErrorForToolResult` 的语义，走 ToolCallResult(success:false)。
       return {
         ok: false,
-        error: { code: "execution_failed", detail: text, disposition: "result" },
+        error: {
+          code: "execution_failed",
+          detail: text,
+          disposition: "result",
+        },
       };
     }
     return { ok: true, text: truncateResult(text) };
@@ -194,7 +224,11 @@ export async function dispatchToolCall(request: ToolDispatchRequest): Promise<To
     // 发 ToolCallError，而不是伪造一条 success:false 的"结果"。
     return {
       ok: false,
-      error: { code: "execution_failed", detail: describeError(error), disposition: "error" },
+      error: {
+        code: "execution_failed",
+        detail: describeError(error),
+        disposition: "error",
+      },
     };
   }
 }

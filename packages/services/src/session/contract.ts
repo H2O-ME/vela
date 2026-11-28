@@ -6,6 +6,8 @@ import type {
   Session,
   SessionChange,
   SessionPermissionMode,
+  TurnFileChangeItem,
+  TurnFileRewindPreview,
 } from "@vela/shared";
 import type { Event } from "@vela/rpc";
 import { createServiceDescriptor } from "../descriptors.js";
@@ -16,7 +18,10 @@ import { createServiceDescriptor } from "../descriptors.js";
  * 布局照 ZCode：interface 与同名 const 同文件。
  */
 export interface ISessionService {
-  list(input: { projectId?: string; includeArchived?: boolean }): Promise<Session[]>;
+  list(input: {
+    projectId?: string;
+    includeArchived?: boolean;
+  }): Promise<Session[]>;
   create(input: {
     projectId: string;
     title?: string;
@@ -38,6 +43,25 @@ export interface ISessionService {
    * 升序返回。缺省 `beforeRowId` = 从尾部向前。只读、无状态、可安全重发。
    */
   rowsRange(input: RowsRangeQuery): Promise<RowsRangeResult>;
+  /**
+   * 一轮的文件变更明细（ZCode `conversation/fileChanges`）。
+   *
+   * 只在卡片展开时调用：逐文件路径与行数不进快照，header 上只有聚合值。
+   */
+  fileChanges(input: {
+    sessionId: string;
+    turnId: string;
+  }): Promise<TurnFileChangeItem[]>;
+  /** 撤销预检（ZCode `fileRewindPreview`）：证明磁盘内容仍是本轮写出的那份。 */
+  previewFileRewind(input: {
+    sessionId: string;
+    turnId: string;
+  }): Promise<TurnFileRewindPreview>;
+  /** 按 checkpoint 回写（ZCode `applyFileRewind` 命令）；运行中拒绝。 */
+  rewindFiles(input: {
+    sessionId: string;
+    turnId: string;
+  }): Promise<TurnFileRewindPreview & { applied: boolean }>;
   /**
    * 会话列表变更（新建 / 重命名 / 阶段变化 / 归档 / 删除）。
    *
