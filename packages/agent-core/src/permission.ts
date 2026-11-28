@@ -35,7 +35,10 @@ export interface PermissionRequest {
 }
 
 export interface PermissionBroker {
-  request(request: PermissionRequest, signal: AbortSignal): Promise<PermissionDecision>;
+  request(
+    request: PermissionRequest,
+    signal: AbortSignal,
+  ): Promise<PermissionDecision>;
 }
 
 /**
@@ -79,7 +82,9 @@ export interface SessionAllowRule {
 export class PolicyPermissionBroker implements PermissionBroker {
   private readonly sessionRules = new Map<string, SessionAllowRule[]>();
   private readonly delegate: PermissionBroker;
-  private readonly resolveMode: ((sessionId: string) => SessionPermissionMode) | undefined;
+  private readonly resolveMode:
+    | ((sessionId: string) => SessionPermissionMode)
+    | undefined;
 
   constructor(
     delegate: PermissionBroker,
@@ -89,7 +94,10 @@ export class PolicyPermissionBroker implements PermissionBroker {
     this.resolveMode = resolveMode;
   }
 
-  async request(request: PermissionRequest, signal: AbortSignal): Promise<PermissionDecision> {
+  async request(
+    request: PermissionRequest,
+    signal: AbortSignal,
+  ): Promise<PermissionDecision> {
     if (this.hasMatchingSessionRule(request)) return "allow";
 
     // 模式只看 session 的当前值：切换后立即生效，不需要重建 broker。
@@ -106,12 +114,27 @@ export class PolicyPermissionBroker implements PermissionBroker {
    * 只接受 allow 规则的调用方（runtime）负责筛选 behavior；这里不做二次判断，
    * 因为"哪些规则能落到会话"是协议层的决定，broker 只负责存储与命中。
    */
-  applySessionRules(sessionId: string, rules: readonly PermissionRuleValue[]): void {
+  applySessionRules(
+    sessionId: string,
+    rules: readonly PermissionRuleValue[],
+  ): void {
+    // 去重（ZCode `dedupePermissionRules`）：同一会话多次选「本会话始终允许」
+    // 不应堆重复规则；键 = toolName + ruleContent。
+    const existing = new Set(
+      (this.sessionRules.get(sessionId) ?? []).map(
+        (rule) => `${rule.toolName}\0${rule.ruleContent ?? ""}`,
+      ),
+    );
     const next = [...(this.sessionRules.get(sessionId) ?? [])];
     for (const rule of rules) {
+      const key = `${rule.toolName}\0${rule.ruleContent ?? ""}`;
+      if (existing.has(key)) continue;
+      existing.add(key);
       next.push({
         toolName: rule.toolName,
-        ...(rule.ruleContent !== undefined ? { ruleContent: rule.ruleContent } : {}),
+        ...(rule.ruleContent !== undefined
+          ? { ruleContent: rule.ruleContent }
+          : {}),
       });
     }
     this.sessionRules.set(sessionId, next);
@@ -127,15 +150,67 @@ export class PolicyPermissionBroker implements PermissionBroker {
   }
 }
 
-/** 请求的规则 scope：Bash 是命令行本身；其它工具没有 scope。 */
+/**
+ * 请求的规则 scope：取第一个可识别的字符串入参（ZCode
+ * `PROJECT_RULE_INPUT_KEYS` 同键集）；Bash 是命令，文件工具是路径，
+ * 搜索是 pattern，WebFetch 是 url。没有可识别键则无 scope。
+ */
+const RULE_SCOPE_KEYS = [
+  "command",
+  "file_path",
+  "path",
+  "pattern",
+  "url",
+] as const;
+
 function invocationScope(request: PermissionRequest): string | null {
-  if (request.toolName !== "Bash") return null;
   const input = request.input;
   if (typeof input !== "object" || input === null) return null;
-  const command = (input as { command?: unknown }).command;
-  if (typeof command !== "string") return null;
-  const trimmed = command.trim();
-  return trimmed.length > 0 ? trimmed : null;
+  const record = input as Record<string, unknown>;
+  for (const key of RULE_SCOPE_KEYS) {
+    const value = record[key];
+    if (typeof value === "string") {
+      const trimmed = value.trim();
+      if (trimmed.length > 0) return trimmed;
+    }
+  }
+  return null;
+}
+
+/**
+ * 规则内容匹配（照 ZCode `matchesRuleContent`）：
+ * - 尾部 `:*` → 词边界前缀（`npm` 覆盖 `npm run …`，不覆盖 `npm-test`）；
+ * - 含 `*` → 通配（`*.example.com` 这类模式）；
+ * - 否则全等。
+ */
+function matchesRuleContent(subject: string, ruleContent: string): boolean {
+  if (ruleContent.endsWith(":*")) {
+    const prefix = ruleContent.slice(0, -2);
+    return (
+      subject === prefix ||
+      subject.startsWith(`${prefix} `) ||
+      subject.startsWith(`${prefix}\t`)
+    );
+  }
+  if (ruleContent.includes("*"))
+    return wildcardToRegExp(ruleContent).test(subject);
+  // Bash 首词规则（`npm`）等价于 ZCode 的词边界前缀：整词相等，或后面跟
+  // 空格 / tab（`npm run` 命中、`npm-test` 不命中）。文件路径等其它 scope
+  // 仍走全等。
+  if (subject.startsWith(ruleContent)) {
+    const rest = subject.slice(ruleContent.length);
+    return rest === "" || rest.startsWith(" ") || rest.startsWith("\t");
+  }
+  return false;
+}
+
+/** 照 ZCode `wildcardToRegExp`：`*` → `.*`，其余元字符转义。 */
+function wildcardToRegExp(pattern: string): RegExp {
+  const escaped = pattern
+    .split("*")
+    .map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+    .join(".*");
+  return new RegExp(`^${escaped}$`);
 }
 
 function hasMatchingSessionRuleFor(
@@ -143,12 +218,16 @@ function hasMatchingSessionRuleFor(
   request: PermissionRequest,
 ): boolean {
   return rules.some((rule) => {
-    if (rule.toolName !== request.toolName) return false;
-    // 无内容的规则 = 整个工具；有内容的规则按词边界前缀匹配（无 scope 不命中）：
-    // `npm` 覆盖 `npm run …`，但不会把 `npm-test …` 一起放行。
+    // Edit 规则命中 Write：两者写同一批文件，分开声明只会让用户重复确认
+    // （ZCode `matchesRuleToolName` 同规则）。
+    const toolMatched =
+      rule.toolName === request.toolName ||
+      (request.toolName === "Write" && rule.toolName === "Edit");
+    if (!toolMatched) return false;
+    // 无内容的规则 = 整个工具；有内容的规则按上面三段式匹配（无 scope 不命中）。
     if (rule.ruleContent === undefined) return true;
     const scope = invocationScope(request);
     if (scope === null) return false;
-    return scope === rule.ruleContent || scope.startsWith(rule.ruleContent + " ");
+    return matchesRuleContent(scope, rule.ruleContent);
   });
 }

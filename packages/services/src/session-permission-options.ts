@@ -6,12 +6,13 @@ import type { PermissionRequest as RuntimePermissionRequest } from "@vela/agent-
  * 选项由 Host 生成并随 `pendingInteractions` 下发，UI 只按 optionId 渲染
  * 本地化标签，不再自行编排规则形状。
  *
- * "本会话始终允许"的规则粒度照 ZCode 的会话记忆：Bash 记命令首词
- * （如 `npm run build` → 规则 `Bash:npm`，按词边界前缀匹配：之后
- * npm 开头的命令不再询问，`npm-test` 与其它命令照常询问）；其它工具记整个工具（与旧行为一致）。
- * 持久化规则（跨会话）依赖规则存储服务，Vela 未实现，不下发。
+ * "本会话始终允许"的规则粒度见 `sessionRuleContentFor`（ZCode
+ * `PROJECT_RULE_INPUT_KEYS` 同键集）。持久化规则（跨会话）依赖规则存储服务，
+ * Vela 未实现，不下发。
  */
-export function buildPermissionOptions(request: RuntimePermissionRequest): PermissionOption[] {
+export function buildPermissionOptions(
+  request: RuntimePermissionRequest,
+): PermissionOption[] {
   const ruleContent = sessionRuleContentFor(request);
   // 顺序照 ZCode 审批窗的惯例：允许在首位（默认选中、数字键 1），拒绝收尾。
   return [
@@ -35,12 +36,37 @@ export function buildPermissionOptions(request: RuntimePermissionRequest): Permi
   ];
 }
 
-function sessionRuleContentFor(request: RuntimePermissionRequest): string | null {
-  if (request.toolName !== "Bash") return null;
+/**
+ * "本会话始终允许"的规则粒度照 ZCode `PROJECT_RULE_INPUT_KEYS`：
+ * 按优先级取第一个非空字符串入参。Bash 记命令首词（`npm run build` →
+ * `Bash:npm`，词边界前缀匹配，`npm-test` 照常询问）；文件工具记
+ * file_path/path，搜索记 pattern，WebFetch 记 url；其它工具记整个工具。
+ * 持久化规则（跨会话）依赖规则存储服务，Vela 未实现，不下发。
+ */
+const RULE_INPUT_KEYS = [
+  "command",
+  "file_path",
+  "path",
+  "pattern",
+  "url",
+] as const;
+
+function sessionRuleContentFor(
+  request: RuntimePermissionRequest,
+): string | null {
   const input = request.input;
   if (typeof input !== "object" || input === null) return null;
-  const command = (input as { command?: unknown }).command;
-  if (typeof command !== "string") return null;
-  const firstWord = command.trim().split(/\s+/)[0];
-  return firstWord !== undefined && firstWord.length > 0 ? firstWord : null;
+  const record = input as Record<string, unknown>;
+  for (const key of RULE_INPUT_KEYS) {
+    const value = record[key];
+    if (typeof value !== "string") continue;
+    const trimmed = value.trim();
+    if (trimmed.length === 0) continue;
+    if (key === "command") {
+      const firstWord = trimmed.split(/\s+/)[0];
+      return firstWord !== undefined && firstWord.length > 0 ? firstWord : null;
+    }
+    return trimmed;
+  }
+  return null;
 }
