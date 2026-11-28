@@ -5,6 +5,7 @@ import {
   Ellipsis,
   Folder,
   FolderOpen,
+  Inbox,
   Loader2,
   PanelLeft,
   PanelRightOpen,
@@ -219,6 +220,15 @@ function TaskHeaderMenu({
           }}
         >
           {t("taskList.rename")}
+        </MenuItem>
+        <MenuItem
+          icon={<Inbox />}
+          onSelect={() => {
+            setMenuOpen(false);
+            void patchSession({ sessionId, unread: true });
+          }}
+        >
+          {t("taskList.markAsUnread")}
         </MenuItem>
         {workspacePath ? (
           <MenuItem icon={<Copy />} onSelect={() => copyText(workspacePath)}>

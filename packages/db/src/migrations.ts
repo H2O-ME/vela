@@ -167,4 +167,15 @@ export const migrations: readonly SqliteMigration[] = [
       `CREATE INDEX IF NOT EXISTS idx_turn_file_checkpoints_turn ON turn_file_checkpoints(session_id, turn_id)`,
     ],
   },
+  {
+    id: "0005_session_unread_at",
+    appVersion: "0.1.0",
+    /**
+     * 未读标记（ZCode task meta `unreadAt`）。
+     *
+     * null = 已读；右键/顶栏「标记未读」写入时间，打开会话清除。用时间戳而不是
+     * 布尔，未读视图按它排序。旧会话没有标记，默认已读。
+     */
+    statements: [`ALTER TABLE sessions ADD COLUMN unread_at INTEGER`],
+  },
 ];

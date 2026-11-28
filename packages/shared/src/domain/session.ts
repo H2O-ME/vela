@@ -30,7 +30,11 @@ export type SessionPhase = z.infer<typeof sessionPhaseSchema>;
  * 照 ZCode：由 phase 派生，不单独持久化，避免两处状态互相矛盾。
  */
 export function isSessionEnded(phase: SessionPhase): boolean {
-  return phase === "completedSuccess" || phase === "completedInterrupted" || phase === "error";
+  return (
+    phase === "completedSuccess" ||
+    phase === "completedInterrupted" ||
+    phase === "error"
+  );
 }
 
 /**
@@ -39,7 +43,12 @@ export function isSessionEnded(phase: SessionPhase): boolean {
  * Vela 当前只有前台轮次与工具两类可停止目标；子代理/压缩/目标续跑等
  * 随对应能力落地再追加，闭集加值必须与客户端同批发布。
  */
-export const stopTargetKindSchema = z.enum(["assistant", "tool", "mixed", "unknown"]);
+export const stopTargetKindSchema = z.enum([
+  "assistant",
+  "tool",
+  "mixed",
+  "unknown",
+]);
 
 export type StopTargetKind = z.infer<typeof stopTargetKindSchema>;
 
@@ -161,6 +170,13 @@ export const sessionSchema = z
     /** 会话权限模式；旧会话由迁移回填为 `build`。 */
     permissionMode: sessionPermissionModeSchema,
     archived: z.boolean(),
+    /**
+     * 未读标记时间（ZCode task meta `unreadAt`）：null = 已读。
+     *
+     * 用时间戳而不是布尔：未读视图按它排序，且右键「标记未读」重复触发时
+     * 不应刷新已有标记（ZCode `baseTaskMeta?.unreadAt ?? Date.now()`）。
+     */
+    unreadAt: timestampSchema.nullable(),
     createdAt: timestampSchema,
     updatedAt: timestampSchema,
   })
@@ -181,7 +197,11 @@ export type Session = z.infer<typeof sessionSchema>;
  */
 export const sessionChangeSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("upserted"), session: sessionSchema }),
-  z.object({ kind: z.literal("removed"), sessionId: idSchema, projectId: idSchema }),
+  z.object({
+    kind: z.literal("removed"),
+    sessionId: idSchema,
+    projectId: idSchema,
+  }),
 ]);
 
 export type SessionChange = z.infer<typeof sessionChangeSchema>;
@@ -203,6 +223,8 @@ export const sessionPatchInputSchema = z
     archived: z.boolean().optional(),
     model: modelSelectionSchema.nullable().optional(),
     permissionMode: sessionPermissionModeSchema.optional(),
+    /** true = 标记未读（已有 unreadAt 不刷新），false = 打开会话后清除。 */
+    unread: z.boolean().optional(),
   })
   .strict();
 

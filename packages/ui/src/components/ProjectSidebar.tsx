@@ -1,9 +1,10 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { Project, Session } from "@vela/shared";
 import {
   Clock,
   Folder,
   FolderPlus,
+  Inbox,
   ListFilter,
   Loader2,
   MessageCirclePlus,
@@ -12,15 +13,20 @@ import {
 } from "lucide-react";
 import { useVelaStore } from "../store/StoreProvider.js";
 import { useAddProject } from "../lib/useAddProject.js";
-import { isPrimaryModifier, matchesShortcut } from "../lib/keyboardShortcuts.js";
-import { Sidebar, SidebarDragRegion, SidebarIconButton, SidebarListHeader } from "./Sidebar.js";
+import {
+  isPrimaryModifier,
+  matchesShortcut,
+} from "../lib/keyboardShortcuts.js";
+import {
+  Sidebar,
+  SidebarDragRegion,
+  SidebarIconButton,
+  SidebarListHeader,
+} from "./Sidebar.js";
 import { SidebarTaskRow } from "./SidebarTaskRow.js";
 import { TaskSearchDialog } from "./TaskSearchDialog.js";
-import {
-  EmptyProjects,
-  SessionDateHeading,
-  SidebarProjectRow,
-} from "./sidebar/SidebarParts.js";
+import { EmptyProjects } from "./sidebar/SidebarParts.js";
+import { SidebarSessionViews } from "./sidebar/SidebarSessionViews.js";
 import {
   ProjectContextItems,
   TaskContextItems,
@@ -96,11 +102,14 @@ export function ProjectSidebar({
 
   const { adding, addProject: handleAddProject } = useAddProject();
   const [view, setView] = useState<ProjectSidebarView>(readProjectSidebarView);
-  const [expanded, setExpanded] = useState<Record<string, boolean>>(readProjectExpanded);
+  const [expanded, setExpanded] =
+    useState<Record<string, boolean>>(readProjectExpanded);
   const [viewMenuOpen, setViewMenuOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const viewButtonRef = useRef<HTMLButtonElement>(null);
-  const [contextTarget, setContextTarget] = useState<ContextTarget | null>(null);
+  const [contextTarget, setContextTarget] = useState<ContextTarget | null>(
+    null,
+  );
   // 内容与开合分开：关闭时保留最后一份菜单内容，退出动画才不会闪成空框。
   const [contextMenuOpen, setContextMenuOpen] = useState(false);
   const [renameTarget, setRenameTarget] = useState<RenameTarget | null>(null);
@@ -116,14 +125,34 @@ export function ProjectSidebar({
     [sessions],
   );
   const headings = useMemo(
-    () => sidebarTimelineHeadings(sortedSessions.map((session) => session.updatedAt), Date.now()),
+    () =>
+      sidebarTimelineHeadings(
+        sortedSessions.map((session) => session.updatedAt),
+        Date.now(),
+      ),
     [sortedSessions],
   );
   const sessionsByProject = useMemo(() => {
-    const map = new Map<string, Session[]>(projects.map((project) => [project.id, []]));
-    for (const session of sortedSessions) map.get(session.projectId)?.push(session);
+    const map = new Map<string, Session[]>(
+      projects.map((project) => [project.id, []]),
+    );
+    for (const session of sortedSessions)
+      map.get(session.projectId)?.push(session);
     return map;
   }, [projects, sortedSessions]);
+  // 未读视图按 unreadAt 倒序（ZCode 把 unread 与 timeline 归为 chronological），
+  // 同一时间戳再按 updatedAt；其他视图仍沿用运行态优先的两层排序。
+  const unreadSessions = useMemo(
+    () =>
+      sortedSessions
+        .filter((session) => session.unreadAt !== null)
+        .sort(
+          (left, right) =>
+            (right.unreadAt ?? 0) - (left.unreadAt ?? 0) ||
+            right.updatedAt - left.updatedAt,
+        ),
+    [sortedSessions],
+  );
   const projectNames = useMemo(
     () => new Map(projects.map((project) => [project.id, project.name])),
     [projects],
@@ -273,13 +302,19 @@ export function ProjectSidebar({
         status={
           sessionPhase === "error"
             ? "error"
-            : sessionPhase === "running" || sessionPhase === "prewarming"
-              ? "loading"
-              : "none"
+            : session.unreadAt !== null
+              ? "unread"
+              : sessionPhase === "running" || sessionPhase === "prewarming"
+                ? "loading"
+                : "none"
         }
         onClick={() => void selectSession(session.id)}
         onDoubleClick={() => {
-          setRenameTarget({ kind: "task", id: session.id, value: sessionTitle(session) });
+          setRenameTarget({
+            kind: "task",
+            id: session.id,
+            value: sessionTitle(session),
+          });
           setRenameOpen(true);
         }}
         onContextMenu={(event) => openTaskContext(session, event)}
@@ -316,11 +351,16 @@ export function ProjectSidebar({
           className="inline-flex h-8 w-full shrink-0 cursor-pointer items-center gap-2 overflow-hidden rounded-lg px-2.5 text-left text-[var(--color-foreground-subtle)] transition-colors hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-foreground)] disabled:cursor-not-allowed disabled:opacity-60"
         >
           {adding ? (
-            <Loader2 className="size-4 shrink-0 animate-spin" strokeWidth={1.8} />
+            <Loader2
+              className="size-4 shrink-0 animate-spin"
+              strokeWidth={1.8}
+            />
           ) : (
             <FolderPlus className="size-4 shrink-0" strokeWidth={1.8} />
           )}
-          <span className="min-w-0 truncate text-ui-base">{t("workspaceSidebar.addProject")}</span>
+          <span className="min-w-0 truncate text-ui-base">
+            {t("workspaceSidebar.addProject")}
+          </span>
         </button>
       </div>
 
@@ -375,76 +415,49 @@ export function ProjectSidebar({
           >
             {t("project.viewRecentlyUpdated")}
           </MenuItem>
+          <MenuItem
+            icon={<Inbox />}
+            selected={view === "unread"}
+            onSelect={() => changeView("unread")}
+          >
+            {t("project.viewUnread")}
+          </MenuItem>
         </MenuPopover>
 
         <div className="flex min-h-0 flex-1 flex-col">
           {projects.length === 0 ? (
-            <EmptyProjects onAdd={() => void handleAddProject()} adding={adding} />
+            <EmptyProjects
+              onAdd={() => void handleAddProject()}
+              adding={adding}
+            />
           ) : (
             <div
               key={view}
               className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto pb-3 animate-in fade-in-0 duration-150 motion-reduce:animate-none"
             >
-              {view === "projects" ? (
-                <div className="flex flex-col gap-1">
-                  {projects.map((project) => {
-                    const projectSessions = sessionsByProject.get(project.id) ?? [];
-                    const open = isProjectExpanded(project.id);
-                    return (
-                      <section key={project.id} className="min-w-0">
-                        <SidebarProjectRow
-                          project={project}
-                          open={open}
-                          onToggle={() => toggleProject(project.id)}
-                          onContextMenu={(event) => openProjectContext(project, event)}
-                          onCreateTask={() => void createTaskInProject(project.id)}
-                          onOpenMenu={(anchor) => openProjectMenu(project, anchor)}
-                        />
-
-                        {open ? (
-                          projectSessions.length === 0 ? (
-                            <div className="px-8.5 py-2 text-ui-base text-[var(--color-foreground-subtlest)]">
-                              {t("taskList.noTasks")}
-                            </div>
-                          ) : (
-                            <div className="mt-0.5 flex flex-col gap-0.5 pl-3 pr-2">
-                              {projectSessions.map((session) =>
-                                renderSessionRow(session, project.name, "default"),
-                              )}
-                            </div>
-                          )
-                        ) : null}
-                      </section>
-                    );
-                  })}
-                </div>
-              ) : (
-                <div className="px-2">
-                  {sortedSessions.length === 0 ? (
-                    <div className="px-8.5 py-2 text-ui-base text-[var(--color-foreground-subtlest)]">
-                      {t("taskList.noTasks")}
-                    </div>
-                  ) : (
-                    sortedSessions.map((session, index) => (
-                      <Fragment key={session.id}>
-                        {headings[index] ? <SessionDateHeading heading={headings[index]} /> : null}
-                        {renderSessionRow(
-                          session,
-                          projectNames.get(session.projectId) ?? "",
-                          "timeline",
-                        )}
-                      </Fragment>
-                    ))
-                  )}
-                </div>
-              )}
+              <SidebarSessionViews
+                view={view}
+                projects={projects}
+                sessionsByProject={sessionsByProject}
+                timelineSessions={sortedSessions}
+                unreadSessions={unreadSessions}
+                headings={headings}
+                projectNames={projectNames}
+                isProjectExpanded={isProjectExpanded}
+                onToggleProject={toggleProject}
+                onProjectContextMenu={openProjectContext}
+                onCreateTaskInProject={(projectId) =>
+                  void createTaskInProject(projectId)
+                }
+                onOpenProjectMenu={openProjectMenu}
+                renderSessionRow={renderSessionRow}
+              />
             </div>
           )}
         </div>
       </div>
 
-      {/* 对齐 ZCode WorkspaceSidebarFooter 的外框：px-4 pt-2 pb-4。
-          ZCode 这里是账号区；Vela 无账号体系，同一位置放 Settings 入口。 */}
+      {/* 对齐 ZCode WorkspaceSidebarFooter：ZCode 这里是账号区，Vela 无账号体系，放 Settings。 */}
       <footer className="flex flex-none flex-col gap-2.5 px-4 pb-4 pt-2 app-no-drag">
         <button
           type="button"
@@ -485,6 +498,13 @@ export function ProjectSidebar({
               closeContextMenu();
             }}
             onArchive={() => void archiveTask(contextTarget.session)}
+            onMarkUnread={() => {
+              closeContextMenu();
+              void patchSession({
+                sessionId: contextTarget.session.id,
+                unread: true,
+              });
+            }}
             onDelete={() => {
               setDeleteTarget({
                 kind: "task",
@@ -536,7 +556,9 @@ export function ProjectSidebar({
         open={renameOpen}
         titleId="sidebar-rename-title"
         title={
-          renameTarget?.kind === "project" ? t("vela.sidebar.renameProject") : t("taskList.rename")
+          renameTarget?.kind === "project"
+            ? t("vela.sidebar.renameProject")
+            : t("taskList.rename")
         }
         label={
           renameTarget?.kind === "project"
@@ -555,7 +577,9 @@ export function ProjectSidebar({
         title={
           deleteTarget?.kind === "project"
             ? t("vela.sidebar.removeProjectTitle", { name: deleteTarget.label })
-            : t("vela.sidebar.deleteTaskTitle", { name: deleteTarget?.label ?? "" })
+            : t("vela.sidebar.deleteTaskTitle", {
+                name: deleteTarget?.label ?? "",
+              })
         }
         description={
           deleteTarget?.kind === "project"

@@ -34,6 +34,8 @@ export interface ISessionService {
     model?: { providerId: string; modelId: string } | null;
     /** 权限轴三档（ZCode `ZCODE_AGENT_MODE_OPTIONS` 的 build/guarded/yolo）。 */
     permissionMode?: SessionPermissionMode;
+    /** true = 标记未读；false = 打开后清除。 */
+    unread?: boolean;
   }): Promise<Session>;
   remove(input: { sessionId: string }): Promise<{ ok: true }>;
   /** 全量行列表：首屏与 resync 都走这里。 */

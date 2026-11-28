@@ -68,6 +68,7 @@ export class SessionService implements ISessionService {
     archived?: boolean;
     model?: { providerId: string; modelId: string } | null;
     permissionMode?: SessionPermissionMode;
+    unread?: boolean;
   }): Promise<Session> {
     return this.sessions.patch(input.sessionId, {
       ...(input.title !== undefined ? { title: input.title } : {}),
@@ -76,6 +77,7 @@ export class SessionService implements ISessionService {
       ...(input.permissionMode !== undefined
         ? { permissionMode: input.permissionMode }
         : {}),
+      ...(input.unread !== undefined ? { unread: input.unread } : {}),
     });
   }
 

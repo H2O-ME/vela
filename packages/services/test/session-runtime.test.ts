@@ -941,6 +941,36 @@ test("文件变更：覆盖已有文件后可撤销回原内容", async () => {
   }
 });
 
+test("未读标记：重复标记保留首个 unreadAt，清除只清标记不动 updatedAt", async () => {
+  const harness = await createHarness(scriptedProvider([]));
+  try {
+    const before = harness.sessions.findById(harness.sessionId);
+    assert.ok(before);
+    assert.equal(before.unreadAt, null);
+
+    const marked = harness.sessions.patch(harness.sessionId, { unread: true });
+    assert.ok(marked.unreadAt !== null);
+    assert.equal(
+      marked.updatedAt,
+      before.updatedAt,
+      "标记未读不改列表排序时间",
+    );
+
+    const markedAgain = harness.sessions.patch(harness.sessionId, {
+      unread: true,
+    });
+    assert.equal(markedAgain.unreadAt, marked.unreadAt, "重复标记不刷新时间戳");
+
+    const cleared = harness.sessions.patch(harness.sessionId, {
+      unread: false,
+    });
+    assert.equal(cleared.unreadAt, null);
+    assert.equal(cleared.updatedAt, before.updatedAt);
+  } finally {
+    harness.dispose();
+  }
+});
+
 async function waitFor(
   predicate: () => boolean,
   timeoutMs = 3000,

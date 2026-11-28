@@ -117,7 +117,11 @@ export interface WorkbenchActions {
   removeProvider(providerId: string): Promise<void>;
   addProject(rootPath: string): Promise<void>;
   selectProject(projectId: string): Promise<void>;
-  updateProject(input: { projectId: string; name?: string; pinned?: boolean }): Promise<void>;
+  updateProject(input: {
+    projectId: string;
+    name?: string;
+    pinned?: boolean;
+  }): Promise<void>;
   removeProject(projectId: string): Promise<void>;
 
   /**
@@ -147,8 +151,15 @@ export interface WorkbenchActions {
   /** 重新订阅当前会话并重新拉快照（会话加载失败面板的「重试」）。 */
   retrySessionSubscription(): Promise<void>;
   removeSession(sessionId: string): Promise<void>;
-  /** 重命名 / 归档会话。归档后从侧栏列表移除；当前会话被归档时自动选择下一条。 */
-  patchSession(input: { sessionId: string; title?: string; archived?: boolean }): Promise<void>;
+  /** 重命名 / 归档 / 标记未读；归档后从侧栏列表移除，当前会话被归档时自动选下一条。 */
+  patchSession(input: {
+    sessionId: string;
+    title?: string;
+    archived?: boolean;
+    model?: { providerId: string; modelId: string } | null;
+    permissionMode?: SessionPermissionMode;
+    unread?: boolean;
+  }): Promise<void>;
   /** 修改当前会话的模型 / 权限模式；服务端返回的会话整体替换本地条目。 */
   patchActiveSession(patch: {
     model?: { providerId: string; modelId: string };
@@ -174,7 +185,10 @@ export interface WorkbenchActions {
   /** 原地替换队列项文本（ZCode editQueueItem）。 */
   editQueuedItem(queueItemId: string, text: string): Promise<void>;
   /** 重排队列项（ZCode reorderQueueItem：beforeQueueItemId=null 移到队尾）。 */
-  reorderQueuedItem(queueItemId: string, beforeQueueItemId: string | null): Promise<void>;
+  reorderQueuedItem(
+    queueItemId: string,
+    beforeQueueItemId: string | null,
+  ): Promise<void>;
   /** 进入队列项编辑态：文本进 composer，发送时原地替换而不是新发送。 */
   startQueueEdit(queueItemId: string, text: string): void;
   cancelQueueEdit(): void;

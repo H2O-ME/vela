@@ -9,7 +9,7 @@
  * Vela 只有本地项目，没有远端/设备维度，因此展开状态直接用 projectId 作键。
  */
 
-export type ProjectSidebarView = "projects" | "timeline";
+export type ProjectSidebarView = "projects" | "timeline" | "unread";
 
 const PREFERENCES_KEY = "vela.project-sidebar-preferences";
 const WIDTH_KEY = "vela:workspace-shell:sidebar-width-px";
@@ -29,14 +29,20 @@ interface Preferences {
 function readPreferences(): Preferences {
   try {
     const raw = window.localStorage.getItem(PREFERENCES_KEY);
-    const parsed = raw === null ? null : (JSON.parse(raw) as Partial<Preferences> | null);
+    const parsed =
+      raw === null ? null : (JSON.parse(raw) as Partial<Preferences> | null);
     const view =
-      parsed?.view === "timeline" || parsed?.view === "projects" ? parsed.view : "projects";
+      parsed?.view === "timeline" ||
+      parsed?.view === "unread" ||
+      parsed?.view === "projects"
+        ? parsed.view
+        : "projects";
     const expanded =
       parsed?.expanded && typeof parsed.expanded === "object"
         ? Object.fromEntries(
             Object.entries(parsed.expanded).filter(
-              (entry): entry is [string, boolean] => typeof entry[1] === "boolean",
+              (entry): entry is [string, boolean] =>
+                typeof entry[1] === "boolean",
             ),
           )
         : {};
@@ -88,7 +94,10 @@ export function readSidebarWidthPx(): number {
 
 export function writeSidebarWidthPx(width: number): void {
   try {
-    window.localStorage.setItem(WIDTH_KEY, String(normalizeSidebarWidth(width)));
+    window.localStorage.setItem(
+      WIDTH_KEY,
+      String(normalizeSidebarWidth(width)),
+    );
   } catch {
     // 忽略：窗口关闭后恢复默认宽度不影响当前会话。
   }

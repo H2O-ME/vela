@@ -1,7 +1,7 @@
 import { LoaderCircle } from "lucide-react";
 import { cn } from "../lib/cn.js";
 
-type TaskStatus = "error" | "loading" | "none";
+type TaskStatus = "error" | "loading" | "none" | "unread";
 
 /**
  * 侧栏任务行，照 ZCode `TaskListItem` 的两个变体：
@@ -42,7 +42,9 @@ export function SidebarTaskRow({
     variant === "timeline"
       ? "items-start gap-2 py-1.5 pl-2.5 pr-1"
       : "h-8 items-center gap-2 pl-2.5 pr-1.5",
-    active ? "bg-[var(--color-selected)]" : "hover:bg-[var(--color-surface-hover)]",
+    active
+      ? "bg-[var(--color-selected)]"
+      : "hover:bg-[var(--color-surface-hover)]",
   );
 
   return (
@@ -91,7 +93,16 @@ export function SidebarTaskRow({
 
 function TaskStatusIndicator({ status }: { status: TaskStatus }) {
   if (status === "error") {
-    return <span className="h-1.5 w-1.5 rounded-full bg-[var(--color-danger)]" />;
+    return (
+      <span className="h-1.5 w-1.5 rounded-full bg-[var(--color-danger)]" />
+    );
+  }
+  if (status === "unread") {
+    // 7px 蓝点照 ZCode TaskListItem 的 unread indicator（优先级低于 error、
+    // 高于 loading；同一槽位只放一个状态）。
+    return (
+      <span className="size-[7px] rounded-full bg-[var(--color-icon-blue)]" />
+    );
   }
   if (status === "loading") {
     return (

@@ -121,6 +121,7 @@ export class SessionRepository {
       model: input.model ?? null,
       permissionMode: "build",
       archived: false,
+      unreadAt: null,
       createdAt: now,
       updatedAt: now,
     };
@@ -174,6 +175,8 @@ export class SessionRepository {
       archived?: boolean;
       model?: ModelSelection | null;
       permissionMode?: SessionPermissionMode;
+      /** true = 标记未读；false = 清除。不传保持原值。 */
+      unread?: boolean;
     },
   ): Session {
     const current = this.findById(sessionId);
@@ -186,6 +189,14 @@ export class SessionRepository {
     const archived = patch.archived ?? current.archived;
     const model = patch.model !== undefined ? patch.model : current.model;
     const permissionMode = patch.permissionMode ?? current.permissionMode;
+    // 重复「标记未读」不刷新时间戳（ZCode `baseTaskMeta?.unreadAt ?? Date.now()`）：
+    // 否则每点一次都会把未读视图里的排序打乱。
+    const unreadAt =
+      patch.unread === true
+        ? (current.unreadAt ?? nowMs())
+        : patch.unread === false
+          ? null
+          : current.unreadAt;
     // 模型与权限模式是会话设置，不是"用户又做了一件事"：沿用旧时间戳，
     // 否则切一次模型就会把侧栏任务顶到最上面（updatedAt 同时是列表排序键）。
     const updatedAt =
@@ -195,7 +206,7 @@ export class SessionRepository {
 
     this.sqlite
       .prepare(
-        "UPDATE sessions SET title = ?, title_locked = ?, title_source = ?, archived = ?, provider_id = ?, model_id = ?, permission_mode = ?, updated_at = ? WHERE id = ?",
+        "UPDATE sessions SET title = ?, title_locked = ?, title_source = ?, archived = ?, provider_id = ?, model_id = ?, permission_mode = ?, unread_at = ?, updated_at = ? WHERE id = ?",
       )
       .run(
         title,
@@ -205,6 +216,7 @@ export class SessionRepository {
         model?.providerId ?? null,
         model?.modelId ?? null,
         permissionMode,
+        unreadAt,
         updatedAt,
         sessionId,
       );
@@ -217,6 +229,7 @@ export class SessionRepository {
       archived,
       model,
       permissionMode,
+      unreadAt,
       updatedAt,
     };
   }
@@ -512,6 +525,7 @@ interface SessionDbRow {
   model_id: string | null;
   permission_mode: string;
   archived: number;
+  unread_at: number | null;
   seq: number;
   created_at: number;
   updated_at: number;
@@ -532,6 +546,7 @@ function toSession(row: SessionDbRow): Session {
         : null,
     permissionMode: row.permission_mode as SessionPermissionMode,
     archived: row.archived === 1,
+    unreadAt: row.unread_at,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };

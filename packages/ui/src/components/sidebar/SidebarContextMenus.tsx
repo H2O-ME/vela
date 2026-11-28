@@ -1,4 +1,12 @@
-import { Archive, MessageCirclePlus, Pencil, Pin, PinOff, Trash2 } from "lucide-react";
+import {
+  Archive,
+  Inbox,
+  MessageCirclePlus,
+  Pencil,
+  Pin,
+  PinOff,
+  Trash2,
+} from "lucide-react";
 import type { Project, Session } from "@vela/shared";
 import { MenuItem, MenuSeparator } from "../ui/menu-popover.js";
 import { t } from "../../i18n/messages.js";
@@ -14,11 +22,13 @@ export function TaskContextItems({
   session,
   onRename,
   onArchive,
+  onMarkUnread,
   onDelete,
 }: {
   session: Session;
   onRename(): void;
   onArchive(): void;
+  onMarkUnread(): void;
   onDelete(): void;
 }) {
   const running = session.phase === "running" || session.phase === "prewarming";
@@ -34,6 +44,9 @@ export function TaskContextItems({
         onSelect={onArchive}
       >
         {t("taskList.archive")}
+      </MenuItem>
+      <MenuItem icon={<Inbox />} onSelect={onMarkUnread}>
+        {t("taskList.markAsUnread")}
       </MenuItem>
       <MenuSeparator />
       <MenuItem destructive icon={<Trash2 />} onSelect={onDelete}>
@@ -64,7 +77,10 @@ export function ProjectContextItems({
       <MenuItem icon={<Pencil />} onSelect={onRename}>
         {t("vela.sidebar.renameProject")}
       </MenuItem>
-      <MenuItem icon={project.pinned ? <PinOff /> : <Pin />} onSelect={onTogglePin}>
+      <MenuItem
+        icon={project.pinned ? <PinOff /> : <Pin />}
+        onSelect={onTogglePin}
+      >
         {project.pinned ? t("project.unpin") : t("project.pin")}
       </MenuItem>
       <MenuSeparator />
