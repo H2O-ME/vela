@@ -418,6 +418,12 @@ export const messages = {
   // 只用到加载与 aria 两个 key）
   "codeBlock.mermaid.loading": "正在渲染图表...",
   "codeBlock.mermaid.ariaLabel": "Mermaid 图表",
+  // 代码块控件（文案照 ZCode codeBlock.wrapLines / copyCode；下载与全屏是本仓补充）。
+  "codeBlock.wrapLines": "自动换行",
+  "codeBlock.copyCode": "复制代码",
+  "codeBlock.download": "下载代码",
+  "codeBlock.fullscreen": "全屏查看",
+  "codeBlock.closePreview": "关闭全屏",
   // ---- archives（文案照 ZCode zh-CN 的 archives.* 区块；批量删除的引用检查
   // 依赖 tasks-index 服务，Vela 无对应能力，不引入那些 key）----
   "archives.search": "搜索已归档会话",

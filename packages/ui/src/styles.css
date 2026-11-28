@@ -408,6 +408,12 @@
   background: transparent;
 }
 
+/* 控件条由 MarkdownCodeBlock.tsx 自己渲染（换行 / 复制 / 下载 / 全屏）；
+ * Streamdown 内置 actions 隐藏，避免两组按钮重叠。 */
+.vela-markdown [data-streamdown="code-block-actions"] {
+  display: none;
+}
+
 /* 表格的框、滚动条、表头与单元格样式由 MarkdownTable.tsx 组件类承担，
  * 与 ZCode `markdown-table.tsx` 的类同构；这里不再写元素选择器。 */
 

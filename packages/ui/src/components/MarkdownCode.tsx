@@ -14,6 +14,7 @@ import {
   resolveMermaidAutoRenderDecision,
 } from "../lib/mermaidRenderBudget.js";
 import { MermaidBlock } from "./MermaidBlock.js";
+import { MarkdownCodeBlock } from "./MarkdownCodeBlock.js";
 
 /**
  * Markdown 代码元素的渲染入口（照 ZCode `message.tsx` 的自定义 code 渲染器 +
@@ -96,7 +97,10 @@ export function MarkdownCode({
 }: MarkdownCodeProps & { streaming: boolean }) {
   const isBlockCode = "data-block" in codeProps;
   const codeText = useMemo(
-    () => (isBlockCode ? trimCodeFenceTrailingNewlines(extractCodeText(children)) : ""),
+    () =>
+      isBlockCode
+        ? trimCodeFenceTrailingNewlines(extractCodeText(children))
+        : "",
     [isBlockCode, children],
   );
   // 流式消息里的代码围栏会被 Streamdown 反复拆分/重挂载，Mermaid 与高亮一样
@@ -105,7 +109,8 @@ export function MarkdownCode({
     isBlockCode &&
     !streaming &&
     shouldRenderMermaidCodeBlock(getCodeLanguage(className), codeText);
-  const documentVisibilityRevision = useDocumentVisibilityRevision(canRenderMermaidCode);
+  const documentVisibilityRevision =
+    useDocumentVisibilityRevision(canRenderMermaidCode);
   const mermaidAutoRenderDecision = useMemo(() => {
     if (!canRenderMermaidCode) {
       return null;
@@ -116,7 +121,11 @@ export function MarkdownCode({
     });
   }, [canRenderMermaidCode, codeText, documentVisibilityRevision]);
 
-  if (isBlockCode && canRenderMermaidCode && mermaidAutoRenderDecision?.shouldRender === true) {
+  if (
+    isBlockCode &&
+    canRenderMermaidCode &&
+    mermaidAutoRenderDecision?.shouldRender === true
+  ) {
     return <MermaidBlock code={codeText} />;
   }
 
@@ -137,8 +146,10 @@ export function MarkdownCode({
   }
 
   return (
-    <DefaultCode {...codeProps} className={className}>
-      {children}
-    </DefaultCode>
+    <MarkdownCodeBlock code={codeText} language={getCodeLanguage(className)}>
+      <DefaultCode {...codeProps} className={className}>
+        {children}
+      </DefaultCode>
+    </MarkdownCodeBlock>
   );
 }
