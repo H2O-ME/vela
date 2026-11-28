@@ -1,6 +1,6 @@
 import type { ChatAttachmentRef, WireConversationRow } from "@vela/shared";
 import type { AttachmentContentReader } from "./attachment-store.js";
-import type { ChatMessage, ContentPart } from "@vela/agent-core";
+import type { ChatMessage, ContentPart, ToolCallPart } from "@vela/agent-core";
 
 /**
  * 一轮执行的输入与收尾辅助：历史水合、系统提示、自动标题、中止判定。
@@ -9,12 +9,23 @@ import type { ChatMessage, ContentPart } from "@vela/agent-core";
  * 混在 runtime 里既让文件超长，也让"历史怎么重建"难以单独验证。
  */
 
+type AssistantPart = { type: "text"; text: string } | ToolCallPart;
+
 /**
  * 把持久化的行还原成模型可见的对话历史。
  *
- * 只取 userInput 与 assistantText：工具调用行不重建，原因是工具结果属于
- * "上一轮执行的证据"，重新喂给模型既浪费 token，也可能让它误以为工具刚刚执行过。
- * 与 ZCode 一致——它的 history hydrator 同样只挑 provider-visible 的内容。
+ * 对齐 ZCode 的 provider-visible 规则：不只看 user/assistant 文本，还要把
+ * 工具调用与结果按顺序重建。只喂文本会让模型在第二轮忘掉"刚才执行过什么"，
+ * 从而重复读文件、重复跑命令；只喂 assistant 的工具调用而不喂结果则会被
+ * OpenAI 判成缺失 tool 响应（400）。
+ *
+ * 顺序规则：
+ * - assistant 文本与 tool-call 在同一 assistant 消息里，按行序排列；
+ * - 出现工具结果后，再出现的正文属于下一条 assistant 消息（模型在两段之间
+ *   看到了工具输出）；
+ * - 工具没跑完（inputStreaming/pendingApproval/running）时补一条 error 结果，
+ *   保证每个 tool-call 都有配对响应；
+ * - reasoning 与 timelineMarker 不进历史（ZCode 同样只保留 provider-visible 内容）。
  *
  * 用户行携带附件时按类型还原：图片读回 base64 作为视觉输入，文本文件内联为
  * 带文件名的上下文块。附件文件被外部删除时静默跳过该附件（历史仍可继续）。
@@ -24,17 +35,79 @@ export async function toChatHistory(
   attachmentReader?: AttachmentContentReader,
 ): Promise<ChatMessage[]> {
   const history: ChatMessage[] = [];
+  let parts: AssistantPart[] = [];
+  let toolResults: ChatMessage[] = [];
+
+  const flush = (): void => {
+    if (parts.length > 0) history.push({ role: "assistant", content: parts });
+    if (toolResults.length > 0) history.push(...toolResults);
+    parts = [];
+    toolResults = [];
+  };
+
   for (const row of rows) {
     if (row.kind === "userInput") {
+      flush();
       history.push({
         role: "user",
-        content: await buildUserMessageContent(row.text, row.attachments, attachmentReader),
+        content: await buildUserMessageContent(
+          row.text,
+          row.attachments,
+          attachmentReader,
+        ),
       });
-    } else if (row.kind === "assistantText" && row.text.trim().length > 0) {
-      history.push({ role: "assistant", content: row.text });
+      continue;
     }
+
+    if (row.kind === "assistantText") {
+      if (row.text.trim().length === 0) continue;
+      // 工具结果之后又出现的正文属于新的 assistant 消息。
+      if (toolResults.length > 0) flush();
+      parts.push({ type: "text", text: row.text });
+      continue;
+    }
+
+    if (row.kind !== "toolCall") continue;
+
+    parts.push({
+      type: "toolCall",
+      toolCallId: row.toolCallId,
+      toolName: row.toolName,
+      inputText:
+        row.inputText.trim().length > 0
+          ? row.inputText
+          : JSON.stringify(row.input ?? {}),
+    });
+    toolResults.push(toToolResultMessage(row));
   }
+
+  flush();
   return history;
+}
+
+function toToolResultMessage(
+  row: Extract<WireConversationRow, { kind: "toolCall" }>,
+): ChatMessage {
+  const base = {
+    role: "tool" as const,
+    toolCallId: row.toolCallId,
+    toolName: row.toolName,
+  };
+  if (row.status === "success") {
+    return { ...base, content: row.output?.text ?? "" };
+  }
+  if (row.status === "error") {
+    return {
+      ...base,
+      content: row.output?.text ?? row.error?.message ?? "Tool failed",
+      isError: true,
+    };
+  }
+  if (row.status === "cancelled") {
+    return { ...base, content: row.output?.text ?? "Cancelled", isError: true };
+  }
+  // 历史里的"还在跑"一定是被中断的轮：补一条失败结果，避免 dangling tool-call。
+  return { ...base, content: "The tool call did not complete.", isError: true };
 }
 
 /**
@@ -58,22 +131,30 @@ export async function buildUserMessageContent(
     if (attachment.kind === "image") {
       const dataBase64 = await attachmentReader.readImageBase64(attachment);
       if (dataBase64) {
-        imageParts.push({ type: "image", mediaType: attachment.mediaType, dataBase64 });
+        imageParts.push({
+          type: "image",
+          mediaType: attachment.mediaType,
+          dataBase64,
+        });
       }
       continue;
     }
     const content = await attachmentReader.readTextContent(attachment);
     if (content === null) continue;
-    textBlocks.push(`<attached-file name="${attachment.name}">\n${content}\n</attached-file>`);
+    textBlocks.push(
+      `<attached-file name="${attachment.name}">\n${content}\n</attached-file>`,
+    );
   }
 
-  const combinedText = textBlocks.length === 0 ? text : `${textBlocks.join("\n\n")}\n\n${text}`;
+  const combinedText =
+    textBlocks.length === 0 ? text : `${textBlocks.join("\n\n")}\n\n${text}`;
   if (imageParts.length === 0) {
     return combinedText;
   }
 
   const parts: ContentPart[] = [];
-  if (combinedText.trim().length > 0) parts.push({ type: "text", text: combinedText });
+  if (combinedText.trim().length > 0)
+    parts.push({ type: "text", text: combinedText });
   parts.push(...imageParts);
   return parts;
 }
