@@ -334,7 +334,13 @@ export function TimelineMarker({
   return (
     <div className="flex items-center gap-2 py-0.5 text-ui-xs text-[var(--color-foreground-subtlest)]">
       <span className="h-px flex-1 bg-[var(--color-border)]" />
-      <span>{label}</span>
+      <span
+        className={
+          marker.status === "running" ? "animated-gradient-text" : undefined
+        }
+      >
+        {label}
+      </span>
       <span className="h-px flex-1 bg-[var(--color-border)]" />
     </div>
   );

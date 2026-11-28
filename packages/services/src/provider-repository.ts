@@ -1,4 +1,9 @@
-import { createCipheriv, createDecipheriv, randomBytes, scryptSync } from "node:crypto";
+import {
+  createCipheriv,
+  createDecipheriv,
+  randomBytes,
+  scryptSync,
+} from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { Emitter, type Event } from "@vela/rpc";
 import {
@@ -49,16 +54,28 @@ export class SecretBox {
   encrypt(plaintext: string): string {
     const iv = randomBytes(IV_BYTES);
     const cipher = createCipheriv(ALGORITHM, this.key, iv);
-    const encrypted = Buffer.concat([cipher.update(plaintext, "utf8"), cipher.final()]);
+    const encrypted = Buffer.concat([
+      cipher.update(plaintext, "utf8"),
+      cipher.final(),
+    ]);
     const tag = cipher.getAuthTag();
     // 存储格式：iv.tag.ciphertext（base64），避免把三段拼进同一段二进制导致解析歧义。
-    return [iv.toString("base64"), tag.toString("base64"), encrypted.toString("base64")].join(".");
+    return [
+      iv.toString("base64"),
+      tag.toString("base64"),
+      encrypted.toString("base64"),
+    ].join(".");
   }
 
   decrypt(payload: string): string {
     const [ivPart, tagPart, dataPart] = payload.split(".");
-    if (!ivPart || !tagPart || !dataPart) throw new Error("Malformed ciphertext");
-    const decipher = createDecipheriv(ALGORITHM, this.key, Buffer.from(ivPart, "base64"));
+    if (!ivPart || !tagPart || !dataPart)
+      throw new Error("Malformed ciphertext");
+    const decipher = createDecipheriv(
+      ALGORITHM,
+      this.key,
+      Buffer.from(ivPart, "base64"),
+    );
     decipher.setAuthTag(Buffer.from(tagPart, "base64"));
     const decrypted = Buffer.concat([
       decipher.update(Buffer.from(dataPart, "base64")),
@@ -71,7 +88,8 @@ export class SecretBox {
 export class ProviderRepository {
   // Provider 视图的实时源（ZCode `useModelProviders` 的 onDidChange 双通道）。
   private readonly changes = new Emitter<ProviderChange>();
-  readonly onDidChange: Event<ProviderChange> = (listener) => this.changes.event(listener);
+  readonly onDidChange: Event<ProviderChange> = (listener) =>
+    this.changes.event(listener);
 
   constructor(
     private readonly sqlite: DatabaseSync,
@@ -97,7 +115,9 @@ export class ProviderRepository {
     return this.secretBox.decrypt(row.api_key_cipher);
   }
 
-  resolveConfig(providerId: string): { baseUrl: string | null; apiKey: string | null; kind: string } | null {
+  resolveConfig(
+    providerId: string,
+  ): { baseUrl: string | null; apiKey: string | null; kind: string } | null {
     const row = readRow<{
       base_url: string | null;
       kind: string;
@@ -112,8 +132,23 @@ export class ProviderRepository {
     return {
       baseUrl: row.base_url,
       kind: row.kind,
-      apiKey: row.api_key_cipher ? this.secretBox.decrypt(row.api_key_cipher) : null,
+      apiKey: row.api_key_cipher
+        ? this.secretBox.decrypt(row.api_key_cipher)
+        : null,
     };
+  }
+
+  /** 查询模型元数据（contextWindow 供自动压缩阈值使用）；不存在时返回 null。 */
+  findModel(providerId: string, modelId: string): ProviderModel | null {
+    const row = readRow<{ models: string }>(
+      this.sqlite,
+      "SELECT models FROM providers WHERE id = ?",
+      providerId,
+    );
+    if (!row) return null;
+    return (
+      parseModels(row.models).find((model) => model.id === modelId) ?? null
+    );
   }
 
   upsert(input: {
@@ -215,7 +250,10 @@ export class ProviderRepository {
     let position = 0;
     for (const preset of presets) {
       // 预置清单不必写 `enabled`；落盘时补齐为 true，读取侧 schema 仍能兼容旧数据。
-      const models = preset.models.map((model) => ({ ...model, enabled: model.enabled ?? true }));
+      const models = preset.models.map((model) => ({
+        ...model,
+        enabled: model.enabled ?? true,
+      }));
       this.sqlite
         .prepare(
           "INSERT INTO providers (id, name, kind, base_url, api_key_cipher, models, enabled, is_builtin, position, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
@@ -249,7 +287,11 @@ export class ProviderRepository {
     let candidate = base;
     let suffix = 2;
     while (
-      readRow<{ id: string }>(this.sqlite, "SELECT id FROM providers WHERE id = ?", candidate)
+      readRow<{ id: string }>(
+        this.sqlite,
+        "SELECT id FROM providers WHERE id = ?",
+        candidate,
+      )
     ) {
       candidate = base + "-" + String(suffix);
       suffix += 1;

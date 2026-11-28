@@ -233,6 +233,8 @@ export const messages = {
   "chat.slash.app.new.description": "开始一个新任务",
   "chat.slash.app.settings.label": "设置",
   "chat.slash.app.settings.description": "打开设置页",
+  "chat.slash.app.compact.label": "压缩上下文",
+  "chat.slash.app.compact.description": "压缩当前会话以释放上下文空间",
   // 附件（文案照 ZCode chat.composer.attachment / chat.attachments.*；
   // Vela 只支持图片与文本文件，类型/大小错误的文案是本仓补充项）。
   "chat.composer.attachment": "附件",

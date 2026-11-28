@@ -1,5 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowUp, FileText, LoaderCircle, Pencil, Plus, Square, X } from "lucide-react";
+import {
+  ArrowUp,
+  FileText,
+  LoaderCircle,
+  Pencil,
+  Plus,
+  Square,
+  X,
+} from "lucide-react";
 import { formatAttachmentSize } from "@vela/shared";
 import { useVelaStore } from "../store/StoreProvider.js";
 import { selectComposerText } from "../store/selectors.js";
@@ -55,6 +63,7 @@ export function Composer({
   const setText = useVelaStore((state) => state.setComposerText);
   const sendMessage = useVelaStore((state) => state.sendMessage);
   const cancelRun = useVelaStore((state) => state.cancelRun);
+  const compactSession = useVelaStore((state) => state.compactSession);
   // 控制面是唯一权威：`canStop` 来自会话快照/状态补丁，不靠字符串比较猜测。
   const canStop = useVelaStore((state) => state.control.canStop);
   // Host 权威输入路由：运行中提交 = 入队（ZCode `inputRouting.mode`）。
@@ -62,7 +71,9 @@ export function Composer({
   const sessionId = useVelaStore((state) => state.activeSessionId);
   const activeProjectId = useVelaStore((state) => state.activeProjectId);
   const sessionLoading = useVelaStore((state) => state.sessionLoading);
-  const awaitingApproval = useVelaStore((state) => state.pendingInteractions.length > 0);
+  const awaitingApproval = useVelaStore(
+    (state) => state.pendingInteractions.length > 0,
+  );
   // 输入历史作用域沿用 composer 草稿的 scope（session:<id> / draft:<projectId>）。
   const historyScope = useVelaStore((state) => composerScopeKey(state));
   // 队列编辑态（ZCode editQueueItem 的单窗口简化）：发送 = 原地替换队列项。
@@ -75,7 +86,8 @@ export function Composer({
   const runningStartedAt = useVelaStore((state) => {
     for (let index = state.rows.length - 1; index >= 0; index -= 1) {
       const row = state.rows[index];
-      if (row?.kind === "turnHeader") return row.state === "running" ? row.startedAt : null;
+      if (row?.kind === "turnHeader")
+        return row.state === "running" ? row.startedAt : null;
     }
     return null;
   });
@@ -83,7 +95,8 @@ export function Composer({
   // @ 文件引用的索引根：活动项目的 rootPath（草稿态也有项目）。
   const activeRootPath = useVelaStore(
     (state) =>
-      state.projects.find((project) => project.id === state.activeProjectId)?.rootPath ?? null,
+      state.projects.find((project) => project.id === state.activeProjectId)
+        ?.rootPath ?? null,
   );
 
   const [elapsedMs, setElapsedMs] = useState<number | null>(null);
@@ -147,8 +160,20 @@ export function Composer({
         run: () => onOpenSettings(),
       });
     }
+    if (sessionId) {
+      commands.push({
+        value: "compact",
+        label: t("chat.slash.app.compact.label"),
+        description: t("chat.slash.app.compact.description"),
+        keywords: ["compact", "compress", "压缩", "上下文"],
+        run: async () => {
+          await compactSession();
+          return true;
+        },
+      });
+    }
     return commands;
-  }, [onOpenSettings, startNewTask]);
+  }, [compactSession, onOpenSettings, sessionId, startNewTask]);
 
   // 添加上上下文 / @ 文件 / / 斜杠命令共用一套建议面板（ZCode PromptActionMenu + MentionPanel）。
   // 「附件」是 + 菜单「添加」分区的动作项：选中后打开文件选择，上传走附件服务。
@@ -196,7 +221,9 @@ export function Composer({
     const active = document.activeElement;
     if (
       active instanceof HTMLElement &&
-      active.closest('[role="dialog"], [role="menu"], [data-slot="popover-content"]')
+      active.closest(
+        '[role="dialog"], [role="menu"], [data-slot="popover-content"]',
+      )
     ) {
       return;
     }
@@ -243,7 +270,9 @@ export function Composer({
     <div className="relative">
       {/* 建议面板锚定在输入卡上沿（ZCode Popover side=top）：整宽、位于编辑器之上。 */}
       {assist.panel ? (
-        <div className="absolute inset-x-0 bottom-full z-30">{assist.panel}</div>
+        <div className="absolute inset-x-0 bottom-full z-30">
+          {assist.panel}
+        </div>
       ) : null}
       <div
         className={cn(
@@ -275,212 +304,240 @@ export function Composer({
           accept="image/png,image/jpeg,image/webp,image/gif,text/*,.md,.json,.yaml,.yml,.ts,.tsx,.js,.jsx,.mjs,.cjs,.py,.rs,.go,.java,.kt,.c,.cc,.cpp,.h,.hpp,.cs,.swift,.php,.css,.scss,.html,.htm,.vue,.svelte,.sql,.sh,.bash,.ps1,.bat,.log,.csv,.toml,.ini,.conf,.env,.xml,.graphql,.proto,.lua,.dart"
         />
 
-      {/* 附件 chips（ZCode ChatPromptEditor topContent）：图片显示本地缩略图，
+        {/* 附件 chips（ZCode ChatPromptEditor topContent）：图片显示本地缩略图，
           上传中显示进度态，失败项保留在原地供移除。 */}
-      {attachments.items.length > 0 ? (
-        <div className="flex flex-wrap gap-2">
-          {attachments.items.map((item) => (
-            <div
-              key={item.localId}
-              title={item.error ?? item.name}
-              className={cn(
-                "relative flex max-w-[240px] items-center gap-2 rounded-xl border bg-[var(--color-surface)] py-1 pl-1 pr-7",
-                item.status === "error"
-                  ? "border-[var(--color-danger)]/40"
-                  : "border-[var(--color-border)]",
-              )}
-            >
-              {item.kind === "image" && item.previewUrl ? (
-                <img
-                  src={item.previewUrl}
-                  alt={item.name}
-                  className="size-8 shrink-0 rounded-lg object-cover"
-                />
-              ) : (
-                <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-[var(--color-surface-hover)] text-[var(--color-foreground-subtle)]">
-                  {item.status === "uploading" ? (
-                    <LoaderCircle className="size-4 animate-spin" strokeWidth={1.8} />
-                  ) : (
-                    <FileText className="size-4" strokeWidth={1.8} />
-                  )}
-                </span>
-              )}
-              <span className="min-w-0">
-                <span className="block truncate text-ui-sm text-[var(--color-foreground)]">
-                  {item.name}
-                </span>
-                <span
-                  className={cn(
-                    "block truncate text-ui-xs",
-                    item.status === "error"
-                      ? "text-[var(--color-danger)]"
-                      : "text-[var(--color-foreground-subtlest)]",
-                  )}
-                >
-                  {item.status === "error"
-                    ? item.error
-                    : item.status === "uploading"
-                      ? t("chat.attachments.uploading")
-                      : formatAttachmentSize(item.sizeBytes)}
-                </span>
-              </span>
-              <button
-                type="button"
-                aria-label={t("chat.attachments.remove")}
-                title={t("chat.attachments.remove")}
-                onClick={() => attachments.remove(item.localId)}
-                className="absolute right-1.5 top-1.5 flex size-4 items-center justify-center rounded text-[var(--color-foreground-subtle)] transition-colors hover:text-[var(--color-foreground)]"
+        {attachments.items.length > 0 ? (
+          <div className="flex flex-wrap gap-2">
+            {attachments.items.map((item) => (
+              <div
+                key={item.localId}
+                title={item.error ?? item.name}
+                className={cn(
+                  "relative flex max-w-[240px] items-center gap-2 rounded-xl border bg-[var(--color-surface)] py-1 pl-1 pr-7",
+                  item.status === "error"
+                    ? "border-[var(--color-danger)]/40"
+                    : "border-[var(--color-border)]",
+                )}
               >
-                <X className="size-3" strokeWidth={2} />
-              </button>
-            </div>
-          ))}
-        </div>
-      ) : null}
+                {item.kind === "image" && item.previewUrl ? (
+                  <img
+                    src={item.previewUrl}
+                    alt={item.name}
+                    className="size-8 shrink-0 rounded-lg object-cover"
+                  />
+                ) : (
+                  <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-[var(--color-surface-hover)] text-[var(--color-foreground-subtle)]">
+                    {item.status === "uploading" ? (
+                      <LoaderCircle
+                        className="size-4 animate-spin"
+                        strokeWidth={1.8}
+                      />
+                    ) : (
+                      <FileText className="size-4" strokeWidth={1.8} />
+                    )}
+                  </span>
+                )}
+                <span className="min-w-0">
+                  <span className="block truncate text-ui-sm text-[var(--color-foreground)]">
+                    {item.name}
+                  </span>
+                  <span
+                    className={cn(
+                      "block truncate text-ui-xs",
+                      item.status === "error"
+                        ? "text-[var(--color-danger)]"
+                        : "text-[var(--color-foreground-subtlest)]",
+                    )}
+                  >
+                    {item.status === "error"
+                      ? item.error
+                      : item.status === "uploading"
+                        ? t("chat.attachments.uploading")
+                        : formatAttachmentSize(item.sizeBytes)}
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  aria-label={t("chat.attachments.remove")}
+                  title={t("chat.attachments.remove")}
+                  onClick={() => attachments.remove(item.localId)}
+                  className="absolute right-1.5 top-1.5 flex size-4 items-center justify-center rounded text-[var(--color-foreground-subtle)] transition-colors hover:text-[var(--color-foreground)]"
+                >
+                  <X className="size-3" strokeWidth={2} />
+                </button>
+              </div>
+            ))}
+          </div>
+        ) : null}
 
-      {/* 队列编辑态横幅：此时发送不会新建 turn，而是原地替换被编辑的队列项。 */}
-      {queueEditing ? (
-        <div className="flex items-center gap-2 rounded-lg bg-[var(--color-surface)] px-2.5 py-1.5 text-ui-caption text-[var(--color-foreground-subtle)]">
-          <Pencil className="size-3.5 shrink-0" aria-hidden="true" />
-          <span className="min-w-0 flex-1 truncate">{t("chat.queue.editing")}</span>
-          <button
-            type="button"
-            aria-label={t("chat.queue.editCancel")}
-            title={t("chat.queue.editCancel")}
-            className="shrink-0 transition-colors hover:text-[var(--color-foreground)]"
-            onClick={cancelQueueEdit}
-          >
-            <X className="size-3.5" aria-hidden="true" />
-          </button>
-        </div>
-      ) : null}
+        {/* 队列编辑态横幅：此时发送不会新建 turn，而是原地替换被编辑的队列项。 */}
+        {queueEditing ? (
+          <div className="flex items-center gap-2 rounded-lg bg-[var(--color-surface)] px-2.5 py-1.5 text-ui-caption text-[var(--color-foreground-subtle)]">
+            <Pencil className="size-3.5 shrink-0" aria-hidden="true" />
+            <span className="min-w-0 flex-1 truncate">
+              {t("chat.queue.editing")}
+            </span>
+            <button
+              type="button"
+              aria-label={t("chat.queue.editCancel")}
+              title={t("chat.queue.editCancel")}
+              className="shrink-0 transition-colors hover:text-[var(--color-foreground)]"
+              onClick={cancelQueueEdit}
+            >
+              <X className="size-3.5" aria-hidden="true" />
+            </button>
+          </div>
+        ) : null}
 
-      <textarea
-        ref={textareaRef}
-        value={text}
-        onChange={(event) => {
-          setText(event.target.value);
-          // 手动编辑即退出回溯态：下键回空后才重新从最新一条开始。
-          historyIndexRef.current = null;
-          // @ / / 触发面板跟随输入实时过滤（ZCode MentionPlugin / SlashCommandPlugin）。
-          assist.handleTextChange(event.target.value, event.target.selectionStart);
-        }}
-        onKeyDown={(event) => {
-          // 建议面板打开时优先消费键盘（上下循环、Enter/Tab 确认、Esc 关闭）。
-          if (assist.handleKeyDown(event)) return;
-          if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
-            event.preventDefault();
-            // 修饰键反转投递（ZCode modifiedEnterReversesDelivery 的默认开语义）。
-            void submit({ startNow: event.ctrlKey || event.metaKey });
-          }
-          // 上/下键召回已发送输入（ZCode promptHistory）：光标在行首/行尾才接管，
-          // 多行文本中的方向移动不受影响。
-          if (
-            !event.nativeEvent.isComposing &&
-            (event.key === "ArrowUp" || event.key === "ArrowDown")
-          ) {
-            const el = event.currentTarget;
-            const atStart = el.selectionStart === 0 && el.selectionEnd === 0;
-            const atEnd =
-              el.selectionStart === el.value.length && el.selectionEnd === el.value.length;
-            const direction = event.key === "ArrowUp" ? (atStart ? "up" : null) : atEnd ? "down" : null;
-            if (direction !== null) {
-              const result = navigatePromptHistory(historyEntries, historyIndexRef.current, direction);
-              if (result.shouldHandle) {
-                event.preventDefault();
-                historyIndexRef.current = result.nextIndex;
-                setText(result.nextValue);
+        <textarea
+          ref={textareaRef}
+          value={text}
+          onChange={(event) => {
+            setText(event.target.value);
+            // 手动编辑即退出回溯态：下键回空后才重新从最新一条开始。
+            historyIndexRef.current = null;
+            // @ / / 触发面板跟随输入实时过滤（ZCode MentionPlugin / SlashCommandPlugin）。
+            assist.handleTextChange(
+              event.target.value,
+              event.target.selectionStart,
+            );
+          }}
+          onKeyDown={(event) => {
+            // 建议面板打开时优先消费键盘（上下循环、Enter/Tab 确认、Esc 关闭）。
+            if (assist.handleKeyDown(event)) return;
+            if (
+              event.key === "Enter" &&
+              !event.shiftKey &&
+              !event.nativeEvent.isComposing
+            ) {
+              event.preventDefault();
+              // 修饰键反转投递（ZCode modifiedEnterReversesDelivery 的默认开语义）。
+              void submit({ startNow: event.ctrlKey || event.metaKey });
+            }
+            // 上/下键召回已发送输入（ZCode promptHistory）：光标在行首/行尾才接管，
+            // 多行文本中的方向移动不受影响。
+            if (
+              !event.nativeEvent.isComposing &&
+              (event.key === "ArrowUp" || event.key === "ArrowDown")
+            ) {
+              const el = event.currentTarget;
+              const atStart = el.selectionStart === 0 && el.selectionEnd === 0;
+              const atEnd =
+                el.selectionStart === el.value.length &&
+                el.selectionEnd === el.value.length;
+              const direction =
+                event.key === "ArrowUp"
+                  ? atStart
+                    ? "up"
+                    : null
+                  : atEnd
+                    ? "down"
+                    : null;
+              if (direction !== null) {
+                const result = navigatePromptHistory(
+                  historyEntries,
+                  historyIndexRef.current,
+                  direction,
+                );
+                if (result.shouldHandle) {
+                  event.preventDefault();
+                  historyIndexRef.current = result.nextIndex;
+                  setText(result.nextValue);
+                }
               }
             }
+          }}
+          rows={1}
+          placeholder={
+            sessionLoading && sessionId
+              ? // 对齐 ZCode：connecting 时 placeholder 为空，由内容区展示加载状态。
+                ""
+              : elapsedMs !== null
+                ? // 运行中显示"工作中 N"（ZCode `workingDurationLabel` 同款）。
+                  t("chat.history.workingFor", {
+                    duration: formatWorkDuration(elapsedMs),
+                  })
+                : canCompose
+                  ? t(
+                      resolveChatPlaceholderKey({
+                        hasHistoryMessages: hasHistory,
+                        isTaskProcessing: canStop,
+                      }),
+                    )
+                  : t("chat.placeholder.noSession")
           }
-        }}
-        rows={1}
-        placeholder={
-          sessionLoading && sessionId
-            ? // 对齐 ZCode：connecting 时 placeholder 为空，由内容区展示加载状态。
-              ""
-            : elapsedMs !== null
-              ? // 运行中显示"工作中 N"（ZCode `workingDurationLabel` 同款）。
-                t("chat.history.workingFor", { duration: formatWorkDuration(elapsedMs) })
-              : canCompose
-                ? t(
-                    resolveChatPlaceholderKey({
-                      hasHistoryMessages: hasHistory,
-                      isTaskProcessing: canStop,
-                    }),
-                  )
-                : t("chat.placeholder.noSession")
-        }
-        disabled={disabled}
-        className={cn(
-          "max-h-[268px] w-full resize-none bg-transparent px-1 py-0.5 text-ui-base leading-relaxed",
-          "text-[var(--color-foreground)] placeholder:text-[var(--color-foreground-subtlest)]",
-          "outline-none disabled:opacity-50",
-        )}
-      />
-
-      {/* 工具栏对齐 ZCode ChatPromptEditor：leading 是「+」添加上下文与权限模式切换，
-          trailing 右对齐（模型 / 发送）。 */}
-      <div className="flex items-end gap-3">
-        <div className="flex min-w-0 flex-1 items-center">
-          <button
-            type="button"
-            aria-label={t("chat.composer.actionMenu")}
-            aria-haspopup="menu"
-            title={t("chat.composer.actionMenu")}
-            disabled={disabled}
-            onMouseDown={(event) => event.preventDefault()}
-            onClick={assist.openActionMenu}
-            className="flex size-7 shrink-0 items-center justify-center rounded-lg text-[var(--color-foreground-subtle)] transition-colors hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-foreground)] disabled:pointer-events-none disabled:opacity-50"
-          >
-            <Plus className="size-4" strokeWidth={1.8} />
-          </button>
-          <ComposerPermissionMenu />
-        </div>
-        <div className="ml-auto flex shrink-0 items-center justify-end gap-1.5">
-          <ComposerModelMenu />
-          {showStop ? (
-            <Button
-              variant="secondary"
-              size="icon"
-              title={t("chat.stop")}
-              aria-label={t("chat.stop")}
-              className="rounded-full"
-              onClick={() => void cancelRun()}
-            >
-              <Square className="size-3 fill-current" strokeWidth={0} />
-            </Button>
-          ) : (
-            <Button
-              variant="primary"
-              size="icon"
-              title={
-                queueEditing
-                  ? t("chat.queue.editSubmit")
-                  : routingMode === "enqueue"
-                    ? t("chat.queue.enqueue")
-                    : t("chat.send")
-              }
-              aria-label={
-                queueEditing
-                  ? t("chat.queue.editSubmit")
-                  : routingMode === "enqueue"
-                    ? t("chat.queue.enqueue")
-                    : t("chat.send")
-              }
-              disabled={
-                disabled ||
-                attachments.uploading ||
-                (text.trim().length === 0 && !attachments.hasAttachments)
-              }
-              className="rounded-full bg-[var(--color-brand)] text-ui-base text-[var(--color-foreground-inverse)] hover:bg-[var(--color-brand)]/80 hover:opacity-100"
-              onClick={(event) => void submit({ startNow: event.ctrlKey || event.metaKey })}
-            >
-              <ArrowUp className="size-4" strokeWidth={2.2} />
-            </Button>
+          disabled={disabled}
+          className={cn(
+            "max-h-[268px] w-full resize-none bg-transparent px-1 py-0.5 text-ui-base leading-relaxed",
+            "text-[var(--color-foreground)] placeholder:text-[var(--color-foreground-subtlest)]",
+            "outline-none disabled:opacity-50",
           )}
+        />
+
+        {/* 工具栏对齐 ZCode ChatPromptEditor：leading 是「+」添加上下文与权限模式切换，
+          trailing 右对齐（模型 / 发送）。 */}
+        <div className="flex items-end gap-3">
+          <div className="flex min-w-0 flex-1 items-center">
+            <button
+              type="button"
+              aria-label={t("chat.composer.actionMenu")}
+              aria-haspopup="menu"
+              title={t("chat.composer.actionMenu")}
+              disabled={disabled}
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={assist.openActionMenu}
+              className="flex size-7 shrink-0 items-center justify-center rounded-lg text-[var(--color-foreground-subtle)] transition-colors hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-foreground)] disabled:pointer-events-none disabled:opacity-50"
+            >
+              <Plus className="size-4" strokeWidth={1.8} />
+            </button>
+            <ComposerPermissionMenu />
+          </div>
+          <div className="ml-auto flex shrink-0 items-center justify-end gap-1.5">
+            <ComposerModelMenu />
+            {showStop ? (
+              <Button
+                variant="secondary"
+                size="icon"
+                title={t("chat.stop")}
+                aria-label={t("chat.stop")}
+                className="rounded-full"
+                onClick={() => void cancelRun()}
+              >
+                <Square className="size-3 fill-current" strokeWidth={0} />
+              </Button>
+            ) : (
+              <Button
+                variant="primary"
+                size="icon"
+                title={
+                  queueEditing
+                    ? t("chat.queue.editSubmit")
+                    : routingMode === "enqueue"
+                      ? t("chat.queue.enqueue")
+                      : t("chat.send")
+                }
+                aria-label={
+                  queueEditing
+                    ? t("chat.queue.editSubmit")
+                    : routingMode === "enqueue"
+                      ? t("chat.queue.enqueue")
+                      : t("chat.send")
+                }
+                disabled={
+                  disabled ||
+                  attachments.uploading ||
+                  (text.trim().length === 0 && !attachments.hasAttachments)
+                }
+                className="rounded-full bg-[var(--color-brand)] text-ui-base text-[var(--color-foreground-inverse)] hover:bg-[var(--color-brand)]/80 hover:opacity-100"
+                onClick={(event) =>
+                  void submit({ startNow: event.ctrlKey || event.metaKey })
+                }
+              >
+                <ArrowUp className="size-4" strokeWidth={2.2} />
+              </Button>
+            )}
+          </div>
         </div>
-      </div>
       </div>
     </div>
   );

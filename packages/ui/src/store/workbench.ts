@@ -423,6 +423,20 @@ export const useWorkbench = create<WorkbenchState & WorkbenchActions>(
       }
     },
 
+    async compactSession() {
+      const sessionId = get().activeSessionId;
+      if (!sessionId) return false;
+      try {
+        const result = await requireServices().agentService.compact({
+          sessionId,
+        });
+        return result.compacted;
+      } catch (error) {
+        set({ errorMessage: describeError(error) });
+        return false;
+      }
+    },
+
     async selectSession(sessionId) {
       const services = requireServices();
       // 对齐 ZCode `useProjectTaskNavigation` 的 sequence：慢的 open 返回时，

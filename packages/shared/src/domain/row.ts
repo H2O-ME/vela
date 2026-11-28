@@ -217,6 +217,12 @@ export const timelineMarkerPayloadSchema = z.object({
   status: z.enum(["running", "success", "failed", "noop", "cancelled"]),
   tokensBefore: z.number().optional(),
   tokensAfter: z.number().optional(),
+  /**
+   * 压缩摘要正文（成功时）。ZCode 把 summary 存成隐藏 user 消息；
+   * Vela 挂在边界 marker 上——marker 位置即"此前历史已折叠"的边界，
+   * 历史水合遇到它时以 summary 重新开场，不必引入隐藏消息类型。
+   */
+  summary: z.string().optional(),
 });
 
 export type TimelineMarkerPayload = z.infer<typeof timelineMarkerPayloadSchema>;

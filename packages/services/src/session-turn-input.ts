@@ -46,6 +46,23 @@ export async function toChatHistory(
   };
 
   for (const row of rows) {
+    if (
+      row.kind === "timelineMarker" &&
+      row.marker.type === "compact" &&
+      row.marker.status === "success" &&
+      row.marker.summary !== undefined
+    ) {
+      // 压缩边界：此前历史已被 summary 替代；marker 之后的持久行是保留段。
+      history.length = 0;
+      parts = [];
+      toolResults = [];
+      history.push({
+        role: "user",
+        content: `This session is being continued from a previous conversation that ran out of context.\n\n${row.marker.summary}`,
+      });
+      continue;
+    }
+
     if (row.kind === "userInput") {
       flush();
       history.push({

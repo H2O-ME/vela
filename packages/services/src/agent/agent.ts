@@ -41,7 +41,8 @@ export class AgentService implements IAgentService {
     // 订阅一个已删除的会话必须立刻失败：否则 listen 成功但永远没有快照，
     // 客户端只能等到首帧超时才发现。同步抛出会被 ChannelServer 转成
     // rpc.listen 的错误回包，客户端 onError 能立即显示重试面板。
-    if (!this.runtime.hasSession(params.sessionId)) throw new Error("session.not-found");
+    if (!this.runtime.hasSession(params.sessionId))
+      throw new Error("session.not-found");
 
     // 不能按 sessionId 缓存这个 Event：SessionRuntime 在最后一个监听器离开时
     // 会把 emitter 从 `emitters` map 删除，缓存的 Event 仍指向旧 emitter。
@@ -74,13 +75,24 @@ export class AgentService implements IAgentService {
     return Promise.resolve({ ok: true } as const);
   }
 
-  removeQueued(input: { sessionId: string; queueItemId: string }): Promise<{ ok: true }> {
-    this.runtime.removeQueued(input.sessionId, input.queueItemId);
+  compact(input: { sessionId: string }): Promise<{ compacted: boolean }> {
+    return this.runtime.compactNow(input.sessionId);
+  }
+
+  removeQueued(input: {
+    sessionId: string;
+    queueItemId: string;
+  }): Promise<{ ok: true }> {
+    this.runtime.queue.remove(input.sessionId, input.queueItemId);
     return Promise.resolve({ ok: true } as const);
   }
 
-  editQueued(input: { sessionId: string; queueItemId: string; text: string }): Promise<{ ok: true }> {
-    this.runtime.editQueued(input.sessionId, input.queueItemId, input.text);
+  editQueued(input: {
+    sessionId: string;
+    queueItemId: string;
+    text: string;
+  }): Promise<{ ok: true }> {
+    this.runtime.queue.edit(input.sessionId, input.queueItemId, input.text);
     return Promise.resolve({ ok: true } as const);
   }
 
@@ -89,18 +101,28 @@ export class AgentService implements IAgentService {
     queueItemId: string;
     beforeQueueItemId: string | null;
   }): Promise<{ ok: true }> {
-    this.runtime.reorderQueued(input.sessionId, input.queueItemId, input.beforeQueueItemId);
+    this.runtime.queue.reorder(
+      input.sessionId,
+      input.queueItemId,
+      input.beforeQueueItemId,
+    );
     return Promise.resolve({ ok: true } as const);
   }
 
-  sendQueuedNow(input: { sessionId: string; queueItemId: string }): Promise<{ ok: true }> {
+  sendQueuedNow(input: {
+    sessionId: string;
+    queueItemId: string;
+  }): Promise<{ ok: true }> {
     // 过期的队列项必须报错：界面按旧快照点按钮时，静默无反应会让用户以为卡住。
-    this.runtime.sendQueuedNow(input.sessionId, input.queueItemId);
+    this.runtime.queue.sendNow(input.sessionId, input.queueItemId);
     return Promise.resolve({ ok: true } as const);
   }
 
-  setAutoDrain(input: { sessionId: string; autoDrain: boolean }): Promise<{ ok: true }> {
-    this.runtime.setAutoDrain(input.sessionId, input.autoDrain);
+  setAutoDrain(input: {
+    sessionId: string;
+    autoDrain: boolean;
+  }): Promise<{ ok: true }> {
+    this.runtime.queue.setAutoDrain(input.sessionId, input.autoDrain);
     return Promise.resolve({ ok: true } as const);
   }
 

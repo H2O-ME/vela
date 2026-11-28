@@ -90,9 +90,15 @@ const id = z.string().min(1);
 const okResult = z.object({ ok: z.literal(true) }).strict();
 
 const schemas = {
-  projectAdd: z.object({ rootPath: id, name: z.string().min(1).optional() }).strict(),
+  projectAdd: z
+    .object({ rootPath: id, name: z.string().min(1).optional() })
+    .strict(),
   projectUpdate: z
-    .object({ projectId: id, name: z.string().min(1).optional(), pinned: z.boolean().optional() })
+    .object({
+      projectId: id,
+      name: z.string().min(1).optional(),
+      pinned: z.boolean().optional(),
+    })
     .strict(),
   projectId: z.object({ projectId: id }).strict(),
 
@@ -115,9 +121,15 @@ const schemas = {
       attachments: z.array(chatAttachmentRefSchema).optional(),
     })
     .strict(),
-  agentEditQueued: z.object({ sessionId: id, queueItemId: id, text: z.string().min(1) }).strict(),
+  agentEditQueued: z
+    .object({ sessionId: id, queueItemId: id, text: z.string().min(1) })
+    .strict(),
   agentReorderQueued: z
-    .object({ sessionId: id, queueItemId: id, beforeQueueItemId: id.nullable() })
+    .object({
+      sessionId: id,
+      queueItemId: id,
+      beforeQueueItemId: id.nullable(),
+    })
     .strict(),
   agentQueueItem: z.object({ sessionId: id, queueItemId: id }).strict(),
   agentAutoDrain: z.object({ sessionId: id, autoDrain: z.boolean() }).strict(),
@@ -177,11 +189,19 @@ const schemas = {
   gitDiff: z.object({ rootPath: id, path: z.string().optional() }).strict(),
 
   terminalCreate: z
-    .object({ rootPath: id, cols: z.number().int().positive(), rows: z.number().int().positive() })
+    .object({
+      rootPath: id,
+      cols: z.number().int().positive(),
+      rows: z.number().int().positive(),
+    })
     .strict(),
   terminalWrite: z.object({ terminalId: id, data: z.string() }).strict(),
   terminalResize: z
-    .object({ terminalId: id, cols: z.number().int().positive(), rows: z.number().int().positive() })
+    .object({
+      terminalId: id,
+      cols: z.number().int().positive(),
+      rows: z.number().int().positive(),
+    })
     .strict(),
   terminalId: z.object({ terminalId: id }).strict(),
 } as const;
@@ -190,14 +210,20 @@ export const hostSchemas = { okResult } as const;
 
 // ---------------------------------------------------------------------------
 
-export async function createHost(transport: Transport, options: HostOptions): Promise<VelaHost> {
+export async function createHost(
+  transport: Transport,
+  options: HostOptions,
+): Promise<VelaHost> {
   const paths = resolveAppPaths(options.userDataDir);
   const secret = loadOrCreateSecret(paths);
   const database = await openDatabase(paths.databaseFile);
 
   const projectsRepo = new ProjectRepository(database.db, database.sqlite);
   const sessionsRepo = new SessionRepository(database.db, database.sqlite);
-  const providersRepo = new ProviderRepository(database.sqlite, new SecretBox(secret));
+  const providersRepo = new ProviderRepository(
+    database.sqlite,
+    new SecretBox(secret),
+  );
   providersRepo.seedDefaults(providerPresets);
 
   // 上次进程可能被强杀，数据库里残留 running/prewarming：
@@ -208,7 +234,11 @@ export async function createHost(transport: Transport, options: HostOptions): Pr
     onError: (error, context) => {
       // Host 侧错误只出现在主进程日志里；不把堆栈经 RPC 回传 renderer，
       // 避免泄漏本地路径等内部信息。
-      console.error("[vela-host] rpc error", context.method ?? "(unknown)", error);
+      console.error(
+        "[vela-host] rpc error",
+        context.method ?? "(unknown)",
+        error,
+      );
     },
   });
 
@@ -239,7 +269,11 @@ export async function createHost(transport: Transport, options: HostOptions): Pr
     sessions: sessionsRepo,
     projects: projectsRepo,
     createProvider: (input) => createProvider(input),
-    resolveProviderConfig: (providerId) => providersRepo.resolveConfig(providerId),
+    resolveProviderConfig: (providerId) =>
+      providersRepo.resolveConfig(providerId),
+    resolveContextWindow: (model) =>
+      providersRepo.findModel(model.providerId, model.modelId)?.contextWindow ??
+      null,
     attachmentReader: attachments,
     mcp,
   });
@@ -257,12 +291,22 @@ export async function createHost(transport: Transport, options: HostOptions): Pr
       create: { params: schemas.sessionCreate, result: sessionSchema },
       patch: { params: schemas.sessionPatch, result: sessionSchema },
       remove: { params: schemas.sessionId, result: okResult },
-      rows: { params: schemas.sessionId, result: z.array(displayConversationRowSchema) },
-      rowsRange: { params: rowsRangeQuerySchema, result: rowsRangeResultSchema },
+      rows: {
+        params: schemas.sessionId,
+        result: z.array(displayConversationRowSchema),
+      },
+      rowsRange: {
+        params: rowsRangeQuerySchema,
+        result: rowsRangeResultSchema,
+      },
     })
     .register(IAgentService, new AgentService(runtime), {
       send: { params: schemas.agentSend, result: okResult },
       cancel: { params: schemas.sessionId, result: okResult },
+      compact: {
+        params: schemas.sessionId,
+        result: z.object({ compacted: z.boolean() }).strict(),
+      },
       removeQueued: { params: schemas.agentQueueItem, result: okResult },
       editQueued: { params: schemas.agentEditQueued, result: okResult },
       reorderQueued: { params: schemas.agentReorderQueued, result: okResult },
@@ -294,7 +338,10 @@ export async function createHost(transport: Transport, options: HostOptions): Pr
       resize: { params: schemas.terminalResize, result: okResult },
       dispose: { params: schemas.terminalId, result: okResult },
     })
-    .register(IAppService, new AppServiceImpl(options.version, options.platform, paths.userDataDir));
+    .register(
+      IAppService,
+      new AppServiceImpl(options.version, options.platform, paths.userDataDir),
+    );
 
   const channelServer = new ChannelServer(peer, "local");
   collection.exposeOnChannelServer(channelServer);
@@ -340,10 +387,12 @@ function assertChannelsCoverAccessor(
   services: IServiceAccessor,
 ): void {
   const channels = new Set(collection.channelNames());
-  const expected = new Set(Object.keys(ServiceChannels).map((key) => {
-    const channel = ServiceChannels[key as keyof typeof ServiceChannels];
-    return channel;
-  }));
+  const expected = new Set(
+    Object.keys(ServiceChannels).map((key) => {
+      const channel = ServiceChannels[key as keyof typeof ServiceChannels];
+      return channel;
+    }),
+  );
 
   for (const channel of channels) {
     if (!expected.has(channel as never)) {
@@ -354,8 +403,11 @@ function assertChannelsCoverAccessor(
   const accessorCount = Object.keys(services).length;
   if (channels.size !== accessorCount) {
     throw new Error(
-      "Channel/accessor mismatch: " + String(channels.size) + " channels vs " +
-        String(accessorCount) + " accessor entries",
+      "Channel/accessor mismatch: " +
+        String(channels.size) +
+        " channels vs " +
+        String(accessorCount) +
+        " accessor entries",
     );
   }
 }

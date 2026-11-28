@@ -6,8 +6,6 @@ import type {
   ModelSelection,
   PermissionDecision,
   PermissionUpdate,
-  QueueItem,
-  QueueState,
   RequestedDelivery,
   SessionControl,
   SessionErrorInfo,
@@ -36,6 +34,7 @@ import { SessionPermissionCoordinator } from "./session-permission-coordinator.j
 import { assertCanSend } from "./session-send-guard.js";
 import { TurnFileChangeTracker } from "./session-file-changes.js";
 import { SessionFileChangeService } from "./session-file-change-service.js";
+import { SessionCompactor } from "./session-compactor.js";
 import {
   buildSystemPrompt,
   buildUserMessageContent,
@@ -89,6 +88,8 @@ export interface SessionRuntimeDeps {
     apiKey: string | null;
     kind: string;
   } | null;
+  /** 模型声明的上下文窗口；缺省时压缩策略用 200k 兜底。 */
+  resolveContextWindow?: (model: ModelSelection) => number | null;
   /**
    * MCP 端口（可选）。
    *
@@ -125,19 +126,18 @@ export class SessionRuntime {
   private readonly readFileStates = new Map<string, ReadFileStateMap>();
   /** 会话任务清单（TodoWrite 整体替换；Host 内存态，随快照下发）。 */
   private readonly todosBySession = new Map<string, TodoItem[]>();
-  /**
-   * 输入队列（Host 内存权威，不落库）。生命周期与队列状态机都在
-   * `SessionInputQueue` 里；runtime 只提供"是否在跑 / 停止 / 开始一轮"。
-   */
-  private readonly inputQueue: SessionInputQueue;
+  /** 输入队列（Host 内存权威，不落库）；AgentService 直接调用，runtime 不再逐个转发。 */
+  readonly queue: SessionInputQueue;
   private readonly permissionBroker: PolicyPermissionBroker;
   /** 挂起审批状态机（拆分原因见 session-permission-coordinator.ts 文件头）。 */
   private readonly permissions: SessionPermissionCoordinator;
   /** 文件变更明细 / 撤销（拆分原因见 session-file-change-service.ts 文件头）。 */
   readonly fileChanges: SessionFileChangeService;
+  /** 自动上下文压缩（拆分原因见 session-compactor.ts 文件头）。 */
+  private readonly compactor: SessionCompactor;
 
   constructor(private readonly deps: SessionRuntimeDeps) {
-    this.inputQueue = new SessionInputQueue({
+    this.queue = new SessionInputQueue({
       isRunning: (sessionId) => this.activeTurns.has(sessionId),
       cancel: (sessionId) => this.cancel(sessionId),
       startTurn: (sessionId, text, attachments) => {
@@ -148,13 +148,13 @@ export class SessionRuntime {
             // 只有前置校验会在这里抛出（落行之后的失败由 startTurn 内部收尾）；
             // 把文本放回队首，用户的输入意图不能因为一次配置错误消失。
             console.error("[vela-host] queued turn failed", error);
-            this.inputQueue.restore(sessionId, text, attachments);
+            this.queue.restore(sessionId, text, attachments);
           },
         );
       },
       onChange: (sessionId) => {
         this.frames.broadcastState(sessionId, {
-          queue: this.inputQueue.stateFor(sessionId),
+          queue: this.queue.stateFor(sessionId),
         });
       },
     });
@@ -165,7 +165,7 @@ export class SessionRuntime {
         usage: this.state.usageFor(sessionId),
         pendingInteractions: this.state.pendingInteractionsFor(sessionId),
         inputRouting: this.inputRoutingFor(sessionId),
-        queue: this.inputQueue.stateFor(sessionId),
+        queue: this.queue.stateFor(sessionId),
         todos: this.todosBySession.get(sessionId) ?? [],
       }),
     });
@@ -180,6 +180,13 @@ export class SessionRuntime {
       this.deps.sessions,
       this.deps.projects,
       this.frames,
+    );
+    this.compactor = new SessionCompactor(
+      this.deps.sessions,
+      this.frames,
+      (input) => this.deps.createProvider(input),
+      this.deps.attachmentReader,
+      this.deps.resolveContextWindow,
     );
     this.permissionBroker = new PolicyPermissionBroker(
       {
@@ -295,6 +302,18 @@ export class SessionRuntime {
         this.deps.attachmentReader,
       );
 
+      // 自动压缩必须在写本轮 userInput 之前：marker 落在上一轮末尾，
+      // 保留段从 marker 之后开始，历史水合才能按同一顺序重建。
+      const compactedHistory = await this.compactor.compactIfNeeded({
+        sessionId,
+        turnId,
+        provider,
+        model,
+        history,
+        signal: abort.signal,
+      });
+      const effectiveHistory = compactedHistory ?? history;
+
       // 本轮输入同上：图片附件进视觉输入，文本附件内联进 prompt 文本。
       const userContent = await buildUserMessageContent(
         text,
@@ -325,7 +344,7 @@ export class SessionRuntime {
         turnId,
         rootPath: project.rootPath,
         systemPrompt: buildSystemPrompt(project.rootPath),
-        history,
+        history: effectiveHistory,
         userInput: text,
         ...(typeof userContent === "string" ? {} : { userContent }),
         provider,
@@ -364,6 +383,11 @@ export class SessionRuntime {
         projection.settle("failed");
       }
     } finally {
+      // 最近一次模型请求的输入 token 是下一轮压缩判断的基线。
+      const latestInputTokens = projection.latestInputTokens();
+      if (latestInputTokens !== null) {
+        this.compactor.recordLatestInputTokens(sessionId, latestInputTokens);
+      }
       // 权限等待不属于执行工时（ZCode header.activeMs）：收尾时把仍在挂起的
       // 等待也算进去，避免"等待授权 5 分钟"被显示成"已工作 5 分钟"。
       const active = this.activeTurns.get(sessionId);
@@ -415,7 +439,7 @@ export class SessionRuntime {
       });
       // 队列续跑必须放在所有收尾之后：此时 activeTurns 已清空、phase 已落库，
       // 下一轮 send 的 assertCanSend 看到的是干净的会话状态。
-      this.inputQueue.afterTurn(sessionId, outcome);
+      this.queue.afterTurn(sessionId, outcome);
     }
   }
 
@@ -433,11 +457,16 @@ export class SessionRuntime {
     if (requestedDelivery === "startNow") {
       // 运行中抢占不做前置校验（会话忙对抢占无意义）；空闲路径照常校验。
       if (!this.activeTurns.has(sessionId)) this.assertCanSend(sessionId);
-      this.inputQueue.preemptWith(sessionId, text, attachments);
+      this.queue.preemptWith(sessionId, text, attachments);
       return "startNow";
     }
     if (requestedDelivery === "queue" || this.activeTurns.has(sessionId)) {
-      this.enqueue(sessionId, text, attachments);
+      // 入队不写行：队列项还不是对话内容（ZCode enqueue 同语义）。
+      if (!this.hasSession(sessionId)) throw new Error("session.not-found");
+      if (text.trim().length === 0 && (attachments?.length ?? 0) === 0) {
+        throw new Error("agent.empty-input");
+      }
+      this.queue.enqueue(sessionId, text, attachments);
       return "enqueue";
     }
     this.assertCanSend(sessionId);
@@ -447,6 +476,19 @@ export class SessionRuntime {
       },
     );
     return "startNow";
+  }
+
+  // 自动压缩实现见 session-compactor.ts。
+
+  /** 手动 `/compact`：跳过阈值判断，仍要求会话空闲。 */
+  async compactNow(sessionId: string): Promise<{ compacted: boolean }> {
+    if (this.activeTurns.has(sessionId)) throw new Error("session.busy");
+    const prepared = this.assertCanSend(sessionId);
+    return this.compactor.compactNow({
+      sessionId,
+      model: prepared.model,
+      providerConfig: prepared.providerConfig,
+    });
   }
 
   cancel(sessionId: string): void {
@@ -466,52 +508,6 @@ export class SessionRuntime {
 
   // ── 输入队列（ZCode queue 段；状态机在 SessionInputQueue）──────────────────
 
-  queueStateFor(sessionId: string): QueueState {
-    return this.inputQueue.stateFor(sessionId);
-  }
-
-  /**
-   * 运行中追加一条用户输入。
-   *
-   * 与 ZCode `inputRouting.mode=enqueue` 同义：输入进入 Host 内存队列，
-   * 当前 turn 正常结束后按序续跑。入队**不写行**——队列项还不是对话内容。
-   */
-  enqueue(
-    sessionId: string,
-    text: string,
-    attachments?: readonly ChatAttachmentRef[],
-  ): QueueItem {
-    if (!this.hasSession(sessionId)) throw new Error("session.not-found");
-    if (text.trim().length === 0 && (attachments?.length ?? 0) === 0) {
-      throw new Error("agent.empty-input");
-    }
-    return this.inputQueue.enqueue(sessionId, text, attachments);
-  }
-
-  removeQueued(sessionId: string, queueItemId: string): void {
-    this.inputQueue.remove(sessionId, queueItemId);
-  }
-
-  editQueued(sessionId: string, queueItemId: string, text: string): void {
-    this.inputQueue.edit(sessionId, queueItemId, text);
-  }
-
-  reorderQueued(
-    sessionId: string,
-    queueItemId: string,
-    beforeQueueItemId: string | null,
-  ): void {
-    this.inputQueue.reorder(sessionId, queueItemId, beforeQueueItemId);
-  }
-
-  sendQueuedNow(sessionId: string, queueItemId: string): void {
-    this.inputQueue.sendNow(sessionId, queueItemId);
-  }
-
-  setAutoDrain(sessionId: string, autoDrain: boolean): void {
-    this.inputQueue.setAutoDrain(sessionId, autoDrain);
-  }
-
   /**
    * 会话被删除后的运行时清理。
    *
@@ -522,9 +518,10 @@ export class SessionRuntime {
     this.cancel(sessionId);
     this.readFileStates.delete(sessionId);
     this.todosBySession.delete(sessionId);
+    this.compactor.forget(sessionId);
     this.permissions.resolveAll(sessionId, "deny");
     this.state.deleteSession(sessionId);
-    this.inputQueue.forget(sessionId);
+    this.queue.forget(sessionId);
     this.frames.forget(sessionId);
     this.permissionBroker.forgetSession(sessionId);
   }
@@ -550,7 +547,8 @@ export class SessionRuntime {
     this.frames.dispose();
     this.readFileStates.clear();
     this.todosBySession.clear();
-    this.inputQueue.clear();
+    this.compactor.clear();
+    this.queue.clear();
     this.state.clear();
   }
 

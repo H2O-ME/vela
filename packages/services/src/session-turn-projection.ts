@@ -4,6 +4,7 @@ import type {
   ConversationRowOf,
   DeltaOp,
   ReasoningRow,
+  TimelineMarkerPayload,
   ToolCallError,
 } from "@vela/shared";
 import { nowMs } from "@vela/shared";
@@ -36,6 +37,11 @@ export type NewRowPartial =
       outputTokens?: number;
     }
   | { kind: "userInput"; text: string }
+  | {
+      kind: "timelineMarker";
+      lane?: "assistantWork" | "turnTailBoundary" | "lightBoundary";
+      marker: TimelineMarkerPayload;
+    }
   | { kind: "assistantText"; text: string; state: AssistantTextRow["state"] }
   | { kind: "reasoning"; text: string; state: ReasoningRow["state"] }
   | {
@@ -66,6 +72,8 @@ export class TurnProjection implements AgentLoopEvents {
   /** 思考开始时间：settle 时折算成 ReasoningRow.durationMs（ZCode 有该字段）。 */
   private reasoningStartedAt: number | null = null;
   private usage: TurnUsage = { inputTokens: null, outputTokens: null };
+  /** 最近一次模型调用的输入 token（上下文窗口占用基线）。 */
+  private lastInputTokens: number | null = null;
 
   constructor(private readonly writer: TurnProjectionWriter) {}
 
@@ -133,7 +141,12 @@ export class TurnProjection implements AgentLoopEvents {
       text: this.streamingText.text + delta,
     };
     this.streamingText = next;
-    this.writer.update(next, { op: "row.delta", rowId: next.rowId, path: "text", append: delta });
+    this.writer.update(next, {
+      op: "row.delta",
+      rowId: next.rowId,
+      path: "text",
+      append: delta,
+    });
   }
 
   onReasoningDelta(text: string): void {
@@ -151,7 +164,12 @@ export class TurnProjection implements AgentLoopEvents {
       text: this.streamingReasoning.text + text,
     };
     this.streamingReasoning = next;
-    this.writer.update(next, { op: "row.delta", rowId: next.rowId, path: "text", append: text });
+    this.writer.update(next, {
+      op: "row.delta",
+      rowId: next.rowId,
+      path: "text",
+      append: text,
+    });
   }
 
   // ── 工具入参流（ZCode canonical fact `tool_input_*`）────────────────────────
@@ -197,7 +215,11 @@ export class TurnProjection implements AgentLoopEvents {
 
   // ── 执行器事实（ToolCallScheduled / Started / Result / Error）──────────────
 
-  onToolCallScheduled(event: { toolCallId: string; toolName: string; input: unknown }): void {
+  onToolCallScheduled(event: {
+    toolCallId: string;
+    toolName: string;
+    input: unknown;
+  }): void {
     const existing = this.toolRows.get(event.toolCallId);
     if (!existing) return;
     const next: ConversationRowOf<"toolCall"> = {
@@ -225,7 +247,11 @@ export class TurnProjection implements AgentLoopEvents {
 
   onToolCallResult(event: {
     toolCallId: string;
-    result: { success: boolean; content: string; error?: { type: string; message: string } };
+    result: {
+      success: boolean;
+      content: string;
+      error?: { type: string; message: string };
+    };
     duration: number;
   }): void {
     const existing = this.toolRows.get(event.toolCallId);
@@ -261,10 +287,14 @@ export class TurnProjection implements AgentLoopEvents {
     // 照 ZCode：两者都收口为 cancelled 并清空 error；画成红色 error 会让用户
     // 以为自己操作错了。
     const cancelled =
-      event.error.code === TOOL_CANCELLED_CODE || event.error.code === "permission_denied";
+      event.error.code === TOOL_CANCELLED_CODE ||
+      event.error.code === "permission_denied";
     const error: ToolCallError | undefined = cancelled
       ? undefined
-      : { code: event.error.code ?? event.error.type, message: event.error.message };
+      : {
+          code: event.error.code ?? event.error.type,
+          message: event.error.message,
+        };
     const next: ConversationRowOf<"toolCall"> = {
       ...existing,
       status: cancelled ? "cancelled" : "error",
@@ -290,6 +320,13 @@ export class TurnProjection implements AgentLoopEvents {
       inputTokens: add(this.usage.inputTokens, usage.inputTokens),
       outputTokens: add(this.usage.outputTokens, usage.outputTokens),
     };
+    // 最近一次模型请求的输入 token = 当时的上下文占用（累计值不能判断窗口）。
+    if (usage.inputTokens !== null) this.lastInputTokens = usage.inputTokens;
+  }
+
+  /** 最近一次模型请求的输入 token（上下文基线）；没有 usage 时为 null。 */
+  latestInputTokens(): number | null {
+    return this.lastInputTokens;
   }
 
   // -------------------------------------------------------------------------
@@ -303,8 +340,11 @@ export class TurnProjection implements AgentLoopEvents {
    * provider 在 `toolCall.start` 之后断流时不会再发 result/error，没有这一步
    * 行会永远停在 inputStreaming，冷快照恢复后 UI 仍显示"准备中"。
    */
-  private settleOpenToolRows(outcome: "complete" | "interrupted" | "failed"): void {
-    const status: "cancelled" | "error" = outcome === "interrupted" ? "cancelled" : "error";
+  private settleOpenToolRows(
+    outcome: "complete" | "interrupted" | "failed",
+  ): void {
+    const status: "cancelled" | "error" =
+      outcome === "interrupted" ? "cancelled" : "error";
     const endedAt = nowMs();
     for (const [toolCallId, row] of this.toolRows) {
       if (!isOpenToolStatus(row.status)) continue;
@@ -328,7 +368,8 @@ export class TurnProjection implements AgentLoopEvents {
   }
 
   private settleText(state: AssistantTextRow["state"]): void {
-    if (this.streamingText === null || this.streamingText.state !== "streaming") return;
+    if (this.streamingText === null || this.streamingText.state !== "streaming")
+      return;
     const settled: AssistantTextRow = { ...this.streamingText, state };
     // 结算后必须清空：下一段模型 response（工具执行完继续说话）必须新开一行。
     // 旧实现保留 settled 引用，后续 delta 会 append 进已完成的旧行，把
@@ -358,6 +399,12 @@ export class TurnProjection implements AgentLoopEvents {
 }
 
 /** 与 ZCode `isOpenForegroundToolRow` 同口径：这些状态必须在 turn 结束时收口。 */
-function isOpenToolStatus(status: ConversationRowOf<"toolCall">["status"]): boolean {
-  return status === "inputStreaming" || status === "pendingApproval" || status === "running";
+function isOpenToolStatus(
+  status: ConversationRowOf<"toolCall">["status"],
+): boolean {
+  return (
+    status === "inputStreaming" ||
+    status === "pendingApproval" ||
+    status === "running"
+  );
 }

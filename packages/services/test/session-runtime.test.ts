@@ -544,7 +544,7 @@ test("queue: user stop pauses auto-drain and keeps the item", async () => {
   try {
     const first = harness.runtime.startTurn(harness.sessionId, "one");
     await waitFor(() => harness.runtime.isRunning(harness.sessionId));
-    harness.runtime.enqueue(harness.sessionId, "two");
+    harness.runtime.queue.enqueue(harness.sessionId, "two");
 
     harness.runtime.cancel(harness.sessionId);
     release();
@@ -561,7 +561,7 @@ test("queue: user stop pauses auto-drain and keeps the item", async () => {
     assert.equal(snapshot.queue.pauseReason, "stopped");
 
     // 「继续」之后 idle 立即消费队首（ZCode setAutoDrain(true) 语义）。
-    harness.runtime.setAutoDrain(harness.sessionId, true);
+    harness.runtime.queue.setAutoDrain(harness.sessionId, true);
     await waitFor(() => harness.runtime.isRunning(harness.sessionId));
     release();
     await waitFor(() => !harness.runtime.isRunning(harness.sessionId));
@@ -603,12 +603,12 @@ test("queue: edit + reorder rewrite pending items (ZCode editQueueItem / reorder
     assert.ok(second && third);
 
     // 原地编辑 + 上移（reorderQueueItem：插到目标之前）。
-    harness.runtime.editQueued(
+    harness.runtime.queue.edit(
       harness.sessionId,
       third.queueItemId,
       "three-edited",
     );
-    harness.runtime.reorderQueued(
+    harness.runtime.queue.reorder(
       harness.sessionId,
       third.queueItemId,
       second.queueItemId,
@@ -988,6 +988,105 @@ test("TodoWrite 写入会话清单并随快照下发，TodoRead 能读回", asyn
     );
     assert.ok(readCall);
     assert.match(String(readCall.content), /first/);
+  } finally {
+    harness.dispose();
+  }
+});
+
+test("手动压缩：跳过阈值判断，marker origin=manual", async () => {
+  const provider = scriptedProvider([
+    [
+      { type: "text.delta", text: "first answer" },
+      { type: "finish", reason: "stop" },
+    ],
+    [
+      {
+        type: "text.delta",
+        text: "<analysis>a</analysis><summary>MANUAL SUMMARY</summary>",
+      },
+      { type: "finish", reason: "stop" },
+    ],
+  ]);
+  const harness = await createHarness(provider);
+  try {
+    await harness.runtime.startTurn(harness.sessionId, "hello");
+    const result = await harness.runtime.compactNow(harness.sessionId);
+    assert.deepEqual(result, { compacted: true });
+
+    const marker = harness.sessions
+      .readRows(harness.sessionId)
+      .find(
+        (row): row is ConversationRowOf<"timelineMarker"> =>
+          row.kind === "timelineMarker",
+      );
+    assert.ok(marker);
+    assert.equal(marker.marker.origin, "manual");
+    assert.equal(marker.marker.status, "success");
+    assert.equal(marker.marker.summary, "MANUAL SUMMARY");
+  } finally {
+    harness.dispose();
+  }
+});
+
+test("上下文接近窗口时自动压缩，summary 进入下一轮历史", async () => {
+  const provider = scriptedProvider([
+    [
+      { type: "text.delta", text: "one" },
+      { type: "usage", inputTokens: 199_000, outputTokens: 10 },
+      { type: "finish", reason: "stop" },
+    ],
+    [
+      { type: "text.delta", text: "two" },
+      { type: "usage", inputTokens: 199_000, outputTokens: 10 },
+      { type: "finish", reason: "stop" },
+    ],
+    [
+      {
+        type: "text.delta",
+        text: "<analysis>done</analysis><summary>SUMMARY BODY</summary>",
+      },
+      { type: "finish", reason: "stop" },
+    ],
+    [
+      { type: "text.delta", text: "three" },
+      { type: "finish", reason: "stop" },
+    ],
+  ]);
+  const harness = await createHarness(provider);
+  try {
+    await harness.runtime.startTurn(harness.sessionId, "first request");
+    await harness.runtime.startTurn(harness.sessionId, "second request");
+
+    // 第三次发送前触发压缩：第 3 次 provider 调用的消息里带压缩提示词。
+    await harness.runtime.startTurn(harness.sessionId, "third request");
+    const compactCall = provider.calls[2];
+    assert.ok(compactCall);
+    assert.ok(
+      compactCall.messages.some(
+        (message) =>
+          message.role === "user" &&
+          typeof message.content === "string" &&
+          message.content.includes("compressing a coding-agent conversation"),
+      ),
+    );
+
+    const mainCall = provider.calls[3];
+    assert.ok(mainCall);
+    assert.equal(mainCall.messages[0]?.role, "user");
+    assert.match(String(mainCall.messages[0]?.content), /SUMMARY BODY/);
+
+    const marker = harness.sessions
+      .readRows(harness.sessionId)
+      .find(
+        (row): row is ConversationRowOf<"timelineMarker"> =>
+          row.kind === "timelineMarker",
+      );
+    assert.ok(marker);
+    assert.equal(marker.marker.status, "success");
+    assert.equal(marker.marker.summary, "SUMMARY BODY");
+    assert.ok(
+      (marker.marker.tokensAfter ?? 0) < (marker.marker.tokensBefore ?? 0),
+    );
   } finally {
     harness.dispose();
   }

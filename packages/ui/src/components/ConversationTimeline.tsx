@@ -317,14 +317,21 @@ function TurnSection({
     (row): row is WorkRow =>
       row.kind !== "userInput" && row.kind !== "turnHeader",
   );
-  const running = header?.state === "running" || workRows.some(isRowRunning);
+  // 压缩标记是轮边界，不随「历史折叠」隐藏：收起历史后仍要能看到
+  // "上下文已压缩"这条事实（ZCode 的分隔线同样独立于折叠区）。
+  const markerRows = workRows.filter(
+    (row): row is ConversationRowOf<"timelineMarker"> =>
+      row.kind === "timelineMarker",
+  );
+  const contentRows = workRows.filter((row) => row.kind !== "timelineMarker");
+  const running = header?.state === "running" || contentRows.some(isRowRunning);
 
   // 只有「轮内最后一行就是正文」才把它当作最终正文；最后一行是工具调用时，
   // ZCode 会把整轮历史默认展开（否则用户看不到任何内容，只剩一条状态行）。
-  const lastWorkRow = workRows.at(-1);
+  const lastWorkRow = contentRows.at(-1);
   const finalText =
     !running && lastWorkRow?.kind === "assistantText" ? lastWorkRow : undefined;
-  const historyRows = finalText ? workRows.slice(0, -1) : workRows;
+  const historyRows = finalText ? contentRows.slice(0, -1) : contentRows;
   // ZCode 的 forced-open 轮（无最终正文 / 运行中 / 中断 / 失败）不允许收起：
   // 这些轮没有折叠区之外的内容，一旦收起整轮就只剩一条状态行，用户会以为内容丢了。
   // `assistantHistoryDefaultOpen` 在 ZCode 里同样是 OR 进 open 的硬门。
@@ -333,7 +340,7 @@ function TurnSection({
     running ||
     header.state === "completedInterrupted" ||
     header.state === "failed" ||
-    (finalText === undefined && workRows.length > 0);
+    (finalText === undefined && contentRows.length > 0);
   const defaultOpen = forcedOpen;
 
   const [historyOpen, setHistoryOpen] = useState(defaultOpen);
@@ -350,7 +357,7 @@ function TurnSection({
   const showStatus =
     !running &&
     header !== undefined &&
-    (workRows.length > 0 ||
+    (contentRows.length > 0 ||
       (header.endedAt !== undefined && header.endedAt > header.startedAt));
   const canToggleHistory = historyRows.length > 0 && !forcedOpen;
   // 轮尚在运行且没有可见工作行时，也要有进度反馈；否则隐藏 turnHeader 后
@@ -367,6 +374,10 @@ function TurnSection({
       )}
     >
       {userRows.map((row) => (
+        <ConversationRowView key={row.rowId} row={row} />
+      ))}
+
+      {markerRows.map((row) => (
         <ConversationRowView key={row.rowId} row={row} />
       ))}
 

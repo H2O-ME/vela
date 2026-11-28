@@ -61,8 +61,13 @@ export interface IAgentService {
     attachments?: ChatAttachmentRef[];
   }): Promise<{ ok: true }>;
   cancel(input: { sessionId: string }): Promise<{ ok: true }>;
+  /** 手动压缩上下文（`/compact`）；历史不足时 compacted=false，不视为错误。 */
+  compact(input: { sessionId: string }): Promise<{ compacted: boolean }>;
   /** 删除一条队列项（ZCode `deleteQueueItem`）。 */
-  removeQueued(input: { sessionId: string; queueItemId: string }): Promise<{ ok: true }>;
+  removeQueued(input: {
+    sessionId: string;
+    queueItemId: string;
+  }): Promise<{ ok: true }>;
   /** 原地替换队列项文本（ZCode `editQueueItem`；单窗口无编辑锁）。 */
   editQueued(input: {
     sessionId: string;
@@ -76,9 +81,15 @@ export interface IAgentService {
     beforeQueueItemId: string | null;
   }): Promise<{ ok: true }>;
   /** 立即发送队列项（ZCode `sendQueuedNow`：停止当前 turn 并消费该项）。 */
-  sendQueuedNow(input: { sessionId: string; queueItemId: string }): Promise<{ ok: true }>;
+  sendQueuedNow(input: {
+    sessionId: string;
+    queueItemId: string;
+  }): Promise<{ ok: true }>;
   /** 恢复 / 暂停自动续跑（ZCode `setAutoDrain`）。idle 时恢复会立即消费队首。 */
-  setAutoDrain(input: { sessionId: string; autoDrain: boolean }): Promise<{ ok: true }>;
+  setAutoDrain(input: {
+    sessionId: string;
+    autoDrain: boolean;
+  }): Promise<{ ok: true }>;
   respondPermission(input: {
     sessionId: string;
     /**
@@ -96,4 +107,6 @@ export interface IAgentService {
   }): Promise<{ ok: true }>;
 }
 
-export const IAgentService = createServiceDescriptor<IAgentService>(ServiceChannels.Agent);
+export const IAgentService = createServiceDescriptor<IAgentService>(
+  ServiceChannels.Agent,
+);

@@ -163,6 +163,8 @@ export interface WorkbenchActions {
     permissionMode?: SessionPermissionMode;
     unread?: boolean;
   }): Promise<void>;
+  /** 手动压缩当前会话上下文（`/compact`）；返回是否真正执行。 */
+  compactSession(): Promise<boolean>;
   /** 修改当前会话的模型 / 权限模式；服务端返回的会话整体替换本地条目。 */
   patchActiveSession(patch: {
     model?: { providerId: string; modelId: string };
