@@ -66,6 +66,7 @@ export const todoReadTool: AgentTool = {
   name: "TodoRead",
   description: "Read the current session todo list",
   sideEffect: "none",
+  concurrentSafe: true,
   needsApproval: false,
   inputSchema: {
     type: "object",

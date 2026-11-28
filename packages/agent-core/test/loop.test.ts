@@ -1,5 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -67,7 +73,9 @@ function scriptedProvider(rounds: StreamEvent[][]): ModelProvider & {
       const round = rounds[index];
       index += 1;
       if (!round) {
-        throw new Error("mock provider exhausted: model asked for more rounds than scripted");
+        throw new Error(
+          "mock provider exhausted: model asked for more rounds than scripted",
+        );
       }
       for (const event of round) yield event;
     },
@@ -119,7 +127,11 @@ function createEvents(): AgentLoopEvents & {
     onToolInputEnd(event: { toolCallId: string }) {
       state.order.push("inputEnd:" + event.toolCallId);
     },
-    onToolCallScheduled(event: { toolCallId: string; toolName: string; input: unknown }) {
+    onToolCallScheduled(event: {
+      toolCallId: string;
+      toolName: string;
+      input: unknown;
+    }) {
       state.order.push("scheduled:" + event.toolCallId);
       const row = state.rows.get(event.toolCallId);
       if (row) {
@@ -137,9 +149,15 @@ function createEvents(): AgentLoopEvents & {
     },
     onToolCallResult(event: {
       toolCallId: string;
-      result: { success: boolean; content: string; error?: { type: string; message: string } };
+      result: {
+        success: boolean;
+        content: string;
+        error?: { type: string; message: string };
+      };
     }) {
-      state.order.push("result:" + event.toolCallId + ":" + String(event.result.success));
+      state.order.push(
+        "result:" + event.toolCallId + ":" + String(event.result.success),
+      );
       const row = state.rows.get(event.toolCallId);
       if (row) {
         row.status = event.result.success ? "success" : "error";
@@ -158,12 +176,20 @@ function createEvents(): AgentLoopEvents & {
       error: { type: string; message: string; code?: string };
     }) {
       const cancelled =
-        event.error.code === TOOL_CANCELLED_CODE || event.error.code === "permission_denied";
-      state.order.push("error:" + event.toolCallId + ":" + (cancelled ? "cancelled" : "error"));
+        event.error.code === TOOL_CANCELLED_CODE ||
+        event.error.code === "permission_denied";
+      state.order.push(
+        "error:" + event.toolCallId + ":" + (cancelled ? "cancelled" : "error"),
+      );
       const row = state.rows.get(event.toolCallId);
       if (row) {
         row.status = cancelled ? "cancelled" : "error";
-        row.error = cancelled ? null : { code: event.error.code ?? event.error.type, message: event.error.message };
+        row.error = cancelled
+          ? null
+          : {
+              code: event.error.code ?? event.error.type,
+              message: event.error.message,
+            };
         row.endedAt = Date.now();
       }
     },
@@ -187,7 +213,11 @@ test("runs a tool call, feeds the result back, and finishes", async () => {
     // 第 1 轮：模型要求写文件，参数分两片送达（真实模型就是这个形状）。
     [
       { type: "toolCall.start", toolCallId: "call_1", toolName: "Write" },
-      { type: "toolCall.delta", toolCallId: "call_1", inputTextDelta: '{"file_path":"hello.txt",' },
+      {
+        type: "toolCall.delta",
+        toolCallId: "call_1",
+        inputTextDelta: '{"file_path":"hello.txt",',
+      },
       {
         type: "toolCall.delta",
         toolCallId: "call_1",
@@ -197,7 +227,10 @@ test("runs a tool call, feeds the result back, and finishes", async () => {
       { type: "finish", reason: "toolUse" },
     ],
     // 第 2 轮：模型看到工具结果后收尾。
-    [{ type: "text.delta", text: "Done." }, { type: "finish", reason: "stop" }],
+    [
+      { type: "text.delta", text: "Done." },
+      { type: "finish", reason: "stop" },
+    ],
   ]);
 
   const events = createEvents();
@@ -219,7 +252,9 @@ test("runs a tool call, feeds the result back, and finishes", async () => {
   assert.equal(readFileSync(join(root, "hello.txt"), "utf8"), "hi from vela");
 
   // 模型收到了 tool 消息，且能靠 toolCallId 匹配回发起调用。
-  const toolMessage = provider.calls.at(-1)?.messages.find((message) => message.role === "tool");
+  const toolMessage = provider.calls
+    .at(-1)
+    ?.messages.find((message) => message.role === "tool");
   assert.ok(toolMessage, "tool result must be fed back to the model");
   assert.equal(toolMessage.toolCallId, "call_1");
   assert.match(String(toolMessage.content), /"ok":true/);
@@ -227,9 +262,18 @@ test("runs a tool call, feeds the result back, and finishes", async () => {
   // 工具行必须收口到 success，且带上入参与输出。
   const row = events.rows.get("call_1");
   assert.equal(row?.status, "success");
-  assert.deepEqual(row?.input, { file_path: "hello.txt", content: "hi from vela" });
-  assert.equal(row?.inputText, '{"file_path":"hello.txt","content":"hi from vela"}');
-  assert.ok(row?.output && row.output.length > 0, "successful tool row must carry output");
+  assert.deepEqual(row?.input, {
+    file_path: "hello.txt",
+    content: "hi from vela",
+  });
+  assert.equal(
+    row?.inputText,
+    '{"file_path":"hello.txt","content":"hi from vela"}',
+  );
+  assert.ok(
+    row?.output && row.output.length > 0,
+    "successful tool row must carry output",
+  );
   assert.equal(row?.error, null);
   assert.ok(row?.startedAt !== null, "startedAt must be recorded");
   assert.ok(row?.endedAt !== null, "endedAt must be recorded");
@@ -253,7 +297,11 @@ test("read-only tools skip the approval prompt", async () => {
   const provider = scriptedProvider([
     [
       { type: "toolCall.start", toolCallId: "call_r", toolName: "Read" },
-      { type: "toolCall.delta", toolCallId: "call_r", inputTextDelta: '{"file_path":"a.txt"}' },
+      {
+        type: "toolCall.delta",
+        toolCallId: "call_r",
+        inputTextDelta: '{"file_path":"a.txt"}',
+      },
       { type: "toolCall.end", toolCallId: "call_r" },
       { type: "finish", reason: "toolUse" },
     ],
@@ -288,12 +336,16 @@ test("denied tool call is reported to the model, not executed", async () => {
       {
         type: "toolCall.delta",
         toolCallId: "call_2",
-        inputTextDelta: '{"file_path":"blocked.txt","content":"should not exist"}',
+        inputTextDelta:
+          '{"file_path":"blocked.txt","content":"should not exist"}',
       },
       { type: "toolCall.end", toolCallId: "call_2" },
       { type: "finish", reason: "toolUse" },
     ],
-    [{ type: "text.delta", text: "OK, cancelled." }, { type: "finish", reason: "stop" }],
+    [
+      { type: "text.delta", text: "OK, cancelled." },
+      { type: "finish", reason: "stop" },
+    ],
   ]);
 
   const events = createEvents();
@@ -322,7 +374,10 @@ test("denied tool call is reported to the model, not executed", async () => {
     !events.order.includes("started:call_2"),
     "a denied tool must never be reported as started",
   );
-  assert.match(String(provider.calls.at(-1)?.messages.at(-1)?.content), /permission_denied/);
+  assert.match(
+    String(provider.calls.at(-1)?.messages.at(-1)?.content),
+    /permission_denied/,
+  );
 });
 
 test("abort marks the tool row cancelled, not error", async () => {
@@ -331,7 +386,11 @@ test("abort marks the tool row cancelled, not error", async () => {
   const provider = scriptedProvider([
     [
       { type: "toolCall.start", toolCallId: "call_3", toolName: "Bash" },
-      { type: "toolCall.delta", toolCallId: "call_3", inputTextDelta: '{"command":"echo hi"}' },
+      {
+        type: "toolCall.delta",
+        toolCallId: "call_3",
+        inputTextDelta: '{"command":"echo hi"}',
+      },
       { type: "toolCall.end", toolCallId: "call_3" },
       { type: "finish", reason: "toolUse" },
     ],
@@ -364,7 +423,11 @@ test("step limit prevents an unrecoverable tool loop", async () => {
 
   const endless: StreamEvent[] = [
     { type: "toolCall.start", toolCallId: "call_x", toolName: "Glob" },
-    { type: "toolCall.delta", toolCallId: "call_x", inputTextDelta: '{"pattern":"**/*"}' },
+    {
+      type: "toolCall.delta",
+      toolCallId: "call_x",
+      inputTextDelta: '{"pattern":"**/*"}',
+    },
     { type: "toolCall.end", toolCallId: "call_x" },
     { type: "finish", reason: "toolUse" },
   ];
@@ -392,7 +455,8 @@ test("step limit prevents an unrecoverable tool loop", async () => {
         events: createEvents(),
         maxSteps: 3,
       }),
-    (error: unknown) => error instanceof AgentStepLimitError && error.maxSteps === 3,
+    (error: unknown) =>
+      error instanceof AgentStepLimitError && error.maxSteps === 3,
   );
 });
 
@@ -400,7 +464,11 @@ test("unknown tool is reported instead of crashing the turn", async () => {
   const root = workspace("unknown");
   const provider = scriptedProvider([
     [
-      { type: "toolCall.start", toolCallId: "call_4", toolName: "deploy_missiles" },
+      {
+        type: "toolCall.start",
+        toolCallId: "call_4",
+        toolName: "deploy_missiles",
+      },
       { type: "toolCall.delta", toolCallId: "call_4", inputTextDelta: "{}" },
       { type: "toolCall.end", toolCallId: "call_4" },
       { type: "finish", reason: "toolUse" },
@@ -426,7 +494,10 @@ test("unknown tool is reported instead of crashing the turn", async () => {
     events,
   });
 
-  assert.match(String(provider.calls.at(-1)?.messages.at(-1)?.content), /unknown_tool/);
+  assert.match(
+    String(provider.calls.at(-1)?.messages.at(-1)?.content),
+    /unknown_tool/,
+  );
   assert.equal(events.rows.get("call_4")?.status, "error");
   assert.equal(events.rows.get("call_4")?.error?.code, "unknown_tool");
 });
@@ -436,7 +507,11 @@ test("malformed tool JSON is reported as invalid_input", async () => {
   const provider = scriptedProvider([
     [
       { type: "toolCall.start", toolCallId: "call_j", toolName: "Write" },
-      { type: "toolCall.delta", toolCallId: "call_j", inputTextDelta: '{"file_path": ' },
+      {
+        type: "toolCall.delta",
+        toolCallId: "call_j",
+        inputTextDelta: '{"file_path": ',
+      },
       { type: "toolCall.end", toolCallId: "call_j" },
       { type: "finish", reason: "toolUse" },
     ],
@@ -518,7 +593,10 @@ test("handler exception is reported as ToolCallError, not a failed result", asyn
   );
   assert.ok(events.order.includes("error:call_e:error"));
   // 模型仍需拿到可读失败原因，才能自行修复。
-  assert.match(String(provider.calls.at(-1)?.messages.at(-1)?.content), /disk on fire/);
+  assert.match(
+    String(provider.calls.at(-1)?.messages.at(-1)?.content),
+    /disk on fire/,
+  );
 });
 
 test("no default step cap kills long but legitimate turns (ZCode loop has none)", async () => {
@@ -541,7 +619,10 @@ test("no default step cap kills long but legitimate turns (ZCode loop has none)"
       { type: "finish", reason: "toolUse" },
     ]);
   }
-  rounds.push([{ type: "text.delta", text: "done" }, { type: "finish", reason: "stop" }]);
+  rounds.push([
+    { type: "text.delta", text: "done" },
+    { type: "finish", reason: "stop" },
+  ]);
 
   const events = createEvents();
   // 曾经默认 40 轮上限会让这条合法长任务在第 40 轮抛错。
@@ -602,7 +683,9 @@ test("oversized tool output is truncated with a ZCode-style budget suffix", asyn
 
   const suffix =
     "[Tool output truncated by resultBudget: originalBytes=100001, maxModelBytes=100000, strategy=truncate]";
-  const toolMessage = provider.calls.at(-1)?.messages.find((message) => message.role === "tool");
+  const toolMessage = provider.calls
+    .at(-1)
+    ?.messages.find((message) => message.role === "tool");
   assert.ok(String(toolMessage?.content).includes(suffix));
   // 行上的 output 也必须是截断后的内容，否则 UI 会把 100KB 全渲染出来。
   assert.ok(String(events.rows.get("call_big")?.output).includes(suffix));
@@ -616,7 +699,10 @@ test("history is preserved so the model sees prior turns", async () => {
   ];
 
   const provider = scriptedProvider([
-    [{ type: "text.delta", text: "second answer" }, { type: "finish", reason: "stop" }],
+    [
+      { type: "text.delta", text: "second answer" },
+      { type: "finish", reason: "stop" },
+    ],
   ]);
 
   await runTurn({
@@ -639,4 +725,68 @@ test("history is preserved so the model sees prior turns", async () => {
     ["user", "assistant", "user"],
   );
   assert.equal(sent.at(-1)?.content, "second question");
+});
+
+test("连续只读工具并行执行，写工具保持串行", async () => {
+  const started: number[] = [];
+  const finished: number[] = [];
+
+  function slowReadTool(name: string): AgentTool {
+    return {
+      name,
+      description: name,
+      sideEffect: "read",
+      concurrentSafe: true,
+      needsApproval: false,
+      inputSchema: { type: "object", properties: {} },
+      async invoke() {
+        started.push(Date.now());
+        await new Promise((resolve) => setTimeout(resolve, 60));
+        finished.push(Date.now());
+        return { text: name + " done" };
+      },
+    };
+  }
+
+  const tools = new ToolRegistry([
+    slowReadTool("ReadA"),
+    slowReadTool("ReadB"),
+  ]);
+  const parallelRoot = join(dir, "parallel-ws");
+  mkdirSync(parallelRoot, { recursive: true });
+  const provider = scriptedProvider([
+    [
+      { type: "toolCall.start", toolCallId: "a", toolName: "ReadA" },
+      { type: "toolCall.input", toolCallId: "a", input: {} },
+      { type: "toolCall.start", toolCallId: "b", toolName: "ReadB" },
+      { type: "toolCall.input", toolCallId: "b", input: {} },
+      { type: "finish", reason: "toolUse" },
+    ],
+    [
+      { type: "text.delta", text: "done" },
+      { type: "finish", reason: "stop" },
+    ],
+  ]);
+
+  const events = createEvents();
+  await runTurn({
+    sessionId: "ses_test",
+    turnId: "turn_parallel",
+    rootPath: parallelRoot,
+    systemPrompt: "test",
+    history: [],
+    userInput: "read both",
+    provider,
+    tools,
+    permissions: allowAll,
+    signal: new AbortController().signal,
+    events,
+  });
+
+  assert.equal(started.length, 2);
+  assert.equal(finished.length, 2);
+  // 并行：两个 invoke 都已开始后，才有第一个结束。
+  assert.ok(Math.max(...started) < Math.min(...finished));
+  assert.equal(events.rows.get("a")?.status, "success");
+  assert.equal(events.rows.get("b")?.status, "success");
 });

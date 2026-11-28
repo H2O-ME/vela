@@ -208,8 +208,55 @@ export async function runTurn(input: RunTurnInput): Promise<void> {
     // compaction，属于尚未实现的能力（见 AGENTS.md 已知偏离）。
     if (round.toolCalls.size === 0) return;
 
-    for (const call of round.toolCalls.values()) {
+    // 工具执行顺序：
+    // - 连续且 concurrentSafe 的只读工具并行（最多 4 个），提交顺序仍按模型输出；
+    // - 写文件 / 命令 / TodoWrite 串行，保证用户看到的执行顺序与模型意图一致
+    //   （ZCode `tool/scheduler.ts` 的依赖分组是完整版；Vela 先按只读性分批）。
+    const calls = [...round.toolCalls.values()];
+    for (let index = 0; index < calls.length; ) {
       throwIfAborted(input.signal);
+      const batch: typeof calls = [];
+      while (index < calls.length && batch.length < 4) {
+        const call = calls[index];
+        if (call === undefined) break;
+        if (input.tools.get(call.toolName)?.concurrentSafe !== true) break;
+        batch.push(call);
+        index += 1;
+      }
+
+      if (batch.length > 1) {
+        const outcomes = await Promise.all(
+          batch.map((call) => executeToolCall(call, input, readFileState)),
+        );
+        for (let offset = 0; offset < batch.length; offset += 1) {
+          const call = batch[offset]!;
+          const outcome = outcomes[offset]!;
+          messages.push({
+            role: "tool",
+            content: encodeOutcome(outcome),
+            toolCallId: call.toolCallId,
+            toolName: call.toolName,
+            isError: !outcome.ok,
+          });
+        }
+        continue;
+      }
+
+      if (batch.length === 1) {
+        const call = batch[0]!;
+        const outcome = await executeToolCall(call, input, readFileState);
+        messages.push({
+          role: "tool",
+          content: encodeOutcome(outcome),
+          toolCallId: call.toolCallId,
+          toolName: call.toolName,
+          isError: !outcome.ok,
+        });
+        continue;
+      }
+
+      const call = calls[index]!;
+      index += 1;
       const outcome = await executeToolCall(call, input, readFileState);
       messages.push({
         role: "tool",

@@ -65,6 +65,13 @@ export interface AgentTool {
   readonly inputSchema: Record<string, unknown>;
   readonly sideEffect: ToolSideEffect;
   /**
+   * 同一轮内可与其他工具并行执行（ZCode `metadata.concurrentSafe`）。
+   *
+   * 只有真正只读、且不修改共享状态（readFileState 之外）的工具才可置 true。
+   * 写入/命令/清单类工具必须串行：它们的执行顺序就是用户看到的顺序。
+   */
+  readonly concurrentSafe?: boolean;
+  /**
    * 是否需要用户授权。**这是显式声明，不从 sideEffect 反推。**
    *
    * 对齐 ZCode 的工具元数据字段（`needsApproval: boolean`）：

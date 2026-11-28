@@ -2,7 +2,12 @@ import { readFile, stat } from "node:fs/promises";
 import { normalize } from "node:path";
 import type { AgentTool } from "../tool.js";
 import { resolveInsideWorkspace, toDisplayPath } from "./path.js";
-import { describeError, errorResult, parseArgs, requireString } from "./input.js";
+import {
+  describeError,
+  errorResult,
+  parseArgs,
+  requireString,
+} from "./input.js";
 
 /**
  * 搜索类工具：Glob / Grep。
@@ -22,13 +27,18 @@ const MAX_GREP_FILES = 2_000;
 
 export const listFilesTool: AgentTool = {
   name: "Glob",
-  description: "Find files in the workspace by glob pattern, such as src/**/*.ts.",
+  description:
+    "Find files in the workspace by glob pattern, such as src/**/*.ts.",
   sideEffect: "read",
+  concurrentSafe: true,
   needsApproval: false,
   inputSchema: {
     type: "object",
     properties: {
-      pattern: { type: "string", description: "The glob pattern to match files against" },
+      pattern: {
+        type: "string",
+        description: "The glob pattern to match files against",
+      },
       path: {
         type: "string",
         description:
@@ -42,7 +52,9 @@ export const listFilesTool: AgentTool = {
     const input = parseArgs(args);
     const pattern = requireString(input, "pattern");
     const baseDir =
-      typeof input.path === "string" && input.path.trim().length > 0 ? input.path : ".";
+      typeof input.path === "string" && input.path.trim().length > 0
+        ? input.path
+        : ".";
     const matches = await globWorkspace({
       rootPath: context.rootPath,
       baseDir,
@@ -58,18 +70,25 @@ export const searchFilesTool: AgentTool = {
   description:
     "Search file contents in the workspace using a regular expression. Defaults to listing matching files.",
   sideEffect: "read",
+  concurrentSafe: true,
   needsApproval: false,
   inputSchema: {
     type: "object",
     properties: {
-      pattern: { type: "string", description: "The regular expression pattern to search for in file contents" },
+      pattern: {
+        type: "string",
+        description:
+          "The regular expression pattern to search for in file contents",
+      },
       path: {
         type: "string",
-        description: "File or directory to search in. Defaults to the workspace root.",
+        description:
+          "File or directory to search in. Defaults to the workspace root.",
       },
       glob: {
         type: "string",
-        description: 'Glob pattern to filter files (e.g. "*.js", "*.{ts,tsx}").',
+        description:
+          'Glob pattern to filter files (e.g. "*.js", "*.{ts,tsx}").',
       },
       output_mode: {
         type: "string",
@@ -109,11 +128,18 @@ export const searchFilesTool: AgentTool = {
     }
 
     const baseDir =
-      typeof input.path === "string" && input.path.trim().length > 0 ? input.path : ".";
+      typeof input.path === "string" && input.path.trim().length > 0
+        ? input.path
+        : ".";
     const globFilter =
-      typeof input.glob === "string" && input.glob.trim().length > 0 ? input.glob : undefined;
+      typeof input.glob === "string" && input.glob.trim().length > 0
+        ? input.glob
+        : undefined;
 
-    const absoluteBase = resolveInsideWorkspace({ rootPath: context.rootPath, inputPath: baseDir });
+    const absoluteBase = resolveInsideWorkspace({
+      rootPath: context.rootPath,
+      inputPath: baseDir,
+    });
     const baseStats = await stat(absoluteBase).catch(() => null);
     if (baseStats === null) {
       return errorResult("Path does not exist: " + baseDir);
@@ -128,7 +154,10 @@ export const searchFilesTool: AgentTool = {
     const entries: string[] = [];
     for (const relative of files) {
       if (headLimit !== 0 && entries.length >= headLimit) break;
-      const absolute = resolveInsideWorkspace({ rootPath: context.rootPath, inputPath: relative });
+      const absolute = resolveInsideWorkspace({
+        rootPath: context.rootPath,
+        inputPath: relative,
+      });
       const content = await readFile(absolute, "utf8").catch(() => null);
       if (content === null) continue;
 
@@ -141,20 +170,31 @@ export const searchFilesTool: AgentTool = {
         matchCount += 1;
         if (mode !== "content") continue;
 
-        const prefix = showLineNumbers ? relative + ":" + String(index + 1) + ":" : relative + ":";
+        const prefix = showLineNumbers
+          ? relative + ":" + String(index + 1) + ":"
+          : relative + ":";
         entries.push(prefix + " " + line.trim());
       }
 
-      if (mode === "files_with_matches" && matchCount > 0) entries.push(relative);
-      if (mode === "count" && matchCount > 0) entries.push(relative + ":" + String(matchCount));
+      if (mode === "files_with_matches" && matchCount > 0)
+        entries.push(relative);
+      if (mode === "count" && matchCount > 0)
+        entries.push(relative + ":" + String(matchCount));
     }
 
     return { text: entries.length > 0 ? entries.join("\n") : "(no matches)" };
   },
 };
 
-function readGrepOutputMode(value: unknown): "content" | "files_with_matches" | "count" {
-  if (value === "content" || value === "count" || value === "files_with_matches") return value;
+function readGrepOutputMode(
+  value: unknown,
+): "content" | "files_with_matches" | "count" {
+  if (
+    value === "content" ||
+    value === "count" ||
+    value === "files_with_matches"
+  )
+    return value;
   return "files_with_matches";
 }
 
@@ -179,7 +219,8 @@ async function collectSearchFiles(input: {
 }): Promise<string[]> {
   const stats = await stat(input.absoluteBase).catch(() => null);
   if (stats === null) return [];
-  if (stats.isFile()) return [toDisplayPath(input.rootPath, input.absoluteBase)];
+  if (stats.isFile())
+    return [toDisplayPath(input.rootPath, input.absoluteBase)];
 
   return globWorkspace({
     rootPath: input.rootPath,
@@ -212,7 +253,9 @@ async function globWorkspace(input: {
 
   async function walk(absoluteDir: string): Promise<void> {
     if (results.length >= input.limit) return;
-    const entries = await readdir(absoluteDir, { withFileTypes: true }).catch(() => null);
+    const entries = await readdir(absoluteDir, { withFileTypes: true }).catch(
+      () => null,
+    );
     if (entries === null) return;
 
     for (const entry of entries) {
@@ -225,7 +268,10 @@ async function globWorkspace(input: {
         continue;
       }
 
-      const relativeToBase = toDisplayPath(absoluteBase, absolutePath).replaceAll("\\", "/");
+      const relativeToBase = toDisplayPath(
+        absoluteBase,
+        absolutePath,
+      ).replaceAll("\\", "/");
       if (!matcher.test(relativeToBase)) continue;
       results.push(toDisplayPath(input.rootPath, absolutePath));
     }

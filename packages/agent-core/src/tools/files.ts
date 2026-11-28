@@ -39,6 +39,7 @@ export const readFileTool: AgentTool = {
   description:
     "Read a file from the workspace. Returns numbered lines. Use offset/limit for large files.",
   sideEffect: "read",
+  concurrentSafe: true,
   needsApproval: false,
   inputSchema: {
     type: "object",
