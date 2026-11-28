@@ -58,6 +58,10 @@ export const messages = {
   "git.kind.renamed": "重命名",
   "git.section.untracked": "未跟踪",
   "workspaceFileTree.gitStatus.ignored": "已忽略",
+  // 计划胶囊（文案照 ZCode chat.capsule.todo.*）。
+  "chat.capsule.todo.running": "处理中",
+  "chat.capsule.todo.completed": "已完成",
+  "chat.capsule.todo.pending": "待处理",
   "workspaceFileTree.showChangedFiles": "仅显示变更文件",
   "workspaceFileTree.showAllFiles": "显示全部文件",
   "workspaceFileTree.searchLabel": "搜索文件",

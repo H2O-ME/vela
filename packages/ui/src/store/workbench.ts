@@ -98,6 +98,7 @@ export const useWorkbench = create<WorkbenchState & WorkbenchActions>(
     pendingInteractions: [],
     inputRouting: EMPTY_INPUT_ROUTING,
     queue: EMPTY_QUEUE,
+    todos: [],
     queueEditing: null,
     revision: 0,
     seq: 0,

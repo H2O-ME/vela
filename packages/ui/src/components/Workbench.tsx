@@ -11,6 +11,7 @@ import { ProjectSidebar } from "./ProjectSidebar.js";
 import { ConversationTimeline } from "./ConversationTimeline.js";
 import { Composer } from "./Composer.js";
 import { PermissionBar } from "./PermissionBar.js";
+import { ConversationPlanCapsule } from "./ConversationPlanCapsule.js";
 import { ConversationQueuePanel } from "./ConversationQueuePanel.js";
 import { SettingsPage } from "./settings/SettingsPage.js";
 import { TerminalPane } from "./TerminalPane.js";
@@ -356,6 +357,7 @@ export function Workbench() {
                           />
                           {t("common.loading")}
                         </div>
+                        <ConversationPlanCapsule />
                         <PermissionBar />
                         <Composer onOpenSettings={openSettings} />
                       </>
@@ -377,6 +379,7 @@ export function Workbench() {
                         onLoadOlder={() => void loadOlder()}
                         bottomDock={
                           <>
+                            <ConversationPlanCapsule />
                             <PermissionBar />
                             {/* 队列面板紧贴 composer 上沿；审批条在它上方，
                                 与 ZCode「阻塞交互只隐藏编辑器、队列仍可管理」一致。 */}

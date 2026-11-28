@@ -8,6 +8,7 @@ import type {
   SessionControl,
   SessionErrorInfo,
   SessionUsageState,
+  TodoItem,
   WireConversationRow,
 } from "@vela/shared";
 import {
@@ -34,7 +35,12 @@ export function projectControl(input: {
     phase: input.session?.phase ?? "draft",
     sessionEnded: input.session?.sessionEnded ?? false,
     canStop: active !== undefined,
-    stopState: active === undefined ? "idle" : active.stopping ? "stopping" : "stoppable",
+    stopState:
+      active === undefined
+        ? "idle"
+        : active.stopping
+          ? "stopping"
+          : "stoppable",
     stopTargetKind: active === undefined ? "unknown" : "assistant",
     lastError: input.lastError,
   };
@@ -65,8 +71,11 @@ export function buildSnapshotFrame(input: {
   pendingInteractions: PendingInteraction[];
   inputRouting: InputRouting;
   queue: QueueState;
+  todos: TodoItem[];
 }): ConversationFrame {
-  const window = toDisplayWindow(input.rows.slice(-PROTOCOL_LIMITS.snapshotTailWindowRows));
+  const window = toDisplayWindow(
+    input.rows.slice(-PROTOCOL_LIMITS.snapshotTailWindowRows),
+  );
   return {
     subscriptionId: input.session.id,
     fromSeq: 0,
@@ -79,11 +88,15 @@ export function buildSnapshotFrame(input: {
       seq: input.seq,
       revision: input.seq,
       control: input.control,
-      meta: { title: input.session.title, titleSource: input.session.titleSource },
+      meta: {
+        title: input.session.title,
+        titleSource: input.session.titleSource,
+      },
       usage: input.usage,
       pendingInteractions: input.pendingInteractions,
       inputRouting: input.inputRouting,
       queue: input.queue,
+      todos: input.todos,
       rows: {
         window,
         totalCount: input.rows.length,
@@ -100,7 +113,9 @@ export function buildSnapshotFrame(input: {
  * 连身份字段（rowId/turnId/createdAt）都缺失的行无法定位，只能丢弃：
  * 它们本来就无法参与排序与 upsert。
  */
-function toDisplayWindow(rows: readonly WireConversationRow[]): ConversationRow[] {
+function toDisplayWindow(
+  rows: readonly WireConversationRow[],
+): ConversationRow[] {
   const window: ConversationRow[] = [];
   for (const row of rows) {
     const parsed = displayConversationRowSchema.safeParse(row);

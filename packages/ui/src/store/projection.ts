@@ -8,6 +8,7 @@ import type {
   SessionControl,
   SessionMetaState,
   SessionUsageState,
+  TodoItem,
 } from "@vela/shared";
 
 /**
@@ -30,6 +31,8 @@ export interface ProjectionState {
   pendingInteractions: PendingInteraction[];
   inputRouting: InputRouting;
   queue: QueueState;
+  /** 会话任务清单（TodoWrite 整体替换）。 */
+  todos: TodoItem[];
   /** 行日志代际（快照携带）；loadOlder 用它拒绝跨代拼接。 */
   logEpoch: string;
   revision: number;
@@ -44,7 +47,10 @@ export const EMPTY_CONTROL: SessionControl = {
   lastError: null,
 };
 
-export const EMPTY_META: SessionMetaState = { title: "", titleSource: "default" };
+export const EMPTY_META: SessionMetaState = {
+  title: "",
+  titleSource: "default",
+};
 
 /** 空闲会话的路由与队列初值；快照到达后整体替换。 */
 export const EMPTY_INPUT_ROUTING: InputRouting = { mode: "startNow" };
@@ -67,17 +73,22 @@ export function emptySessionProjection(): ProjectionState & { seq: number } {
     pendingInteractions: [],
     inputRouting: EMPTY_INPUT_ROUTING,
     queue: EMPTY_QUEUE,
+    todos: [],
     logEpoch: "",
     revision: 0,
     seq: 0,
   };
 }
 
-export function applyDelta(state: ProjectionState, delta: DeltaOp): ProjectionState {
+export function applyDelta(
+  state: ProjectionState,
+  delta: DeltaOp,
+): ProjectionState {
   switch (delta.op) {
     case "row.appended": {
       // 去重：重连后可能收到重叠帧，重复 append 会让同一行出现两次。
-      if (state.rows.some((entry) => entry.rowId === delta.row.rowId)) return state;
+      if (state.rows.some((entry) => entry.rowId === delta.row.rowId))
+        return state;
       return {
         ...state,
         rows: [...state.rows, delta.row],
@@ -86,14 +97,18 @@ export function applyDelta(state: ProjectionState, delta: DeltaOp): ProjectionSt
       };
     }
     case "row.upserted": {
-      const index = state.rows.findLastIndex((entry) => entry.rowId === delta.row.rowId);
+      const index = state.rows.findLastIndex(
+        (entry) => entry.rowId === delta.row.rowId,
+      );
       if (index === -1) return state;
       const rows = [...state.rows];
       rows[index] = delta.row;
       return { ...state, rows };
     }
     case "row.delta": {
-      const index = state.rows.findLastIndex((entry) => entry.rowId === delta.rowId);
+      const index = state.rows.findLastIndex(
+        (entry) => entry.rowId === delta.rowId,
+      );
       const target = index === -1 ? undefined : state.rows[index];
       if (target === undefined) return state;
       const rows = [...state.rows];
@@ -121,9 +136,11 @@ export function applyDelta(state: ProjectionState, delta: DeltaOp): ProjectionSt
         control: patch.control ?? state.control,
         meta: patch.meta ?? state.meta,
         usage: patch.usage ?? state.usage,
-        pendingInteractions: patch.pendingInteractions ?? state.pendingInteractions,
+        pendingInteractions:
+          patch.pendingInteractions ?? state.pendingInteractions,
         inputRouting: patch.inputRouting ?? state.inputRouting,
         queue: patch.queue ?? state.queue,
+        todos: patch.todos ?? state.todos,
         revision: patch.revision ?? state.revision,
       };
     }
@@ -176,7 +193,10 @@ function appendToRow(
       return row;
     case "output.text":
       if (row.kind === "toolCall" && row.output) {
-        return { ...row, output: { ...row.output, text: row.output.text + append } };
+        return {
+          ...row,
+          output: { ...row.output, text: row.output.text + append },
+        };
       }
       return row;
     case "summaryText":

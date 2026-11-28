@@ -11,6 +11,7 @@
  * 避免留下永远没人读的字段。
  */
 
+import type { TodoItem } from "@vela/shared";
 import type { ReadFileStateMap } from "./read-state.js";
 
 export type ToolSideEffect = "none" | "read" | "write" | "execute";
@@ -45,6 +46,10 @@ export interface ToolContext {
     /** 写入后内容；删除文件为 null（当前工具集不产生删除）。 */
     after: string | null;
   }): void;
+  /** 读取会话任务清单（TodoRead）；未注入时返回空数组。 */
+  readTodos?(): TodoItem[];
+  /** 整体替换会话任务清单（TodoWrite）；未注入时 no-op。 */
+  writeTodos?(todos: TodoItem[]): void;
 }
 
 export interface ToolResult {

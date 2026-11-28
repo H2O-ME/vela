@@ -145,6 +145,9 @@ export interface RunTurnInput {
   readFileState?: ReadFileStateMap;
   /** 本轮文件写入 checkpoint 上报；runtime 用它汇总轮尾文件变更与撤销数据。 */
   recordFileChange?: ToolContext["recordFileChange"];
+  /** 会话任务清单读写（TodoRead / TodoWrite）。 */
+  readTodos?: ToolContext["readTodos"];
+  writeTodos?: ToolContext["writeTodos"];
   /** 单轮内最多允许的模型往返次数。**默认不设上限**（ZCode 的 turn loop 是 while(true)）。 */
   maxSteps?: number;
 }
@@ -258,6 +261,8 @@ async function executeToolCall(
       ...(input.recordFileChange
         ? { recordFileChange: input.recordFileChange }
         : {}),
+      ...(input.readTodos ? { readTodos: input.readTodos } : {}),
+      ...(input.writeTodos ? { writeTodos: input.writeTodos } : {}),
       onBeforeInvoke: reportStart,
     });
 

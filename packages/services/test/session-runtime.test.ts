@@ -941,6 +941,58 @@ test("文件变更：覆盖已有文件后可撤销回原内容", async () => {
   }
 });
 
+test("TodoWrite 写入会话清单并随快照下发，TodoRead 能读回", async () => {
+  const provider = scriptedProvider([
+    [
+      {
+        type: "toolCall.start",
+        toolCallId: "call_todo",
+        toolName: "TodoWrite",
+      },
+      {
+        type: "toolCall.input",
+        toolCallId: "call_todo",
+        input: {
+          todos: [
+            { content: "first", status: "in_progress", priority: "high" },
+            { content: "second", status: "pending", priority: "low" },
+          ],
+        },
+      },
+      { type: "finish", reason: "toolUse" },
+    ],
+    [
+      {
+        type: "toolCall.start",
+        toolCallId: "call_read_todo",
+        toolName: "TodoRead",
+      },
+      { type: "toolCall.input", toolCallId: "call_read_todo", input: {} },
+      { type: "finish", reason: "toolUse" },
+    ],
+    [{ type: "finish", reason: "stop" }],
+  ]);
+  const harness = await createHarness(provider);
+  try {
+    await harness.runtime.startTurn(harness.sessionId, "plan the work");
+
+    const snapshot = latestSnapshot(harness.runtime, harness.sessionId);
+    assert.deepEqual(snapshot.todos, [
+      { content: "first", status: "in_progress", priority: "high" },
+      { content: "second", status: "pending", priority: "low" },
+    ]);
+
+    const readCall = provider.calls[2]?.messages.find(
+      (message) =>
+        message.role === "tool" && message.toolCallId === "call_read_todo",
+    );
+    assert.ok(readCall);
+    assert.match(String(readCall.content), /first/);
+  } finally {
+    harness.dispose();
+  }
+});
+
 test("未读标记：重复标记保留首个 unreadAt，清除只清标记不动 updatedAt", async () => {
   const harness = await createHarness(scriptedProvider([]));
   try {

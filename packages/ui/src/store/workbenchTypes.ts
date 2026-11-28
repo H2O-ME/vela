@@ -16,6 +16,7 @@ import type {
   SessionMetaState,
   SessionPermissionMode,
   SessionUsageState,
+  TodoItem,
 } from "@vela/shared";
 
 /** `IAppService.info()` 的投影；`dataDir` 为 null 表示 Host 没有可展示的数据目录。 */
@@ -69,6 +70,8 @@ export interface WorkbenchState {
   inputRouting: InputRouting;
   /** 运行中追加的输入（Host 内存队列，不落库）。 */
   queue: QueueState;
+  /** 会话任务清单（TodoWrite 整体替换）。 */
+  todos: TodoItem[];
   /** 正在编辑的队列项（ZCode 编辑锁的 Vela 单窗口简化）：发送 = 原地替换。 */
   queueEditing: { queueItemId: string } | null;
   revision: number;

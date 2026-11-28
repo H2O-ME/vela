@@ -12,6 +12,7 @@ import type {
   SessionControl,
   SessionErrorInfo,
   SessionMetaState,
+  TodoItem,
 } from "@vela/shared";
 import { createId, nowMs } from "@vela/shared";
 import {
@@ -122,6 +123,8 @@ export class SessionRuntime {
    * "读过"）；按会话隔离，另一个会话不继承。
    */
   private readonly readFileStates = new Map<string, ReadFileStateMap>();
+  /** 会话任务清单（TodoWrite 整体替换；Host 内存态，随快照下发）。 */
+  private readonly todosBySession = new Map<string, TodoItem[]>();
   /**
    * 输入队列（Host 内存权威，不落库）。生命周期与队列状态机都在
    * `SessionInputQueue` 里；runtime 只提供"是否在跑 / 停止 / 开始一轮"。
@@ -163,6 +166,7 @@ export class SessionRuntime {
         pendingInteractions: this.state.pendingInteractionsFor(sessionId),
         inputRouting: this.inputRoutingFor(sessionId),
         queue: this.inputQueue.stateFor(sessionId),
+        todos: this.todosBySession.get(sessionId) ?? [],
       }),
     });
     this.permissions = new SessionPermissionCoordinator({
@@ -266,10 +270,9 @@ export class SessionRuntime {
         kind: providerConfig.kind,
       });
 
-      // 先登记 running 再进行异步水合：历史里的图片/文本附件需要读盘，是异步的。
-      // 若等水合完成才登记，队列续跑会出现"上一轮已结束、下一轮还没开始"的
-      // 空闲窗口（isRunning=false），UI 与等待方都会把它当成真正空闲；
-      // ZCode 的 turn 同样是先进入 running 再读历史。
+      // 先登记 running 再异步水合（附件要读盘）：否则队列续跑会出现
+      // "上一轮已结束、下一轮还没开始"的空闲窗口（isRunning=false），
+      // UI 与等待方都会把它当成真正空闲；ZCode 同样先进入 running 再读历史。
       this.activeTurns.set(sessionId, {
         abort,
         turnId,
@@ -330,6 +333,13 @@ export class SessionRuntime {
         permissions: this.permissionBroker,
         readFileState: this.readStateFor(sessionId),
         recordFileChange: (change) => fileChangeTracker.record(change),
+        readTodos: () => this.todosBySession.get(sessionId) ?? [],
+        writeTodos: (todos) => {
+          if (todos.length === 0) this.todosBySession.delete(sessionId);
+          else this.todosBySession.set(sessionId, todos);
+          // 清单是会话状态：立刻广播，UI 在工具执行中就能看到进度变化。
+          this.frames.broadcastState(sessionId, { todos });
+        },
         signal: abort.signal,
         events: projection,
       });
@@ -511,6 +521,7 @@ export class SessionRuntime {
   forgetSession(sessionId: string): void {
     this.cancel(sessionId);
     this.readFileStates.delete(sessionId);
+    this.todosBySession.delete(sessionId);
     this.permissions.resolveAll(sessionId, "deny");
     this.state.deleteSession(sessionId);
     this.inputQueue.forget(sessionId);
@@ -538,6 +549,7 @@ export class SessionRuntime {
     this.activeTurns.clear();
     this.frames.dispose();
     this.readFileStates.clear();
+    this.todosBySession.clear();
     this.inputQueue.clear();
     this.state.clear();
   }

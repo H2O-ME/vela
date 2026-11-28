@@ -11,6 +11,7 @@ import {
   sessionMetaStateSchema,
   sessionUsageStateSchema,
 } from "./session.js";
+import { todoItemSchema, type TodoItem } from "./todo.js";
 
 /**
  * 会话增量协议：snapshot 全量、delta 增量，客户端按 seq 判断是否连续。
@@ -46,7 +47,12 @@ export const PROTOCOL_VERSION = 1;
  * 曾经靠"行类型猜"，结果 toolCall 的增量被整段丢弃。
  * `summaryText` 属于 subagent 行（尚未实现），协议先保留以免再改一次。
  */
-export const streamablePathSchema = z.enum(["text", "inputText", "output.text", "summaryText"]);
+export const streamablePathSchema = z.enum([
+  "text",
+  "inputText",
+  "output.text",
+  "summaryText",
+]);
 
 export type StreamablePath = z.infer<typeof streamablePathSchema>;
 
@@ -74,7 +80,9 @@ export type StreamablePath = z.infer<typeof streamablePathSchema>;
  */
 export const permissionRuleBehaviorSchema = z.enum(["allow", "deny", "ask"]);
 
-export type PermissionRuleBehavior = z.infer<typeof permissionRuleBehaviorSchema>;
+export type PermissionRuleBehavior = z.infer<
+  typeof permissionRuleBehaviorSchema
+>;
 
 export const permissionRuleValueSchema = z
   .object({
@@ -100,7 +108,11 @@ export type PermissionUpdate = z.infer<typeof permissionUpdateSchema>;
  * 选项由 Host 生成、随 payload 下发（含"本会话始终允许"的规则粒度），
  * UI 按 optionId 映射本地化标签，不自行编排规则。
  */
-export const permissionOptionIdSchema = z.enum(["deny", "allow", "allowSession"]);
+export const permissionOptionIdSchema = z.enum([
+  "deny",
+  "allow",
+  "allowSession",
+]);
 
 export type PermissionOptionId = z.infer<typeof permissionOptionIdSchema>;
 
@@ -127,7 +139,9 @@ export const permissionRequestPayloadSchema = z.object({
   options: z.array(permissionOptionSchema).min(1),
 });
 
-export type PermissionRequestPayload = z.infer<typeof permissionRequestPayloadSchema>;
+export type PermissionRequestPayload = z.infer<
+  typeof permissionRequestPayloadSchema
+>;
 
 export const pendingInteractionSchema = z.object({
   interactionId: z.string(),
@@ -220,6 +234,8 @@ export const statePatchSchema = z.object({
   pendingInteractions: z.array(pendingInteractionSchema).optional(),
   inputRouting: inputRoutingSchema.optional(),
   queue: queueStateSchema.optional(),
+  /** 会话任务清单（TodoWrite 的整体替换结果）。 */
+  todos: z.array(todoItemSchema).optional(),
 });
 
 export type StatePatch = z.infer<typeof statePatchSchema>;
@@ -306,6 +322,7 @@ export const conversationSnapshotSchema = z.object({
   pendingInteractions: z.array(pendingInteractionSchema),
   inputRouting: inputRoutingSchema,
   queue: queueStateSchema,
+  todos: z.array(todoItemSchema),
   rows: rowsWindowSchema,
 });
 
@@ -334,6 +351,7 @@ export interface ConversationProjection {
   pendingInteractions: PendingInteraction[];
   inputRouting: InputRouting;
   queue: QueueState;
+  todos: TodoItem[];
   totalCount: number;
   firstRowId: number | null;
   seq: number;
@@ -345,4 +363,3 @@ export interface ConversationProjection {
 export const permissionDecisionSchema = z.enum(["allow", "deny"]);
 
 export type PermissionDecision = z.infer<typeof permissionDecisionSchema>;
-

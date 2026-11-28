@@ -8,6 +8,7 @@ import type {
   SessionControl,
   SessionUsageState,
   StatePatch,
+  TodoItem,
   WireConversationRow,
 } from "@vela/shared";
 import { PROTOCOL_LIMITS, nowMs } from "@vela/shared";
@@ -32,6 +33,7 @@ export interface SessionFrameSnapshotInput {
   pendingInteractions: PendingInteraction[];
   inputRouting: InputRouting;
   queue: QueueState;
+  todos: TodoItem[];
 }
 
 export interface SessionFramePublisherDeps {
@@ -69,7 +71,10 @@ export class SessionFramePublisher {
           disposable.dispose();
           // 只删除仍指向自己的 map 项：forgetSession 换过 emitter 后，旧订阅迟到的
           // dispose 不能把新 emitter 摘掉。
-          if (target.listenerCount() === 0 && this.emitters.get(sessionId) === target) {
+          if (
+            target.listenerCount() === 0 &&
+            this.emitters.get(sessionId) === target
+          ) {
             this.emitters.delete(sessionId);
           }
         },
@@ -77,7 +82,11 @@ export class SessionFramePublisher {
     };
   }
 
-  appendRow(sessionId: string, turnId: string, partial: NewRowPartial): WireConversationRow {
+  appendRow(
+    sessionId: string,
+    turnId: string,
+    partial: NewRowPartial,
+  ): WireConversationRow {
     const rowId = this.deps.sessions.allocateRowId(sessionId);
     const row = {
       rowId,
@@ -129,6 +138,7 @@ export class SessionFramePublisher {
       pendingInteractions: input.pendingInteractions,
       inputRouting: input.inputRouting,
       queue: input.queue,
+      todos: input.todos,
     });
   }
 
@@ -164,7 +174,10 @@ export class SessionFramePublisher {
       toSeq: seq,
       payload: { kind: "deltas", deltas },
     };
-    if (Buffer.byteLength(JSON.stringify(frame), "utf8") > PROTOCOL_LIMITS.maxFrameBytes) {
+    if (
+      Buffer.byteLength(JSON.stringify(frame), "utf8") >
+      PROTOCOL_LIMITS.maxFrameBytes
+    ) {
       return;
     }
     emitter.fire(frame);

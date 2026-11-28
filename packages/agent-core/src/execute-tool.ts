@@ -100,6 +100,9 @@ export interface ToolDispatchRequest {
   readFileState?: ReadFileStateMap;
   /** 文件写入 checkpoint 上报；缺省时工具不记录（单元测试 / 无撤销场景）。 */
   recordFileChange?: ToolContext["recordFileChange"];
+  /** 会话任务清单读写；缺省时 Todo 工具返回空清单。 */
+  readTodos?: ToolContext["readTodos"];
+  writeTodos?: ToolContext["writeTodos"];
   /** 即将调用 invoke 之前触发一次；抛错不影响执行（观察者异常不该中断 Agent）。 */
   onBeforeInvoke?(): void;
 }
@@ -148,6 +151,8 @@ export async function dispatchToolCall(
     ...(request.recordFileChange
       ? { recordFileChange: request.recordFileChange }
       : {}),
+    ...(request.readTodos ? { readTodos: request.readTodos } : {}),
+    ...(request.writeTodos ? { writeTodos: request.writeTodos } : {}),
   };
 
   // 授权闸门：**只有** `tool.needsApproval` 为真时才询问 broker。

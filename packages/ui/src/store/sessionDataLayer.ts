@@ -137,7 +137,9 @@ export function disposeSessionDataLayer(): void {
 }
 
 /** 当前会话的投影（测试与调试观测点）。 */
-export function getSessionEntry(sessionId: string): SessionEntrySnapshot | null {
+export function getSessionEntry(
+  sessionId: string,
+): SessionEntrySnapshot | null {
   const entry = entries.get(sessionId);
   return entry ? snapshotOf(entry) : null;
 }
@@ -162,7 +164,9 @@ function subscribe(entry: SessionEntry): void {
     }, SNAPSHOT_TIMEOUT_MS);
   }
 
-  const event = services.agentService.onDynamicSessionEvent({ sessionId: entry.sessionId });
+  const event = services.agentService.onDynamicSessionEvent({
+    sessionId: entry.sessionId,
+  });
   entry.subscription = event(
     (frame) => {
       if (generation !== entry.generation) return;
@@ -190,6 +194,7 @@ function handleFrame(entry: SessionEntry, frame: ConversationFrame): void {
       pendingInteractions: snapshot.pendingInteractions,
       inputRouting: snapshot.inputRouting,
       queue: snapshot.queue,
+      todos: snapshot.todos,
       // 行日志代际：loadOlder 结果用它拒绝跨代拼接（ZCode atLogEpoch 校验）。
       logEpoch: snapshot.logEpoch,
       revision: snapshot.revision,
@@ -271,7 +276,8 @@ export function loadOlderSession(
 
 /** 只有当前会话的更新才写进 workbench；keep-warm 会话只更新自己的 entry。 */
 function publish(entry: SessionEntry): void {
-  if (!workbench || workbench.getState().activeSessionId !== entry.sessionId) return;
+  if (!workbench || workbench.getState().activeSessionId !== entry.sessionId)
+    return;
   if (entry.status === "error") {
     workbench.setState({
       sessionLoading: false,
