@@ -20,6 +20,13 @@ import {
 } from "@vela/shared";
 import { useVelaServices } from "../store/StoreProvider.js";
 import { t } from "../i18n/messages.js";
+import {
+  CODE_HIGHLIGHT_MAX_CHARS,
+  inferPreviewLanguage,
+  isMermaidLanguage,
+} from "../lib/codeViewerLanguage.js";
+import { CodeBlock } from "streamdown";
+import { MermaidBlock } from "./MermaidBlock.js";
 
 /**
  * 只读文件预览。
@@ -31,8 +38,11 @@ import { t } from "../i18n/messages.js";
  * - 图片按扩展名分流到 `readImagePreview`（ZCode resolvePreviewPaneImageSource
  *   同职责；SVG 是文本且可能是脚本载体，同样不进 `<img>`，留在文本预览）。
  *
- * 语法高亮、行号与换行开关属于下一批只读 CodeViewer（CodeMirror）的范围；
- * 本轮先把"真实读取 + 正确降级"跑通。
+ * 文本视图照 ZCode `previewPaneCodeContent.tsx`：mermaid 文件渲染
+ * `MermaidBlock`（ZCode 同款分支），其余按推断语言走 shiki 高亮 + 行号
+ * （Streamdown `CodeBlock`，与正文代码块同一高亮管线）；超过
+ * `CODE_HIGHLIGHT_MAX_CHARS` 的文本退回纯 `<pre>`——ZCode 的 @pierre/diffs
+ * 有虚拟滚动，Vela 没有，用护栏替代。行内换行开关属于设置项，本轮未实现。
  */
 
 type PreviewState =
@@ -312,9 +322,27 @@ export function PreviewPane({
         </div>
       ) : (
         <div className="min-h-0 flex-1 overflow-auto">
-          <pre className="w-max min-w-full px-3 py-3 font-mono text-ui-sm leading-relaxed whitespace-pre text-[var(--color-foreground)] select-text">
-            {state.content}
-          </pre>
+          {isMermaidLanguage(
+            inferPreviewLanguage(relativePath, state.content),
+          ) ? (
+            // ZCode previewPaneCodeContent 的 mermaid 分支：图表预览接管，
+            // 渲染预算与解析失败退回纯文本都由 MermaidBlock 内部处理。
+            <div className="p-4">
+              <MermaidBlock code={state.content} />
+            </div>
+          ) : state.content.length <= CODE_HIGHLIGHT_MAX_CHARS ? (
+            // 与正文代码块同一 shiki 管线；chromeless 容器让预览占满内容区。
+            <CodeBlock
+              code={state.content}
+              language={inferPreviewLanguage(relativePath, state.content)}
+              lineNumbers
+              className="[&>div]:my-0 [&>div]:rounded-none [&>div]:border-0 [&>div]:bg-transparent"
+            />
+          ) : (
+            <pre className="w-max min-w-full px-3 py-3 font-mono text-ui-sm leading-relaxed whitespace-pre text-[var(--color-foreground)] select-text">
+              {state.content}
+            </pre>
+          )}
         </div>
       )}
     </div>
