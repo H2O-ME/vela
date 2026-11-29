@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Minus, X } from "lucide-react";
 import { cn } from "../lib/cn.js";
 import { t } from "../i18n/messages.js";
@@ -19,21 +19,35 @@ export function WindowControls() {
   const controls = window.vela?.windowControls;
   const isDarwin = window.vela?.platform === "darwin";
   const [maximized, setMaximized] = useState(false);
+  // 初态竞态守卫：getState() 的 Promise 与 onStateChanged 事件交错时，
+  // 迟到的初态响应不能覆盖已收到的事件（用户在初态解析前就双击标题栏）。
+  // 与 ZCode DesktopWindowControls 的 receivedEvent 守卫同语义。
+  const receivedEventRef = useRef(false);
 
   useEffect(() => {
     if (!controls) return;
     let disposed = false;
-    void controls.getState().then((state) => {
-      if (!disposed) setMaximized(state.maximized);
+    const off = controls.onStateChanged((state) => {
+      receivedEventRef.current = true;
+      setMaximized(state.maximized);
     });
-    return controls.onStateChanged((state) => setMaximized(state.maximized));
+    void controls.getState().then((state) => {
+      if (!disposed && !receivedEventRef.current) setMaximized(state.maximized);
+    });
+    return () => {
+      disposed = true;
+      off();
+    };
   }, [controls]);
 
   if (!controls || isDarwin) return null;
 
   return (
     <div className="flex shrink-0 items-center gap-0.5 app-no-drag">
-      <WindowControlButton label={t("vela.window.minimize")} onClick={() => controls.minimize()}>
+      <WindowControlButton
+        label={t("vela.window.minimize")}
+        onClick={() => controls.minimize()}
+      >
         <Minus className="size-4" strokeWidth={1.5} />
       </WindowControlButton>
       <WindowControlButton
@@ -46,7 +60,11 @@ export function WindowControls() {
           <WindowMaximizeIcon className="size-4" strokeWidth={1.5} />
         )}
       </WindowControlButton>
-      <WindowControlButton label={t("vela.window.close")} danger onClick={() => controls.close()}>
+      <WindowControlButton
+        label={t("vela.window.close")}
+        danger
+        onClick={() => controls.close()}
+      >
         <X className="size-4" strokeWidth={1.5} />
       </WindowControlButton>
     </div>

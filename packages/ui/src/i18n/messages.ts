@@ -90,6 +90,23 @@ export const messages = {
   "chat.send": "发送",
   "chat.stop": "停止",
   "chat.scrollToBottom": "滚动到底部",
+  // 会话错误横幅（文案照 ZCode zh-CN 的 chat.error.*）。
+  "chat.error.expandDetails": "展开详情",
+  "chat.error.copyFull": "复制",
+  "chat.error.copyFull.copied": "已复制完整报错信息",
+  "chat.error.dismiss": "关闭错误提示",
+  // 错误边界（文案照 ZCode zh-CN 的 appError.*）。
+  "appError.sectionTitle": "这块界面出了点问题",
+  "appError.sectionDescription":
+    "错误已经限制在当前区域，其它功能可以继续使用。你可以先重试这个区域；如果问题持续，再刷新应用。",
+  "appError.sectionRetry": "重试此区域",
+  "appError.reload": "刷新应用",
+  "appError.details": "查看组件堆栈",
+  "appError.unknown": "未知错误",
+  "appError.title": "应用界面出了点问题",
+  "appError.description":
+    "刚才的页面错误已经被拦住了，所以不会直接白屏。你可以先重试；如果问题持续，再刷新应用恢复界面。",
+  "appError.retry": "重试",
   // 队列文案逐条取自 ZCode zh-CN（chat.queue.*）。
   "chat.queue.enqueue": "加入队列",
   "chat.queue.title": "待发送消息（{count}）",

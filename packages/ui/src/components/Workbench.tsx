@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { cn } from "../lib/cn.js";
 import {
   isPrimaryModifier,
   matchesShortcut,
 } from "../lib/keyboardShortcuts.js";
+import { createSessionErrorKey } from "../lib/sessionErrorKey.js";
 import { LoaderCircle, SquareTerminal, X } from "lucide-react";
 import { usePanelRef } from "react-resizable-panels";
 import { useVelaStore } from "../store/StoreProvider.js";
@@ -13,6 +14,8 @@ import { Composer } from "./Composer.js";
 import { PermissionBar } from "./PermissionBar.js";
 import { ConversationPlanCapsule } from "./ConversationPlanCapsule.js";
 import { ConversationQueuePanel } from "./ConversationQueuePanel.js";
+import { ScopedErrorBoundary } from "./ErrorBoundary.js";
+import { SessionErrorBanner } from "./SessionErrorBanner.js";
 import { SettingsPage } from "./settings/SettingsPage.js";
 import { TerminalPane } from "./TerminalPane.js";
 import { DraftGreeting } from "./DraftGreeting.js";
@@ -116,6 +119,29 @@ export function Workbench() {
   // 设置页退出也保留一帧：ZCode 的 Dialog 关闭是 100ms 淡出，
   // 直接卸载会让整页设置"啪"地消失。
   const settingsPresence = usePresence(settingsOpen, 150);
+
+  // 会话错误横幅（ZCode SessionPane.composerBanner 的宿主化）：
+  // `control.lastError` 是投影事实，关闭只记指纹（最多 20 条），
+  // 同一条错误不会在下次 render 被"顶回来"；新错误（at/message/detail 变化）仍展示。
+  const [dismissedErrorKeys, setDismissedErrorKeys] = useState<
+    readonly string[]
+  >([]);
+  const bannerError = useMemo(() => {
+    // 连接中 control 还不可信（ZCode connecting 态没有快照，不展示错误）。
+    if (sessionLoading) return null;
+    const lastError = control.lastError;
+    if (!lastError) return null;
+    const key = createSessionErrorKey(activeSessionId, lastError);
+    if (dismissedErrorKeys.includes(key)) return null;
+    return { error: lastError, key };
+  }, [activeSessionId, control.lastError, dismissedErrorKeys, sessionLoading]);
+  const dismissBannerError = useCallback(() => {
+    if (!bannerError) return;
+    const key = bannerError.key;
+    setDismissedErrorKeys((keys) =>
+      keys.includes(key) ? keys : [...keys.slice(-19), key],
+    );
+  }, [bannerError]);
 
   function toggleSidebar(): void {
     setSidebarCollapsed((collapsed) => {
@@ -254,11 +280,18 @@ export function Workbench() {
           maxWidth: "50%",
         }}
       >
-        <ProjectSidebar
-          onOpenSettings={() => setSettingsOpen(true)}
-          onToggleSidebar={toggleSidebar}
-          shortcutsEnabled={!settingsOpen}
-        />
+        <ScopedErrorBoundary
+          scope="workspace-sidebar"
+          resetKeys={[activeProjectId]}
+          variant="panel"
+          className="h-full"
+        >
+          <ProjectSidebar
+            onOpenSettings={() => setSettingsOpen(true)}
+            onToggleSidebar={toggleSidebar}
+            shortcutsEnabled={!settingsOpen}
+          />
+        </ScopedErrorBoundary>
       </div>
 
       {!sidebarCollapsed ? (
@@ -302,30 +335,37 @@ export function Workbench() {
                 className="min-h-0"
               >
                 <section className="@container/conversation relative flex h-full min-h-0 flex-col overflow-hidden rounded-[var(--workspace-panel-radius)] border-[0.5px] border-[var(--color-border)] bg-[var(--color-background)] shadow-xs">
-                  <WorkspaceHeader
-                    title={headerTitle}
-                    sessionId={activeSessionId}
-                    workspacePath={activeProject?.rootPath ?? null}
-                    hasStartedTask={activeSessionId !== null}
-                    connected={connected}
-                    sidebarCollapsed={sidebarCollapsed}
-                    onToggleSidebar={toggleSidebar}
-                    terminalOpen={terminalOpen}
-                    onToggleTerminal={
-                      activeProject
-                        ? () => setTerminalOpen((open) => !open)
-                        : undefined
-                    }
-                    sidePaneOpen={sidePaneOpen}
-                    onToggleSidePane={
-                      activeProject
-                        ? () => {
-                            setSidePaneTab("files");
-                            setSidePaneOpen((open) => !open);
-                          }
-                        : undefined
-                    }
-                  />
+                  <ScopedErrorBoundary
+                    scope="workspace-header"
+                    resetKeys={[activeProjectId, activeSessionId]}
+                    variant="compact"
+                    className="border-b"
+                  >
+                    <WorkspaceHeader
+                      title={headerTitle}
+                      sessionId={activeSessionId}
+                      workspacePath={activeProject?.rootPath ?? null}
+                      hasStartedTask={activeSessionId !== null}
+                      connected={connected}
+                      sidebarCollapsed={sidebarCollapsed}
+                      onToggleSidebar={toggleSidebar}
+                      terminalOpen={terminalOpen}
+                      onToggleTerminal={
+                        activeProject
+                          ? () => setTerminalOpen((open) => !open)
+                          : undefined
+                      }
+                      sidePaneOpen={sidePaneOpen}
+                      onToggleSidePane={
+                        activeProject
+                          ? () => {
+                              setSidePaneTab("files");
+                              setSidePaneOpen((open) => !open);
+                            }
+                          : undefined
+                      }
+                    />
+                  </ScopedErrorBoundary>
 
                   {errorMessage ? (
                     <ErrorBanner
@@ -334,62 +374,81 @@ export function Workbench() {
                     />
                   ) : null}
 
-                  <div className="flex min-h-0 flex-1 flex-col">
-                    {sessionLoadError ? (
-                      // 对齐 ZCode `SessionSubscriptionErrorPanel`：错误面板替换
-                      // 时间线与它的底部输入区，重试是唯一动作。
-                      <SessionLoadErrorPanel
-                        message={sessionLoadError}
-                        onRetry={() => void retrySessionSubscription()}
-                      />
-                    ) : activeSessionId === null ? (
-                      // 草稿态只在没有会话时成立（ZCode `isDraft = sessionId === null`）。
-                      // 已选会话但快照未到属于 loading，不能先闪一下问候语。
-                      draftHero
-                    ) : sessionLoading ? (
-                      // 对齐 ZCode `connecting`：快照未到时内容区给加载指示，
-                      // composer 保留但禁用（见 Composer 的 disabled）。
-                      <>
-                        <div className="flex min-h-0 flex-1 items-center justify-center gap-2 text-ui-sm text-[var(--color-foreground-subtlest)]">
-                          <LoaderCircle
-                            className="size-3.5 animate-spin"
-                            strokeWidth={2}
-                          />
-                          {t("common.loading")}
-                        </div>
-                        <ConversationPlanCapsule />
-                        <PermissionBar />
-                        <Composer onOpenSettings={openSettings} />
-                      </>
-                    ) : totalCount === 0 ? (
-                      // 旧版本「新建任务」立即建行会留下 0 行会话。ZCode 的 deferred draft
-                      // 没有这种行，但库里已经存在时必须给它明确出口：按草稿 hero 渲染
-                      // （问候语 + 居中 composer），而不是一条空白时间线。
-                      draftHero
-                    ) : (
-                      // composer 与审批条进时间线的 bottom dock：会话态二者必须和消息
-                      // 共用同一个滚动视口（ZCode v4 `ConversationTimeline.bottomDock`）。
-                      <ConversationTimeline
-                        rows={rows}
-                        sessionId={activeSessionId}
-                        running={control.phase === "running"}
-                        waitingForPermission={pendingInteractions.length > 0}
-                        hasOlder={hasOlder}
-                        loadingOlder={loadingOlder}
-                        onLoadOlder={() => void loadOlder()}
-                        bottomDock={
-                          <>
-                            <ConversationPlanCapsule />
-                            <PermissionBar />
-                            {/* 队列面板紧贴 composer 上沿；审批条在它上方，
+                  {/* 对齐 ZCode：chat 内容区（含 bottom dock 的 composer）整块隔离，
+                      崩溃只替换这块面板，侧栏/终端/设置仍可用。 */}
+                  <ScopedErrorBoundary
+                    scope="workspace-chat"
+                    resetKeys={[activeProjectId, activeSessionId]}
+                    variant="panel"
+                    className="h-full"
+                  >
+                    <div className="flex min-h-0 flex-1 flex-col">
+                      {sessionLoadError ? (
+                        // 对齐 ZCode `SessionSubscriptionErrorPanel`：错误面板替换
+                        // 时间线与它的底部输入区，重试是唯一动作。
+                        <SessionLoadErrorPanel
+                          message={sessionLoadError}
+                          onRetry={() => void retrySessionSubscription()}
+                        />
+                      ) : activeSessionId === null ? (
+                        // 草稿态只在没有会话时成立（ZCode `isDraft = sessionId === null`）。
+                        // 已选会话但快照未到属于 loading，不能先闪一下问候语。
+                        draftHero
+                      ) : sessionLoading ? (
+                        // 对齐 ZCode `connecting`：快照未到时内容区给加载指示，
+                        // composer 保留但禁用（见 Composer 的 disabled）。
+                        <>
+                          <div className="flex min-h-0 flex-1 items-center justify-center gap-2 text-ui-sm text-[var(--color-foreground-subtlest)]">
+                            <LoaderCircle
+                              className="size-3.5 animate-spin"
+                              strokeWidth={2}
+                            />
+                            {t("common.loading")}
+                          </div>
+                          <ConversationPlanCapsule />
+                          <PermissionBar />
+                          <Composer onOpenSettings={openSettings} />
+                        </>
+                      ) : totalCount === 0 ? (
+                        // 旧版本「新建任务」立即建行会留下 0 行会话。ZCode 的 deferred draft
+                        // 没有这种行，但库里已经存在时必须给它明确出口：按草稿 hero 渲染
+                        // （问候语 + 居中 composer），而不是一条空白时间线。
+                        draftHero
+                      ) : (
+                        // composer 与审批条进时间线的 bottom dock：会话态二者必须和消息
+                        // 共用同一个滚动视口（ZCode v4 `ConversationTimeline.bottomDock`）。
+                        <ConversationTimeline
+                          rows={rows}
+                          sessionId={activeSessionId}
+                          running={control.phase === "running"}
+                          waitingForPermission={pendingInteractions.length > 0}
+                          hasOlder={hasOlder}
+                          loadingOlder={loadingOlder}
+                          onLoadOlder={() => void loadOlder()}
+                          bottomDock={
+                            <>
+                              <ConversationPlanCapsule />
+                              <PermissionBar />
+                              {/* 队列面板紧贴 composer 上沿；审批条在它上方，
                                 与 ZCode「阻塞交互只隐藏编辑器、队列仍可管理」一致。 */}
-                            <ConversationQueuePanel />
-                            <Composer onOpenSettings={openSettings} />
-                          </>
-                        }
-                      />
-                    )}
-                  </div>
+                              <ConversationQueuePanel />
+                              {/* 轮失败原因（ZCode ChatErrorBanner 的位置：
+                                紧贴输入框上方，独立于输入卡 surface）。 */}
+                              {bannerError ? (
+                                <div className="mx-auto mb-3 w-full max-w-6xl px-2">
+                                  <SessionErrorBanner
+                                    error={bannerError.error}
+                                    onDismiss={dismissBannerError}
+                                  />
+                                </div>
+                              ) : null}
+                              <Composer onOpenSettings={openSettings} />
+                            </>
+                          }
+                        />
+                      )}
+                    </div>
+                  </ScopedErrorBoundary>
                 </section>
               </ResizablePanel>
 

@@ -52,13 +52,17 @@ export const stopTargetKindSchema = z.enum([
 
 export type StopTargetKind = z.infer<typeof stopTargetKindSchema>;
 
-/** 会话级错误。照 ZCode `sessionErrorInfoSchema` 的核心字段。 */
+/**
+ * 会话级错误。照 ZCode `sessionErrorInfoSchema` 的核心字段；
+ * `detail` 是面向诊断浮层的完整报错（ZCode 详情对话框的正文），可缺席。
+ */
 export const sessionErrorInfoSchema = z.object({
   code: z.string(),
   message: z.string(),
   recoverable: z.boolean(),
   at: timestampSchema,
   source: z.enum(["provider", "runtime", "tool", "network"]),
+  detail: z.string().optional(),
 });
 
 export type SessionErrorInfo = z.infer<typeof sessionErrorInfoSchema>;

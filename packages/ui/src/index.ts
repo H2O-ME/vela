@@ -12,6 +12,11 @@ export * from "./components/TerminalPane.js";
 export * from "./components/WorkspaceSidePane.js";
 export * from "./components/PreviewPane.js";
 export * from "./components/Workbench.js";
+export {
+  AppErrorBoundary,
+  ScopedErrorBoundary,
+  type ScopedErrorBoundaryVariant,
+} from "./components/ErrorBoundary.js";
 export * from "./components/settings/SettingsPage.js";
 export * from "./workspace-file-tree/WorkspaceFileTree.js";
 export { cn } from "./lib/cn.js";

@@ -380,6 +380,7 @@ export class SessionRuntime {
           recoverable: classified.recoverable,
           at: nowMs(),
           source: "provider",
+          ...(classified.detail ? { detail: classified.detail } : {}),
         };
         // 错误进控制面（control.lastError），不再往时间线塞一条自造的 notice 行。
         projection.settle("failed");

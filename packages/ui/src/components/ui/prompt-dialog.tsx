@@ -14,7 +14,13 @@ import { Button } from "./button.js";
  * Escape / 点遮罩取消、Enter 提交、打开时自动聚焦。
  */
 
-function DialogShell({
+/**
+ * 对话框外壳（Radix Dialog 的仓内替代）。
+ *
+ * 导出给需要同款遮罩/动画协议的自定义对话框复用（如错误详情浮层）：
+ * 面板宽度与内容完全由调用方决定，Escape / 点遮罩关闭行为保持一致。
+ */
+export function DialogShell({
   open,
   onCancel,
   children,
@@ -97,7 +103,10 @@ export function ConfirmDialog({
 }) {
   return (
     <DialogShell open={open} onCancel={onCancel} labelledBy={titleId}>
-      <h2 id={titleId} className="text-ui-base font-semibold text-[var(--color-foreground)]">
+      <h2
+        id={titleId}
+        className="text-ui-base font-semibold text-[var(--color-foreground)]"
+      >
         {title}
       </h2>
       {description ? (
@@ -106,7 +115,12 @@ export function ConfirmDialog({
         </p>
       ) : null}
       <div className="mt-4 flex justify-end gap-2">
-        <Button variant="secondary" size="sm" onClick={onCancel} disabled={busy}>
+        <Button
+          variant="secondary"
+          size="sm"
+          onClick={onCancel}
+          disabled={busy}
+        >
           {t("common.cancel")}
         </Button>
         <Button
@@ -174,7 +188,10 @@ export function PromptDialog({
           submit();
         }}
       >
-        <h2 id={titleId} className="text-ui-base font-semibold text-[var(--color-foreground)]">
+        <h2
+          id={titleId}
+          className="text-ui-base font-semibold text-[var(--color-foreground)]"
+        >
           {title}
         </h2>
         {description ? (
@@ -191,7 +208,12 @@ export function PromptDialog({
           className="mt-3 h-8 w-full rounded-md border border-[var(--color-input-border)] bg-[var(--color-input)] px-2.5 text-ui-base text-[var(--color-foreground)] outline-none placeholder:text-[var(--color-foreground-subtlest)] focus:border-[var(--color-input-border-focused)]"
         />
         <div className="mt-4 flex justify-end gap-2">
-          <Button variant="secondary" size="sm" onClick={onCancel} disabled={busy}>
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={onCancel}
+            disabled={busy}
+          >
             {t("common.cancel")}
           </Button>
           <Button

@@ -16,6 +16,8 @@ export interface ClassifiedModelError {
     | "fault.providerRequest";
   recoverable: boolean;
   message: string;
+  /** cause 链上的底层报错（ZCode `SessionErrorInfo.detail` 同职责），单层错误时缺席。 */
+  detail?: string;
 }
 
 /** 沿 cause 链向下找（ZCode 同样最多 6 层，防止环）。 */
@@ -80,14 +82,31 @@ export function classifyModelError(error: unknown): ClassifiedModelError {
       : typeof error === "string"
         ? error
         : "Unknown provider error";
+  // cause 链的剩余层进 detail：banner 只显示首行摘要，详情对话框展示完整链路。
+  const detail = messages.length > 1 ? messages.slice(1).join("\n") : undefined;
 
   if (matchesAny(messages, CONTEXT_EXCEEDED_MARKERS)) {
-    return { code: "fault.contextExceeded", recoverable: true, message: raw };
+    return {
+      code: "fault.contextExceeded",
+      recoverable: true,
+      message: raw,
+      ...(detail ? { detail } : {}),
+    };
   }
   if (matchesAny(messages, CONTENT_FILTER_MARKERS)) {
     // 内容过滤是模型输出的确定性结果，重试同样的输入不会变；
     // recoverable=false 让 UI 不显示无意义的重试入口（ZCode 同判定）。
-    return { code: "fault.contentFilter", recoverable: false, message: raw };
+    return {
+      code: "fault.contentFilter",
+      recoverable: false,
+      message: raw,
+      ...(detail ? { detail } : {}),
+    };
   }
-  return { code: "fault.providerRequest", recoverable: true, message: raw };
+  return {
+    code: "fault.providerRequest",
+    recoverable: true,
+    message: raw,
+    ...(detail ? { detail } : {}),
+  };
 }

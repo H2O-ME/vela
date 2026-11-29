@@ -5,6 +5,7 @@ import { createMessagePortTransport } from "@vela/rpc";
 import { PlatformChannels } from "@vela/shared/channels";
 import {
   App,
+  AppErrorBoundary,
   applyThemePreference,
   applyUiFontSizePx,
   readThemePreference,
@@ -41,7 +42,10 @@ async function boot(): Promise<void> {
   // 平台标记必须在首帧前落到 <html>：工作区面板圆角/外沿留白按平台切换
   // （Windows 6px，macOS/Linux 12px），晚一帧会出现圆角跳变。
   const platform = window.vela?.platform ?? "web";
-  document.documentElement.classList.add(`platform-${platform}`, "platform-desktop");
+  document.documentElement.classList.add(
+    `platform-${platform}`,
+    "platform-desktop",
+  );
 
   // 主题偏好由用户在设置页选择（system/light/dark），存储于 renderer 本地。
   applyThemePreference(readThemePreference());
@@ -76,7 +80,12 @@ async function boot(): Promise<void> {
 
   root.render(
     <StrictMode>
-      <App client={client} />
+      {/* 根级错误边界（照 ZCode AppErrorBoundary）：页面组件在 render 期抛错
+          不能把整棵树卸载成白屏。reload 会触发主进程 did-finish-load 的
+          reattach，同一个 Host 与数据都还在。 */}
+      <AppErrorBoundary>
+        <App client={client} />
+      </AppErrorBoundary>
     </StrictMode>,
   );
 }
