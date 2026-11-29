@@ -12,18 +12,27 @@ import type { TerminalService } from "#src/terminal-service.js";
 export class TerminalServiceImpl implements ITerminalService {
   constructor(private readonly terminal: TerminalService) {}
 
-  async create(input: { rootPath: string; cols: number; rows: number }): Promise<{
-    terminalId: string;
-  }> {
+  async create(input: {
+    rootPath: string;
+    cols: number;
+    rows: number;
+  }): Promise<{ terminalId: string; shell: string }> {
     return this.terminal.create(input);
   }
 
-  async write(input: { terminalId: string; data: string }): Promise<{ ok: true }> {
+  async write(input: {
+    terminalId: string;
+    data: string;
+  }): Promise<{ ok: true }> {
     this.terminal.write(input.terminalId, input.data);
     return { ok: true };
   }
 
-  async resize(input: { terminalId: string; cols: number; rows: number }): Promise<{ ok: true }> {
+  async resize(input: {
+    terminalId: string;
+    cols: number;
+    rows: number;
+  }): Promise<{ ok: true }> {
     this.terminal.resize(input.terminalId, input.cols, input.rows);
     return { ok: true };
   }
@@ -33,7 +42,9 @@ export class TerminalServiceImpl implements ITerminalService {
     return { ok: true };
   }
 
-  onDynamicTerminalData(params: { terminalId: string }): Event<{ data: string }> {
+  onDynamicTerminalData(params: {
+    terminalId: string;
+  }): Event<{ data: string }> {
     // 领域层的事件载荷是裸字符串（就数据本身），这里包成对象：
     // RPC 事件承载 JSON 对象更易扩展（将来要加 seq 或 stream 字段时不必改通道）。
     const source = this.terminal.onData(params.terminalId);

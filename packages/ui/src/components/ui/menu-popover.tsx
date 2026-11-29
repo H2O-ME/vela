@@ -1,4 +1,10 @@
-import { useEffect, useLayoutEffect, useState, type ReactNode, type RefObject } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from "react";
 import { createPortal } from "react-dom";
 import { cn } from "../../lib/cn.js";
 import { usePresence } from "../../lib/usePresence.js";
@@ -8,6 +14,7 @@ type Position = {
   right?: number;
   top?: number;
   bottom?: number;
+  transform?: string;
 };
 
 /**
@@ -22,7 +29,8 @@ type Position = {
  *   按展开方向选择 `slide-in-from-*`，时长 100ms。
  *
  * `side="top"` 用于 composer 的向上菜单；`side="bottom"` 用于侧栏列表头等
- * 向下展开的菜单。默认保持向上，避免改动已有调用点的行为。
+ * 向下展开的菜单。`align="center"` 用于状态胶囊浮层（ZCode PopoverContent
+ * align=center 同语义）。默认保持向上，避免改动已有调用点的行为。
  */
 export function MenuPopover({
   open,
@@ -36,7 +44,7 @@ export function MenuPopover({
   open: boolean;
   onClose(): void;
   anchorRef: RefObject<HTMLElement | null>;
-  align?: "start" | "end";
+  align?: "start" | "center" | "end";
   side?: "top" | "bottom";
   className?: string;
   children: ReactNode;
@@ -53,12 +61,17 @@ export function MenuPopover({
       const rect = anchor.getBoundingClientRect();
       // 8px 视口夹取：菜单贴近窗口边缘时也不能被裁掉。
       const horizontal =
-        align === "end"
-          ? { right: Math.max(8, window.innerWidth - rect.right) }
-          : { left: Math.max(8, rect.left) };
+        align === "center"
+          ? { left: rect.left + rect.width / 2, transform: "translateX(-50%)" }
+          : align === "end"
+            ? { right: Math.max(8, window.innerWidth - rect.right) }
+            : { left: Math.max(8, rect.left) };
       setPosition(
         side === "top"
-          ? { ...horizontal, bottom: Math.max(8, window.innerHeight - rect.top + 4) }
+          ? {
+              ...horizontal,
+              bottom: Math.max(8, window.innerHeight - rect.top + 4),
+            }
           : { ...horizontal, top: Math.max(8, rect.bottom + 4) },
       );
     };
@@ -96,7 +109,11 @@ export function MenuPopover({
           exiting && "pointer-events-none",
           side === "top"
             ? cn(
-                align === "end" ? "origin-bottom-right" : "origin-bottom-left",
+                align === "center"
+                  ? "origin-bottom"
+                  : align === "end"
+                    ? "origin-bottom-right"
+                    : "origin-bottom-left",
                 exiting
                   ? "animate-out fade-out-0 zoom-out-95 slide-out-to-bottom-1 fill-mode-forwards"
                   : "animate-in fade-in-0 zoom-in-95 slide-in-from-bottom-1",
@@ -160,7 +177,10 @@ export function MenuItem({
       ) : null}
       <span className="min-w-0 flex-1 truncate">{children}</span>
       {selected ? (
-        <span className="shrink-0 text-[var(--color-foreground)]" aria-hidden="true">
+        <span
+          className="shrink-0 text-[var(--color-foreground)]"
+          aria-hidden="true"
+        >
           ✓
         </span>
       ) : null}
@@ -175,5 +195,7 @@ export function MenuItem({
 
 /** 菜单分组分隔线：与 ZCode DropdownMenuSeparator 的 1px 弱边框一致。 */
 export function MenuSeparator() {
-  return <div className="my-0.5 h-px bg-[var(--color-border)]" role="separator" />;
+  return (
+    <div className="my-0.5 h-px bg-[var(--color-border)]" role="separator" />
+  );
 }

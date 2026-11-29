@@ -8,7 +8,9 @@
  * 命名同样遵循 `模块.语义` 的格式。
  */
 
-export const messages = {
+import { conversationMessages } from "./messagesConversation.js";
+
+const coreMessages = {
   // ---- common ----
   "common.loading": "加载中...",
   "common.close": "关闭",
@@ -143,6 +145,10 @@ export const messages = {
 
   // ---- workspace header / terminal ----
   "terminal.title": "终端",
+  // 照 ZCode zh-CN.ts terminal 键位补齐（title / close / new / closeTab）。
+  "terminal.close": "关闭终端面板",
+  "terminal.new": "新建终端",
+  "terminal.closeTab": "关闭 {title}",
   "vela.terminal.exited": "[进程已退出{code}]",
   "vela.terminal.startFailed": "[终端启动失败：{message}]",
   // Host 只接受一次 attach（已知限制），断线后无法自动重连，只能提示重启。
@@ -216,155 +222,6 @@ export const messages = {
   "vela.fileTree.loading": "正在加载文件...",
   "vela.fileTree.empty": "此文件夹为空",
   "vela.fileTree.loadingRow": "加载中",
-
-  // ---- conversation timeline ----
-  // 文案照 ZCode `i18n/locales/zh-CN.ts` 的 chat.reasoning / chat.history /
-  // chat.toolCall 区块，避免同一含义在两边用不同措辞。
-  "chat.reasoning.thinking": "正在思考",
-  "chat.reasoning.thought": "思考",
-  "chat.reasoning.durationFewSeconds": "持续了几秒",
-  "chat.reasoning.durationSeconds": "持续了 {seconds} 秒",
-  "chat.loading.working": "工作中",
-  "chat.history.workingFor": "工作中 {duration}",
-  "chat.history.workedFor": "已工作 {duration}",
-  "chat.history.worked": "已处理",
-  "chat.history.stopped": "已停止",
-  // 轮导航（文案照 ZCode chat.turnNavigator.*）。
-  "chat.turnNavigator.label": "对话问题导航",
-  "chat.turnNavigator.jumpToQuery": "跳转到第 {index} 条问题",
-  "chat.turnNavigator.emptyAssistant": "暂无助手正文",
-  "chat.turnNavigator.runningAssistant": "助手仍在工作",
-  "chat.turnNavigator.userFallback": "用户输入",
-  // placeholder 分档照 ZCode `lib/chatPlaceholder.ts` + zh-CN 文案。
-  "chat.placeholder.followUpAsk": "提出后续修改要求",
-  "chat.placeholder.followUpQueue": "继续输入以排队后续修改",
-  // composer 添加上下文 / @ 文件 / / 斜杠命令（文案照 ZCode chat.composer.* / chat.mention.* / chat.slash.*）。
-  "chat.composer.actionMenu": "添加上下文",
-  "chat.composer.addSection": "添加",
-  "chat.composer.contextShortcut": "添加上下文",
-  "chat.composer.capabilityShortcut": "选择能力",
-  "chat.composer.contextSearchHint": "输入内容以搜索文件",
-  "chat.mention.files.title": "文件",
-  "chat.mention.files.empty": "没有匹配的文件",
-  "chat.mention.category.loading": "搜索中...",
-  "chat.slash.title": "命令与能力",
-  "chat.slash.commands.title": "命令",
-  "chat.slash.emptyResults": "没有匹配的命令",
-  "chat.slash.app.new.label": "新建任务",
-  "chat.slash.app.new.description": "开始一个新任务",
-  "chat.slash.app.settings.label": "设置",
-  "chat.slash.app.settings.description": "打开设置页",
-  "chat.slash.app.compact.label": "压缩上下文",
-  "chat.slash.app.compact.description": "压缩当前会话以释放上下文空间",
-  // 附件（文案照 ZCode chat.composer.attachment / chat.attachments.*；
-  // Vela 只支持图片与文本文件，类型/大小错误的文案是本仓补充项）。
-  "chat.composer.attachment": "附件",
-  "chat.attachments.remove": "移除附件",
-  "chat.attachments.uploading": "上传中…",
-  "chat.attachments.uploadFailed": "附件上传失败，请重试",
-  "chat.attachments.unsupportedType": "不支持的文件类型（仅图片与文本文件）",
-  "chat.attachments.tooLarge": "附件过大",
-  "chat.attachments.image": "图片附件",
-  // 用户消息附件预览（chat.attachments.preview.* 照 ZCode；文本预览文案本仓补充）。
-  "chat.attachments.preview.open": "打开图片预览",
-  "chat.attachments.preview.loading": "正在加载图片预览…",
-  "chat.attachments.preview.loadingText": "正在加载文本预览…",
-  "chat.attachments.preview.unavailable": "这张图片已无法预览。",
-  "chat.attachments.preview.unavailableText": "这个附件已无法预览。",
-  // 助手正文操作行（ZCode ConversationAssistantTextActions 的 Vela 子集：复制 + 时间）。
-  "chat.message.copy": "复制",
-  "chat.message.time.yesterday": "昨天 {time}",
-  // Markdown 表格工具栏（照 ZCode `markdownTable.*`）。
-  "chat.table.copy": "复制表格（Markdown）",
-  "chat.table.copied": "已复制",
-  "chat.table.download": "下载 CSV",
-  "chat.table.preview": "全屏查看",
-  "chat.table.previewTitle": "表格预览",
-  "chat.table.previewDescription": "按 Esc 或点击遮罩关闭",
-  "chat.table.close": "关闭",
-  // 轮尾文件变更卡与撤销（文案照 ZCode chat.changeSummary.*）。
-  "chat.changeSummary.filesChanged.one": "{count} 个文件已更改",
-  "chat.changeSummary.filesChanged.other": "{count} 个文件已更改",
-  "chat.changeSummary.expand": "展开已更改文件",
-  "chat.changeSummary.collapse": "收起已更改文件",
-  "chat.changeSummary.diffUnavailable": "暂时无法预览这份 Diff。",
-  "chat.changeSummary.rewind": "撤销",
-  "chat.changeSummary.rewindLocked":
-    "会话正在运行或有待处理的请求，完成后可撤销",
-  "chat.changeSummary.reverted": "已撤销",
-  // 原生文件动作（ZCode appHeader.openInFileManager / chat.changeSummary.openInEditor）。
-  "appHeader.openInFileManager": "在文件管理器中打开",
-  "chat.changeSummary.openInEditor": "在编辑器中打开",
-  "chat.changeSummary.rewindDialog.title": "撤销文件改动",
-  "chat.changeSummary.rewindDialog.description":
-    "撤销前会重新检查当前文件内容；如果文件已被其他进程改过，本次不会写入任何文件。",
-  "chat.changeSummary.rewindDialog.loading": "正在检查可撤销文件…",
-  "chat.changeSummary.rewindDialog.safeTitle": "可安全撤销 {count}",
-  "chat.changeSummary.rewindDialog.unsafeTitle": "不能安全撤销 {count}",
-  "chat.changeSummary.rewindDialog.noSafeFiles": "没有可安全撤销的文件。",
-  "chat.changeSummary.rewindDialog.noUnsafeFiles": "没有发现不安全文件。",
-  "chat.changeSummary.rewindDialog.noPreview": "暂时没有预检结果。",
-  "chat.changeSummary.rewindDialog.confirm": "撤销文件",
-  "chat.changeSummary.rewindDialog.cannotApply":
-    "存在不能安全撤销的文件，未写入任何文件。",
-  "chat.changeSummary.rewindDialog.error": "文件撤销请求失败，请稍后再试。",
-  "chat.changeSummary.rewindDialog.reason.externalModified":
-    "当前文件已被外部修改",
-  "chat.changeSummary.rewindDialog.reason.fileMissing":
-    "当前文件不存在或无法读取",
-  // 文案照 ZCode `i18n/locales/zh-CN.ts` 的 chat.history.loadOlderMessages。
-  "chat.history.loadOlderMessages": "加载更早消息",
-  "chat.history.loadingOlderMessages": "正在加载更早消息...",
-  "chat.history.duration.day": "天",
-  "chat.history.duration.hour": "时",
-  "chat.history.duration.minute": "分",
-  "chat.history.duration.second": "秒",
-  "chat.summaryGroup.explore.one": "查阅 {count} 项",
-  "chat.summaryGroup.explore.other": "查阅 {count} 项",
-  "chat.summaryGroup.run.one": "执行 {count} 命令",
-  "chat.summaryGroup.run.other": "执行 {count} 命令",
-  "chat.summaryGroup.change.one": "修改 {count} 文件",
-  "chat.summaryGroup.change.other": "修改 {count} 文件",
-  "chat.summaryGroup.unresolved.one": "修改 {count} 次（路径未知）",
-  "chat.summaryGroup.unresolved.other": "修改 {count} 次（路径未知）",
-  "chat.summaryGroup.explore.completed.one": "已查阅 {count} 项",
-  "chat.summaryGroup.explore.completed.other": "已查阅 {count} 项",
-  "chat.summaryGroup.run.completed.one": "已执行 {count} 命令",
-  "chat.summaryGroup.run.completed.other": "已执行 {count} 命令",
-  "chat.summaryGroup.change.completed.one": "已修改 {count} 文件",
-  "chat.summaryGroup.change.completed.other": "已修改 {count} 文件",
-  "chat.summaryGroup.unresolved.completed.one": "已修改 {count} 次（路径未知）",
-  "chat.summaryGroup.unresolved.completed.other":
-    "已修改 {count} 次（路径未知）",
-  "chat.summaryGroup.separator": "，",
-  "chat.summaryGroup.reasoning": "思考",
-  "chat.status.interrupted": "已停止",
-  "chat.status.failed": "失败",
-  "chat.row.unreadable": "无法读取此行（kind: {kind}）",
-  "chat.toolCall.input": "输入",
-  "chat.toolCall.output": "输出",
-  "chat.toolCall.error": "错误",
-  "chat.toolCall.truncatedOutput": "输出已截断（共 {bytes} 字节）",
-  "chat.toolCall.status.inputStreaming": "准备中",
-  "chat.toolCall.status.pendingApproval": "等待中",
-  "chat.toolCall.status.running": "运行中",
-  "chat.toolCall.status.success": "完成",
-  "chat.toolCall.status.error": "失败",
-  "chat.toolCall.status.cancelled": "已取消",
-  "chat.toolCall.execute.running": "正在执行",
-  "chat.toolCall.execute.ran": "已执行",
-  "chat.toolCall.read.reading": "正在读取",
-  "chat.toolCall.read.read": "已读取",
-  "chat.toolCall.edit.writing": "正在写入",
-  "chat.toolCall.edit.wrote": "已写入",
-  "chat.toolCall.search.searching": "正在搜索",
-  "chat.toolCall.search.searched": "已搜索",
-  "chat.toolCall.failed": "执行失败",
-  "chat.contextCompaction.started": "正在压缩上下文",
-  "chat.contextCompaction.completed": "上下文已压缩",
-  "chat.contextCompaction.skipped": "上下文已是最新，无需压缩",
-  "chat.contextCompaction.interrupted": "上下文压缩已中断",
-  "chat.contextCompaction.failed": "上下文压缩失败",
 
   // ---- permission ----
   "chat.permission.title": "需要权限",
@@ -582,6 +439,10 @@ export const messages = {
   "vela.settings.showApiKey": "显示密钥",
   "vela.settings.hideApiKey": "隐藏密钥",
 } as const;
+
+// 会话时间线分组拆在 messagesConversation.ts（架构 600 行上限）；
+// 合并后仍保持单一 messages 表，调用点与 MessageId 推断不变。
+export const messages = { ...coreMessages, ...conversationMessages } as const;
 
 export type MessageId = keyof typeof messages;
 

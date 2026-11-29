@@ -8,7 +8,6 @@ export * from "./components/ProjectSidebar.js";
 export * from "./components/ConversationTimeline.js";
 export * from "./components/Composer.js";
 export * from "./components/PermissionBar.js";
-export * from "./components/TerminalPane.js";
 export * from "./components/WorkspaceSidePane.js";
 export * from "./components/PreviewPane.js";
 export * from "./components/Workbench.js";

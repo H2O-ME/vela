@@ -33,7 +33,10 @@ export class TerminalService {
   private readonly sessions = new Map<string, TerminalSession>();
   private counter = 0;
 
-  create(input: { rootPath: string; cols: number; rows: number }): { terminalId: string } {
+  create(input: { rootPath: string; cols: number; rows: number }): {
+    terminalId: string;
+    shell: string;
+  } {
     this.counter += 1;
     const terminalId = "term_" + String(this.counter);
 
@@ -63,7 +66,9 @@ export class TerminalService {
       disposers: [() => onData.dispose(), () => onExit.dispose()],
     });
 
-    return { terminalId };
+    // ZCode 的 terminal service create 同样把解析出的 shell 带回 UI：
+    // 终端 tab 用它显示 shell 标签（PowerShell / bash / zsh…）。
+    return { terminalId, shell: shell.file };
   }
 
   write(terminalId: string, data: string): void {
@@ -89,7 +94,8 @@ export class TerminalService {
   }
 
   disposeAll(): void {
-    for (const terminalId of [...this.sessions.keys()]) this.dispose(terminalId);
+    for (const terminalId of [...this.sessions.keys()])
+      this.dispose(terminalId);
   }
 
   /** 该终端的输出流。 */

@@ -130,6 +130,8 @@
   --shadow-composer-soft: 0 1px 3px rgb(0 0 0 / 4%), 0 6px 18px rgb(0 0 0 / 4%);
   --shadow-composer: var(--shadow-composer-soft);
   --shadow-menu: 0 4px 16px rgba(10, 10, 10, 0.12);
+  /* 状态胶囊向上浮层（ZCode .composer-status-popover 同款）。 */
+  --shadow-status-panel: 0 4px 20px rgb(0 0 0 / 8%);
 
   /* 工作区独立面板：Windows 6px 圆角与外沿留白，其余平台 12px / 4px。 */
   --workspace-panel-radius: 12px;
@@ -691,4 +693,19 @@
   background: transparent;
   font-size: var(--text-ui-sm);
   line-height: 1.6;
+}
+
+/*
+ * 修复原因（照 ZCode styles.css 同名规则）：xterm 自己的 viewport 会吃到全局
+ * 滚动条样式，在终端右侧露出一条独立滚动条。终端滚动仍交给 xterm 内部处理，
+ * 这里只隐藏原生滚动条，避免终端面板出现额外视觉噪音。
+ */
+.terminal-xterm-shell .xterm-viewport {
+  scrollbar-width: none;
+}
+
+.terminal-xterm-shell .xterm-viewport::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
 }

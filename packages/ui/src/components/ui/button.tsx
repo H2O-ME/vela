@@ -31,6 +31,10 @@ const buttonVariants = cva(
         md: "h-8 px-3 text-ui-base",
         icon: "size-7 p-0",
         "icon-sm": "size-6 p-0",
+        // 照 ZCode button.tsx 补齐两档图标尺寸（icon-xs / icon-md）：
+        // icon-xs 用于 tab 内嵌关闭钮，icon-md 用于终端等面板工具条的主操作钮。
+        "icon-xs": "size-5 p-0 rounded-sm",
+        "icon-md": "size-7 p-0 rounded-lg",
       },
     },
     defaultVariants: { variant: "ghost", size: "sm" },
@@ -43,7 +47,13 @@ export interface ButtonProps
   children?: ReactNode;
 }
 
-export function Button({ className, variant, size, type = "button", ...props }: ButtonProps) {
+export function Button({
+  className,
+  variant,
+  size,
+  type = "button",
+  ...props
+}: ButtonProps) {
   return (
     <button
       type={type}

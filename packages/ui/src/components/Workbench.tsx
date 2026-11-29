@@ -501,7 +501,6 @@ export function Workbench() {
                 {(terminalRendered || terminalOpen) && activeProject ? (
                   <WorkspaceTerminalPanel
                     projectRootPath={activeProject.rootPath}
-                    projectName={activeProject.name}
                     open={terminalOpen}
                     onClose={() => setTerminalOpen(false)}
                   />

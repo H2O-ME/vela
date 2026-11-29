@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import {
   CheckCircle2,
   ChevronDown,
@@ -11,17 +11,21 @@ import { summarizeTodos } from "@vela/shared";
 import { cn } from "../lib/cn.js";
 import { t } from "../i18n/messages.js";
 import { useVelaStore } from "../store/StoreProvider.js";
-import { CollapsiblePanel } from "./ui/collapsible.js";
+import { MenuPopover } from "./ui/menu-popover.js";
 
 /**
- * 计划胶囊（照 ZCode `ConversationStatusPanel` 的 todo capsule）。
+ * 计划胶囊（照 ZCode `ConversationStatusPanel` 的 todo StatusCapsule）。
  *
  * 位置在 composer 上方：TodoWrite 更新后立刻反映「已完成 N/M」，点击展开
- * 当前清单。清单是会话状态（随快照下发），切会话不会串。
+ * 当前清单。展开是**向上浮出的 popover**（ZCode PopoverContent side=top /
+ * align=center 同语义）：盖在时间线内容上，dock 高度不变——之前用文档流
+ * 面板向下撑开，8 项清单会把整个 dock 顶出 400px，观感就是"内容被顶飞"。
+ * 清单是会话状态（随快照下发），切会话不会串。
  */
 export function ConversationPlanCapsule() {
   const todos = useVelaStore((state) => state.todos);
   const [open, setOpen] = useState(false);
+  const triggerRef = useRef<HTMLButtonElement>(null);
   if (todos.length === 0) return null;
 
   const summary = summarizeTodos(todos);
@@ -42,6 +46,7 @@ export function ConversationPlanCapsule() {
     <div className="mx-auto w-full max-w-6xl px-4 pb-4 @md/conversation:px-6">
       <div className="flex flex-col items-center">
         <button
+          ref={triggerRef}
           type="button"
           aria-expanded={open}
           onClick={() => setOpen((value) => !value)}
@@ -72,17 +77,22 @@ export function ConversationPlanCapsule() {
             aria-hidden="true"
           />
         </button>
-        <CollapsiblePanel open={open}>
-          {/* 展开清单照 ZCode popover 内容形态：向上浮出的圆角面板同样式，
-              这里用文档流面板表达（无 Radix Popover），宽窄随胶囊容器。 */}
-          <div className="mt-2 w-full rounded-xl border border-[var(--color-border)] bg-[var(--color-panel)] p-2 shadow-[var(--shadow-menu)]">
-            <div className="flex flex-col gap-0.5">
-              {todos.map((todo, index) => (
-                <TodoRow key={`${index}:${todo.content}`} todo={todo} />
-              ))}
-            </div>
+        {/* 内容类照 ZCode PopoverContent：w-80、圆角 xl、p-2、状态面板投影、
+            限高滚动（collisionPadding 的 12px 视口夹取由 MenuPopover 的 8px 承担）。 */}
+        <MenuPopover
+          open={open}
+          onClose={() => setOpen(false)}
+          anchorRef={triggerRef}
+          align="center"
+          side="top"
+          className="w-80 max-h-[min(60dvh,60vh)] max-w-[calc(100vw-1.5rem)] overflow-y-auto rounded-xl p-2 shadow-[var(--shadow-status-panel)]"
+        >
+          <div className="flex flex-col gap-0.5">
+            {todos.map((todo, index) => (
+              <TodoRow key={`${index}:${todo.content}`} todo={todo} />
+            ))}
           </div>
-        </CollapsiblePanel>
+        </MenuPopover>
       </div>
     </div>
   );
