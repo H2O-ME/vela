@@ -4,6 +4,7 @@ import type {
   RowsRangeResult,
   Session,
   SessionChange,
+  SessionDeletionPreview,
   SessionPermissionMode,
   TurnFileChangeItem,
   TurnFileRewindPreview,
@@ -16,7 +17,9 @@ import { logEpochOf } from "#src/session-snapshot.js";
 /**
  * SessionService 实现。
  *
- * `remove` 必须先确认会话没有在跑：删除运行中的会话会让正在执行的 turn
+ * 删除分两级（照 ZCode）：`remove` 是软删除（列表不可见，行保留），
+ * `permanentlyDelete` 只删已归档会话且必须带预检返回的 revision。
+ * 两者都必须先确认会话没有在跑：删除运行中的会话会让正在执行的 turn
  * 在写行时撞上外键约束，表现为一个"删除会话偶发报错"的不可复现故障。
  * 运行时清理（订阅、已读状态、权限记忆）通过窄接口注入，
  * 服务层不引用 SessionRuntime 具体实现。
@@ -84,6 +87,64 @@ export class SessionService implements ISessionService {
       throw new Error("session.busy");
     }
     this.sessions.remove(input.sessionId);
+    this.runtime?.forgetSession(input.sessionId);
+    return { ok: true };
+  }
+
+  async previewDeletion(input: {
+    sessionId: string;
+  }): Promise<SessionDeletionPreview> {
+    const session = this.sessions.findById(input.sessionId);
+    const seq = this.sessions.currentSeq(input.sessionId);
+    if (!session) {
+      // ZCode 同款：预检不抛"不存在"，用 blockedReason 让确认框逐项展示原因。
+      return {
+        sessionId: input.sessionId,
+        revision: String(seq),
+        rowCount: 0,
+        blockedReason: "not-found",
+      };
+    }
+    if (!session.archived) {
+      return {
+        sessionId: session.id,
+        revision: String(seq),
+        rowCount: this.sessions.countRows(session.id),
+        blockedReason: "not-archived",
+      };
+    }
+    if (this.runtime?.isRunning(session.id)) {
+      return {
+        sessionId: session.id,
+        revision: String(seq),
+        rowCount: this.sessions.countRows(session.id),
+        blockedReason: "running",
+      };
+    }
+    return {
+      sessionId: session.id,
+      revision: String(seq),
+      rowCount: this.sessions.countRows(session.id),
+    };
+  }
+
+  async permanentlyDelete(input: {
+    sessionId: string;
+    revision: string;
+    operationId: string;
+  }): Promise<{ ok: true }> {
+    // 参数前置校验同步抛；内容版本不一致走 session.changed（purge 事务内复验）。
+    if (!input.revision.trim() || !input.operationId.trim()) {
+      throw new Error("session.invalid-deletion-request");
+    }
+    const expectedSeq = Number(input.revision);
+    if (!Number.isSafeInteger(expectedSeq) || expectedSeq < 0) {
+      throw new Error("session.changed");
+    }
+    if (this.runtime?.isRunning(input.sessionId)) {
+      throw new Error("session.busy");
+    }
+    this.sessions.purge(input.sessionId, expectedSeq);
     this.runtime?.forgetSession(input.sessionId);
     return { ok: true };
   }

@@ -5,6 +5,7 @@ import type {
   RowsRangeResult,
   Session,
   SessionChange,
+  SessionDeletionPreview,
   SessionPermissionMode,
   TurnFileChangeItem,
   TurnFileRewindPreview,
@@ -37,7 +38,32 @@ export interface ISessionService {
     /** true = 标记未读；false = 打开后清除。 */
     unread?: boolean;
   }): Promise<Session>;
+  /**
+   * 删除会话：软删除（ZCode `deleteTask` 的"列表不可见"），行与历史保留。
+   * 永久删除只走 `permanentlyDelete`（归档管理，带预检与 revision 校验）。
+   */
   remove(input: { sessionId: string }): Promise<{ ok: true }>;
+  /**
+   * 永久删除预检（ZCode `previewArchivedTaskDeletion` 的 Vela 子集）。
+   *
+   * 未归档 / 运行中 / 不存在时不抛错，用 `blockedReason` 表达（ZCode 同款）；
+   * ZCode 预检还带分叉 / 附件引用清单（tasks-index 服务），Vela 没有那些
+   * 数据源，只返回将删除的行数与内容版本 `revision`。
+   */
+  previewDeletion(input: {
+    sessionId: string;
+  }): Promise<SessionDeletionPreview>;
+  /**
+   * 永久删除（ZCode `permanentlyDeleteArchivedTask`）：只删已归档会话，
+   * `revision` 必须等于预检返回值——预检后会话再有变化就拒绝
+   * （`session.changed`）。`operationId` 照 ZCode 契约要求非空并透传
+   * （Vela 单窗口无操作账本，不做重试去重，偏离点见 AGENTS.md）。
+   */
+  permanentlyDelete(input: {
+    sessionId: string;
+    revision: string;
+    operationId: string;
+  }): Promise<{ ok: true }>;
   /** 全量行列表：首屏与 resync 都走这里。 */
   rows(input: { sessionId: string }): Promise<ConversationRow[]>;
   /**

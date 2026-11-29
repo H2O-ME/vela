@@ -178,4 +178,16 @@ export const migrations: readonly SqliteMigration[] = [
      */
     statements: [`ALTER TABLE sessions ADD COLUMN unread_at INTEGER`],
   },
+  {
+    id: "0006_session_deleted_at",
+    appVersion: "0.1.0",
+    /**
+     * 软删除标记（ZCode `deleteTask` 的"列表不可见"语义）。
+     *
+     * 侧栏删除先写 deleted_at，行与历史保留在库里；真正的 DELETE 只发生在
+     * 归档管理的"预检 + revision 校验"之后（ZCode `permanentlyDeleteArchivedTask`）。
+     * 旧数据没有标记（NULL），视为未删除。
+     */
+    statements: [`ALTER TABLE sessions ADD COLUMN deleted_at INTEGER`],
+  },
 ];

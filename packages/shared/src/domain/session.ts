@@ -195,7 +195,7 @@ export type Session = z.infer<typeof sessionSchema>;
  * Vela 没有 window-controller 这一层，列表的权威来源就是 Host 的会话仓储，
  * 因此把同一事实做成 ISessionService 的动态事件：
  * - `upserted`：新建 / 重命名 / 阶段变化 / 归档；
- * - `removed`：硬删除。
+ * - `removed`：删除（软删除：列表移除，行与历史保留）。
  *
  * 携带 `projectId` 让客户端不必再查一次项目归属。
  */
@@ -209,6 +209,28 @@ export const sessionChangeSchema = z.discriminatedUnion("kind", [
 ]);
 
 export type SessionChange = z.infer<typeof sessionChangeSchema>;
+
+/**
+ * 归档会话永久删除预检（ZCode `v4SessionDeletionPreview` 的 Vela 子集）。
+ *
+ * ZCode 的预检带分叉 / 附件引用 / owned tree 清单，依赖 tasks-index 服务；
+ * Vela 没有那些数据源，预检只回答"能不能删、删多少行、内容版本是多少"。
+ * `revision` 与会话 `seq` 同源：执行时必须原样带回，预检后会话再有变化
+ * 就拒绝（ZCode blockedReason `changed` 的执行端对应物）。
+ */
+export const sessionDeletionPreviewSchema = z
+  .object({
+    sessionId: idSchema,
+    revision: z.string(),
+    /** 将一并删除的会话行数（ZCode `deletedFiles` 的展示职责对应物）。 */
+    rowCount: z.number().int().nonnegative(),
+    blockedReason: z.enum(["running", "not-found", "not-archived"]).optional(),
+  })
+  .strict();
+
+export type SessionDeletionPreview = z.infer<
+  typeof sessionDeletionPreviewSchema
+>;
 
 export const sessionCreateInputSchema = z
   .object({

@@ -18,6 +18,7 @@ import {
 } from "@vela/shared";
 import { Emitter, type Event } from "@vela/rpc";
 import { readRow, readRows, transaction } from "./sqlite-util.js";
+import { resetInterruptedStatuses } from "./session-startup-repair.js";
 import { TurnFileCheckpointRepository } from "./turn-file-checkpoint-repository.js";
 
 /**
@@ -69,7 +70,7 @@ export class SessionRepository {
   }
 
   list(query: { projectId?: string; includeArchived?: boolean }): Session[] {
-    const clauses: string[] = [];
+    const clauses: string[] = ["deleted_at IS NULL"];
     const params: unknown[] = [];
 
     if (query.projectId) {
@@ -93,7 +94,7 @@ export class SessionRepository {
   findById(sessionId: string): Session | null {
     const row = readRow<SessionDbRow>(
       this.sqlite,
-      "SELECT * FROM sessions WHERE id = ?",
+      "SELECT * FROM sessions WHERE id = ? AND deleted_at IS NULL",
       sessionId,
     );
     return row ? toSession(row) : null;
@@ -281,12 +282,61 @@ export class SessionRepository {
     }
   }
 
+  /**
+   * 软删除（ZCode `deleteTask` 的"列表不可见"）：行与历史保留在库里。
+   * 真正的 DELETE 只走 `purge`（归档管理预检 + revision 校验之后）。
+   * 重复删除幂等：已标记的会话不再重复发事件。
+   */
   remove(sessionId: string): void {
-    // 先取 projectId 再删：删除之后无法再回答"它属于哪个项目"，
-    // 而客户端需要它决定侧栏里哪一组要更新。
-    const projectId = this.findById(sessionId)?.projectId;
-    this.fileCheckpoints.removeSession(sessionId);
-    this.sqlite.prepare("DELETE FROM sessions WHERE id = ?").run(sessionId);
+    // 先取归属再标记：标记之后 findById 就查不到它了，
+    // 而客户端需要 projectId 决定侧栏里哪一组要更新。
+    const row = readRow<{ project_id: string; deleted_at: number | null }>(
+      this.sqlite,
+      "SELECT project_id, deleted_at FROM sessions WHERE id = ?",
+      sessionId,
+    );
+    if (!row || row.deleted_at !== null) return;
+    const now = nowMs();
+    this.sqlite
+      .prepare(
+        "UPDATE sessions SET deleted_at = ?, updated_at = ? WHERE id = ?",
+      )
+      .run(now, now, sessionId);
+    this.changes.fire({
+      kind: "removed",
+      sessionId,
+      projectId: row.project_id,
+    });
+  }
+
+  /**
+   * 永久删除（ZCode `permanentlyDeleteArchivedTask` 的仓储面）。
+   *
+   * `expectedSeq` 是预检时返回的内容版本（与会话 seq 同源）：校验放在
+   * 删除事务内而不是调用方，预检与执行之间插入的新行会让删除直接失败
+   * （`session.changed`），不存在"校验过了又写进去"的窗口。
+   * 只有已归档的会话能永久删除（ZCode 同款前置条件）。
+   */
+  purge(sessionId: string, expectedSeq: number): void {
+    let projectId: string | null = null;
+    transaction(this.sqlite, () => {
+      const row = readRow<{
+        archived: number;
+        seq: number;
+        project_id: string;
+      }>(
+        this.sqlite,
+        "SELECT archived, seq, project_id FROM sessions WHERE id = ?",
+        sessionId,
+      );
+      if (!row) throw new Error("session.not-found");
+      if (row.archived !== 1) throw new Error("session.not-archived");
+      if (row.seq !== expectedSeq) throw new Error("session.changed");
+      projectId = row.project_id;
+      this.fileCheckpoints.removeSession(sessionId);
+      // rows 表带 ON DELETE CASCADE；checkpoints 没有 FK，必须显式清。
+      this.sqlite.prepare("DELETE FROM sessions WHERE id = ?").run(sessionId);
+    });
     if (projectId) this.changes.fire({ kind: "removed", sessionId, projectId });
   }
 
@@ -452,102 +502,14 @@ export class SessionRepository {
   }
 
   /**
-   * 启动时收口上次进程留下的"运行中"状态。
-   *
-   * Host 崩溃/被强杀时来不及写终态，数据库里会永久停在 running/prewarming。
-   * 不重置的话，界面会把一个其实没在跑的会话显示成"正在执行"，
-   * 而且再发消息会一直撞 session.busy。
-   *
-   * 对齐 ZCode v4 冷启动：不仅会话状态，**行也要收口**。旧实现只改
-   * sessions.status，turnHeader 仍是 running、工具行仍是 inputStreaming；
-   * 冷快照缺少活动 turn 时 UI 会把它们当成正在思考/正在执行，永远转圈。
-   * 终态照 ZCode 用 `completedInterrupted`，工具行按"用户中断"收为
-   * cancelled 并清掉 error（没有真实失败的证据，不伪造 red error）。
+   * 启动时收口"运行中"状态（实现见 session-startup-repair.ts，
+   * 对齐 ZCode v4 冷启动：状态与行都收口为 completedInterrupted）。
    */
   resetInterruptedStatuses(): number {
-    const staleRows = readRows<{
-      session_id: string;
-      row_id: number;
-      payload: string;
-    }>(
-      this.sqlite,
-      `SELECT session_id, row_id, payload FROM rows
-       WHERE (kind = 'turnHeader' AND json_extract(payload, '$.state') = 'running')
-          OR (kind = 'toolCall' AND json_extract(payload, '$.status') IN ('inputStreaming','pendingApproval','running'))`,
+    return resetInterruptedStatuses(this.sqlite, (sessionId) =>
+      this.emitUpserted(sessionId),
     );
-    const interruptedSessions = readRows<{ id: string }>(
-      this.sqlite,
-      "SELECT id FROM sessions WHERE status IN ('running','prewarming')",
-    );
-
-    const sessionIds = new Set<string>([
-      ...interruptedSessions.map((row) => row.id),
-      ...staleRows.map((row) => row.session_id),
-    ]);
-    if (sessionIds.size === 0) return 0;
-
-    const repairedAt = nowMs();
-    const updateRow = this.sqlite.prepare(
-      "UPDATE rows SET payload = ? WHERE session_id = ? AND row_id = ?",
-    );
-    const updateSession = this.sqlite.prepare(
-      "UPDATE sessions SET status = 'completedInterrupted', updated_at = ? WHERE id = ?",
-    );
-
-    this.sqlite.exec("BEGIN IMMEDIATE");
-    try {
-      for (const row of staleRows) {
-        let parsed: WireConversationRow;
-        try {
-          parsed = JSON.parse(row.payload) as WireConversationRow;
-        } catch {
-          // 读不懂的行保持原样交给 UI 的 unreadable 占位；不能因为一条坏行
-          // 让整个 Host 启动失败。
-          continue;
-        }
-        let next: WireConversationRow | null = null;
-        if (parsed.kind === "turnHeader" && parsed.state === "running") {
-          next = {
-            ...parsed,
-            state: "completedInterrupted",
-            endedAt: parsed.endedAt ?? repairedAt,
-          };
-        } else if (
-          parsed.kind === "toolCall" &&
-          isOpenToolStatus(parsed.status)
-        ) {
-          next = {
-            ...parsed,
-            status: "cancelled",
-            endedAt: parsed.endedAt ?? repairedAt,
-            error: undefined,
-          };
-        }
-        if (next !== null) {
-          updateRow.run(JSON.stringify(next), row.session_id, row.row_id);
-        }
-      }
-      for (const sessionId of sessionIds) {
-        updateSession.run(repairedAt, sessionId);
-      }
-      this.sqlite.exec("COMMIT");
-    } catch (error) {
-      this.sqlite.exec("ROLLBACK");
-      throw error;
-    }
-
-    // 启动修复同样是"会话变了"：订阅者（若已连接）应看到 completedInterrupted。
-    for (const sessionId of sessionIds) this.emitUpserted(sessionId);
-    return sessionIds.size;
   }
-}
-
-function isOpenToolStatus(status: string): boolean {
-  return (
-    status === "inputStreaming" ||
-    status === "pendingApproval" ||
-    status === "running"
-  );
 }
 
 interface SessionDbRow {
@@ -561,6 +523,7 @@ interface SessionDbRow {
   permission_mode: string;
   archived: number;
   unread_at: number | null;
+  deleted_at: number | null;
   seq: number;
   created_at: number;
   updated_at: number;

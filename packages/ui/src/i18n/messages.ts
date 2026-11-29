@@ -453,8 +453,8 @@ export const messages = {
   "codeBlock.download": "下载代码",
   "codeBlock.fullscreen": "全屏查看",
   "codeBlock.closePreview": "关闭全屏",
-  // ---- archives（文案照 ZCode zh-CN 的 archives.* 区块；批量删除的引用检查
-  // 依赖 tasks-index 服务，Vela 无对应能力，不引入那些 key）----
+  // ---- archives（文案照 ZCode zh-CN 的 archives.* 区块；批量引用检查依赖
+  // tasks-index 服务，Vela 无对应能力）----
   "archives.search": "搜索已归档会话",
   "archives.sortLabel": "排序方式",
   "archives.sort.updated": "更新时间",
@@ -463,8 +463,17 @@ export const messages = {
   "archives.count": "{count} 个会话",
   "archives.delete": "永久删除",
   "archives.deleteTask": "永久删除“{title}”",
-  "archives.deleteDescription":
-    "会话记录将从当前设备永久删除，无法在应用中恢复。",
+  "archives.deleteDescription": "会话记录将从当前设备永久删除，无法恢复。",
+  // 预检确认框（照 ZCode useArchiveManagement 的单项形态；无批量引用检查）
+  "archives.checking": "正在检查…",
+  "archives.checkingDescription": "检查期间不会删除任何内容。可随时取消。",
+  "archives.willDelete": "将删除",
+  "archives.deleteItemSingle": "“{title}”：{rows} 条对话消息",
+  "archives.reason.running": "任务仍在运行，请先停止任务并处理队列。",
+  "archives.reason.not-found": "找不到原会话数据，未执行删除。",
+  "archives.reason.not-archived": "会话已取消归档，未执行删除。",
+  "archives.reason.changed": "删除范围已变化，请重新检查并确认。",
+  "archives.reason.unavailable": "无法安全检查或删除，请稍后重试。",
   "archives.unarchive": "取消归档",
   "archives.loadFailed": "无法读取归档会话",
   "archives.retry": "重试",

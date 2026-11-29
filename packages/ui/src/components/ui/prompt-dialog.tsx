@@ -88,6 +88,7 @@ export function ConfirmDialog({
   confirmLabel,
   destructive = false,
   busy = false,
+  confirmDisabled = false,
   onConfirm,
   onCancel,
 }: {
@@ -98,6 +99,8 @@ export function ConfirmDialog({
   confirmLabel?: string;
   destructive?: boolean;
   busy?: boolean;
+  /** 确认前置条件未满足（如预检被阻塞）时禁用确认键；busy 与它互相独立。 */
+  confirmDisabled?: boolean;
   onConfirm(): void;
   onCancel(): void;
 }) {
@@ -110,7 +113,7 @@ export function ConfirmDialog({
         {title}
       </h2>
       {description ? (
-        <p className="mt-2 text-ui-sm leading-relaxed text-[var(--color-foreground-subtle)]">
+        <p className="mt-2 text-ui-sm leading-relaxed whitespace-pre-line text-[var(--color-foreground-subtle)]">
           {description}
         </p>
       ) : null}
@@ -127,7 +130,7 @@ export function ConfirmDialog({
           variant={destructive ? "danger" : "primary"}
           size="sm"
           onClick={onConfirm}
-          disabled={busy}
+          disabled={busy || confirmDisabled}
         >
           {confirmLabel ?? t("common.confirm")}
         </Button>
