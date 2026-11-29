@@ -1,6 +1,8 @@
 import {
+  MICROCOMPACT_CLEARED_TOOL_RESULT_MESSAGE,
   buildDefaultMicrocompactThreshold,
   type ChatMessage,
+  type MicrocompactPayload,
   type MicrocompactPolicyConfig,
   type ModelProvider,
 } from "@vela/agent-core";
@@ -9,6 +11,7 @@ import type { ConversationRowOf, ModelSelection } from "@vela/shared";
 import type { SessionRepository } from "./session-repository.js";
 import type { SessionFramePublisher } from "./session-frame-publisher.js";
 import type { AttachmentContentReader } from "./attachment-store.js";
+import { createServiceLogger } from "./service-logger.js";
 import { isAbort, toChatHistory } from "./session-turn-input.js";
 import {
   buildCompactPrompt,
@@ -39,6 +42,8 @@ export class SessionCompactor {
   private readonly failures = new Map<string, number>();
   /** 每会话上一轮 assistant 完成时间（microcompact 空闲触发基准）。 */
   private readonly lastAssistantCompletedAt = new Map<string, number>();
+  /** 统一 logger（AGENTS.md「日志」节）。 */
+  private readonly logger = createServiceLogger("vela-compactor");
 
   constructor(
     private readonly sessions: SessionRepository,
@@ -90,6 +95,35 @@ export class SessionCompactor {
       microcompact: { ...this.microcompactPolicy, thresholdTokens },
       lastAssistantCompletedAtMs: this.lastAssistantCompletedAt.get(sessionId),
     };
+  }
+
+  /**
+   * microcompact 边界落地（ZCode `messageHistory.replaceMessages` +
+   * `MicrocompactBoundary` 事件的宿主化）：把被清理的工具结果行改写为占位符
+   * 并广播 `row.upserted`，下一轮历史水合不再携带原始内容——否则每轮都会
+   * 重复清理同样的内容，token 节省只在单轮内成立。
+   *
+   * 只改写成功结果的 `output.text`；失败/取消行的内容在 `error` 字段且默认
+   * 受 clearErrorResults 保护，这里不动（ZCode 同样只清结果内容）。
+   */
+  persistMicrocompact(sessionId: string, payload: MicrocompactPayload): void {
+    const cleared = new Set(payload.clearedToolCallIds);
+    if (cleared.size === 0) return;
+    for (const row of this.sessions.readRows(sessionId)) {
+      if (row.kind !== "toolCall" || !cleared.has(row.toolCallId)) continue;
+      if (row.output === undefined) continue;
+      const next = {
+        ...row,
+        output: { text: MICROCOMPACT_CLEARED_TOOL_RESULT_MESSAGE },
+      };
+      this.frames.updateRow(sessionId, next, { op: "row.upserted", row: next });
+    }
+    this.logger.info("microcompact applied", {
+      sessionId,
+      clearedMessageCount: payload.clearedMessageCount,
+      trigger: payload.trigger,
+      tokensSaved: payload.tokensSaved,
+    });
   }
 
   forget(sessionId: string): void {

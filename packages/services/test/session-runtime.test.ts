@@ -1136,7 +1136,7 @@ async function waitFor(
   }
 }
 
-test("microcompact：轮内清理旧工具结果，模型收到占位符而历史行不变", async () => {
+test("microcompact：清理旧工具结果并跨轮持久化，行经 row.upserted 更新", async () => {
   const provider = scriptedProvider([
     // 第 1 轮：两次 Read，中间夹一段正文 —— 历史水合按 assistant 消息分组，
     // 这样两个工具结果才会落在两个组里（microcompact 按 assistant 轮分组）。
@@ -1170,6 +1170,11 @@ test("microcompact：轮内清理旧工具结果，模型收到占位符而历�
       { type: "text.delta", text: "第二轮完成" },
       { type: "finish", reason: "stop" },
     ],
+    // 第 3 轮：验证持久化效果 —— 水合历史里 call_1 已经是占位符。
+    [
+      { type: "text.delta", text: "第三轮完成" },
+      { type: "finish", reason: "stop" },
+    ],
   ]);
   const harness = await createHarness(provider, {
     microcompactPolicy: {
@@ -1186,6 +1191,7 @@ test("microcompact：轮内清理旧工具结果，模型收到占位符而历�
   try {
     await harness.runtime.startTurn(harness.sessionId, "读大文件");
     await harness.runtime.startTurn(harness.sessionId, "再看看");
+    await harness.runtime.startTurn(harness.sessionId, "最后确认");
 
     // 第 2 轮的第一次模型请求（第 4 次调用）：call_1 的结果已是占位符，
     // call_2（保留组）原样；当前轮用户输入在末尾。
@@ -1200,18 +1206,46 @@ test("microcompact：轮内清理旧工具结果，模型收到占位符而历�
     assert.ok(String(kept?.content).includes("rrr"));
     assert.equal(turn2Messages.at(-1)?.content, "再看看");
 
-    // 持久化是后续批次：数据库里的行保持原样，UI 时间线不受影响。
+    // 跨轮持久化（ZCode messageHistory.replaceMessages 同效果）：
+    // 被清理的行在库里就是占位符，保留行原样。
     const rows = harness.sessions.readRows(harness.sessionId);
     const row1 = rows.find(
       (row) => row.kind === "toolCall" && row.toolCallId === "call_1",
     );
-    assert.notEqual(
+    const row2 = rows.find(
+      (row) => row.kind === "toolCall" && row.toolCallId === "call_2",
+    );
+    assert.equal(
       row1 && "output" in row1 ? row1.output?.text : undefined,
       MICROCOMPACT_CLEARED_TOOL_RESULT_MESSAGE,
     );
     assert.ok(
-      (row1 && "output" in row1 ? (row1.output?.text ?? "") : "").length > 1000,
+      (row2 && "output" in row2 ? (row2.output?.text ?? "") : "").includes(
+        "rrr",
+      ),
     );
+
+    // 行更新经 row.upserted 广播，订阅端（UI）能立刻看到占位文本。
+    const upserted = harness.frames.some(
+      (frame) =>
+        frame.payload.kind === "deltas" &&
+        frame.payload.deltas.some(
+          (delta) =>
+            delta.op === "row.upserted" &&
+            delta.row.kind === "toolCall" &&
+            delta.row.toolCallId === "call_1" &&
+            delta.row.output?.text === MICROCOMPACT_CLEARED_TOOL_RESULT_MESSAGE,
+        ),
+    );
+    assert.ok(upserted, "cleared row must be broadcast as row.upserted");
+
+    // 第 3 轮的请求直接从持久化行水合出占位符（本轮没有再触发清理），
+    // 证明持久化生效而不是每轮重复清理。
+    const turn3Messages = provider.calls[4]?.messages ?? [];
+    const hydrated = turn3Messages.find(
+      (message) => message.toolCallId === "call_1",
+    );
+    assert.equal(hydrated?.content, MICROCOMPACT_CLEARED_TOOL_RESULT_MESSAGE);
 
     const snapshot = latestSnapshot(harness.runtime, harness.sessionId);
     assert.equal(snapshot.control.phase, "completedSuccess");

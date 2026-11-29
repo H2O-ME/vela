@@ -255,7 +255,7 @@ export class SessionRuntime {
       append: (partial) => this.frames.appendRow(sessionId, turnId, partial),
       update: (row, op) => this.frames.updateRow(sessionId, row, op),
       onMicrocompact: (payload) =>
-        this.logger.info("microcompact applied", { sessionId, ...payload }),
+        this.compactor.persistMicrocompact(sessionId, payload),
     });
     // 文件 checkpoint 按轮持有：同一文件多次写入只保留首次 before，
     // 轮尾统一落库并在 header 上写聚合值（ZCode checkpoint 同职责）。

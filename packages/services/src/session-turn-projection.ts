@@ -64,8 +64,7 @@ export interface TurnProjectionWriter {
   update(row: ConversationRow, op: DeltaOp): void;
   /**
    * 轮内 microcompact 生效（ZCode `MicrocompactBoundary` 事件的等价物）。
-   * 行改写（把已清理的工具结果行替换为占位文本）由 runtime 决定持久化
-   * 策略后再做；当前只上报边界事实。
+   * 行改写与广播由 runtime 委托给 compactor（microcompact 的持久化所有者）。
    */
   onMicrocompact?(payload: MicrocompactPayload): void;
 }
