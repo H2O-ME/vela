@@ -1,90 +1,151 @@
-import { Files, PanelRightClose } from "lucide-react";
-import { cn } from "../lib/cn.js";
-import { Button } from "./ui/button.js";
+import { PanelRightClose } from "lucide-react";
 import { WindowControls } from "./WindowControls.js";
+import { Button } from "./ui/button.js";
 import { FileManagerPane } from "../workspace-file-tree/FileManagerPane.js";
+import { WorkspaceTerminalPanel } from "./WorkspaceTerminalPanel.js";
+import { SidePaneTabStrip } from "./side-pane/SidePaneTabStrip.js";
+import { SidePaneTabLauncher } from "./side-pane/SidePaneTabLauncher.js";
 import { t } from "../i18n/messages.js";
+import type {
+  FilesSidePaneTab,
+  SidePaneTab,
+  SidePaneTabState,
+} from "../lib/sidePaneTabs.js";
 
 /**
- * 工作区右侧 side pane。
+ * 工作区右侧 side pane —— **多标签页**。
  *
- * 对齐 ZCode `AnimatedSidePanePanel` 的头部结构：
- * - Side Header 是一个 48px 的 tab 栏，与 WorkspaceHeader 顶部对齐；
- * - tab 是 ghost 风格，选中用 `bg-selected`，没有 outline 边框；
- * - Side Pane 开关在打开时移到 Side Header 右侧，窗控也从 WorkspaceHeader 移到这里。
+ * 结构照 ZCode `AnimatedSidePanePanel`：
+ *
+ *   h-12 tab 条（横向滚动 + `+` + 面板开关 + 窗控）
+ *   └ 内容区：按 activeTab.kind 分流
+ *       ├ files    → FileManagerPane（目录树 + 预览）
+ *       ├ terminal → WorkspaceTerminalPanel（项目终端）
+ *       └ new-tab  → SidePaneTabLauncher（启动器）
+ *
+ * 状态与动作由 `useSidePaneTabs` 唯一持有（在 Workbench 里调用一次），
+ * 本组件只做渲染 —— ZCode 的 `AnimatedSidePanePanel` 同样收 callback，
+ * 不自己管 tabs。
+ *
+ * 每个 files tab 自己记 `previewRelativePath`（ZCode
+ * `FileManagerSidePaneTab.source` 同职责）：一个 tab 看 A 文件、另一个看
+ * B 文件互不干扰，这是多标签页真正的用处。
  */
-
-export type WorkspaceSidePaneTab = "files";
-
 export function WorkspaceSidePane({
-  activeTab,
-  onSelectTab,
+  state,
   rootPath,
   workspaceName,
-  previewRelativePath,
+  onActivate,
+  onClose,
+  onCloseOthers,
+  onCloseAll,
+  onAdd,
+  onOpenFiles,
+  onOpenTerminal,
   onOpenPreview,
   onClosePreview,
   onTogglePane,
 }: {
-  activeTab: WorkspaceSidePaneTab;
-  onSelectTab(tab: WorkspaceSidePaneTab): void;
+  state: SidePaneTabState;
   rootPath: string;
   workspaceName?: string;
-  previewRelativePath: string | null;
+  onActivate(tabId: string): void;
+  onClose(tabId: string): void;
+  onCloseOthers(tabId: string): void;
+  onCloseAll(): void;
+  onAdd(): void;
+  onOpenFiles(): void;
+  onOpenTerminal(): void;
   onOpenPreview(relativePath: string): void;
   onClosePreview(): void;
   onTogglePane(): void;
 }) {
+  const activeTab =
+    state.tabs.find((tab) => tab.id === state.activeTabId) ?? state.tabs[0];
+
   return (
     <aside className="flex h-full min-h-0 flex-col bg-[var(--color-background)]">
-      <div
-        role="tablist"
-        aria-label={t("vela.sidePanel")}
-        className="flex h-12 shrink-0 items-center gap-1 border-b border-[var(--color-border)]/50 p-2 app-drag"
-      >
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === "files"}
-          onClick={() => onSelectTab("files")}
-          className={cn(
-            "flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-ui-base transition-colors app-no-drag",
-            activeTab === "files"
-              ? "bg-[var(--color-selected)] text-[var(--color-foreground)]"
-              : "text-[var(--color-foreground-subtle)] hover:bg-[var(--color-hover)] hover:text-[var(--color-foreground)]",
-          )}
-        >
-          <Files className="size-4" strokeWidth={1.8} />
-          {t("fileManager.title")}
-        </button>
-
-        <div className="min-w-0 flex-1" />
-
-        <div className="flex shrink-0 items-center gap-0.5 app-no-drag">
-          <Button
-            variant="ghost"
-            size="icon"
-            aria-label={t("workspace.closeSidePane")}
-            title={t("workspace.closeSidePane")}
-            onClick={onTogglePane}
-          >
-            <PanelRightClose className="size-4" strokeWidth={1.8} />
-          </Button>
-          <WindowControls />
-        </div>
-      </div>
-
+      <SidePaneTabStrip
+        tabs={state.tabs}
+        activeTabId={activeTab?.id ?? ""}
+        onActivate={onActivate}
+        onClose={onClose}
+        onCloseOthers={onCloseOthers}
+        onCloseAll={onCloseAll}
+        onAdd={onAdd}
+        trailing={
+          <>
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label={t("workspace.closeSidePane")}
+              title={t("workspace.closeSidePane")}
+              onClick={onTogglePane}
+            >
+              <PanelRightClose className="size-4" strokeWidth={1.8} />
+            </Button>
+            <WindowControls />
+          </>
+        }
+      />
       <div className="min-h-0 flex-1">
-        {activeTab === "files" ? (
-          <FileManagerPane
+        {activeTab ? (
+          <SidePaneTabContent
+            tab={activeTab}
             rootPath={rootPath}
             workspaceName={workspaceName}
-            previewRelativePath={previewRelativePath}
+            onOpenFiles={onOpenFiles}
+            onOpenTerminal={onOpenTerminal}
             onOpenPreview={onOpenPreview}
             onClosePreview={onClosePreview}
           />
         ) : null}
       </div>
     </aside>
+  );
+}
+
+function SidePaneTabContent({
+  tab,
+  rootPath,
+  workspaceName,
+  onOpenFiles,
+  onOpenTerminal,
+  onOpenPreview,
+  onClosePreview,
+}: {
+  tab: SidePaneTab;
+  rootPath: string;
+  workspaceName?: string;
+  onOpenFiles(): void;
+  onOpenTerminal(): void;
+  onOpenPreview(relativePath: string): void;
+  onClosePreview(): void;
+}) {
+  if (tab.kind === "new-tab") {
+    return (
+      <SidePaneTabLauncher
+        onOpenFiles={onOpenFiles}
+        onOpenTerminal={onOpenTerminal}
+      />
+    );
+  }
+  if (tab.kind === "terminal") {
+    return (
+      <WorkspaceTerminalPanel
+        projectRootPath={rootPath}
+        open
+        onClose={onClosePreview}
+      />
+    );
+  }
+  return (
+    <FileManagerPane
+      rootPath={rootPath}
+      workspaceName={workspaceName}
+      previewRelativePath={(tab as FilesSidePaneTab).previewRelativePath}
+      onOpenPreview={onOpenPreview}
+      onClosePreview={onClosePreview}
+    />
   );
 }

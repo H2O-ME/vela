@@ -1,0 +1,166 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { t } from "../i18n/messages.js";
+import {
+  activateSidePaneTab,
+  closeAllSidePaneTabs,
+  closeOtherSidePaneTabs,
+  closeSidePaneTab,
+  openFileInSidePane,
+  patchSidePaneTab,
+  type FilesSidePaneTab,
+  type SidePaneTab,
+  type SidePaneTabState,
+} from "../lib/sidePaneTabs.js";
+
+/**
+ * 侧边面板多标签页的状态与动作。
+ *
+ * 从 `Workbench` 拆出（对齐 ZCode 把 side pane 状态放 `useAppPanels` 的做法），
+ * 也让 Workbench 保持在 600 行上限内。状态所有者仍是这一个 hook：
+ * ZCode 按 workspace 记忆并持久化 side pane 状态，Vela 单窗口单项目，
+ * 切换项目直接丢弃（旧项目的相对路径与终端 cwd 不能带过去）。
+ */
+export function useSidePaneTabs(activeProjectId: string | null) {
+  const [open, setOpen] = useState(false);
+  const [state, setState] = useState<SidePaneTabState | null>(null);
+  const nextIdRef = useRef(1);
+
+  function createId(): string {
+    return `side-tab-${nextIdRef.current++}`;
+  }
+
+  // 换项目整体清空：每个 tab 都绑定了当前 workspace。
+  useEffect(() => {
+    setOpen(false);
+    setState(null);
+  }, [activeProjectId]);
+
+  /** 顶栏开关：没有 tab 时先建一个 files tab，再切换显隐。 */
+  const toggle = useCallback(() => {
+    setState((current) => {
+      if (current && current.tabs.length > 0) return current;
+      const id = createId();
+      const tab: FilesSidePaneTab = {
+        id,
+        kind: "files",
+        title: t("fileManager.title"),
+        openedAt: Date.now(),
+        previewRelativePath: null,
+      };
+      return { tabs: [tab], activeTabId: id };
+    });
+    setOpen((value) => !value);
+  }, []);
+
+  /** 消息区「打开这个文件」：复用/新建 files tab 并展开面板。 */
+  const openFile = useCallback((relativePath: string) => {
+    const id = createId();
+    setState((current) =>
+      openFileInSidePane(
+        current,
+        relativePath,
+        () => id,
+        t("fileManager.title"),
+      ),
+    );
+    setOpen(true);
+  }, []);
+
+  const activate = useCallback((tabId: string) => {
+    setState((current) => activateSidePaneTab(current, tabId));
+  }, []);
+
+  const close = useCallback((tabId: string) => {
+    setState((current) => {
+      const next = closeSidePaneTab(current, tabId);
+      // 全部 tab 关掉时面板一并收起（ZCode closeAllSidePaneTabs 返回 null，
+      // 由调用方收起面板）。
+      if (!next) setOpen(false);
+      return next;
+    });
+  }, []);
+
+  const closeOthers = useCallback((tabId: string) => {
+    setState((current) => closeOtherSidePaneTabs(current, tabId));
+  }, []);
+
+  const closeAll = useCallback(() => {
+    setState(closeAllSidePaneTabs());
+    setOpen(false);
+  }, []);
+
+  const patchActiveFilesTab = useCallback(
+    (patch: Partial<FilesSidePaneTab>) => {
+      setState((current) => {
+        const active =
+          current?.tabs.find((tab) => tab.id === current.activeTabId) ??
+          current?.tabs[0];
+        if (!current || !active || active.kind !== "files") return current;
+        return patchSidePaneTab<FilesSidePaneTab>(current, active.id, patch);
+      });
+    },
+    [],
+  );
+
+  /** 启动器选完就替换掉 new-tab，避免留下空壳。 */
+  const openFromLauncher = useCallback((kind: "files" | "terminal") => {
+    setState((current) => {
+      const rest = (current?.tabs ?? []).filter(
+        (tab) => tab.kind !== "new-tab",
+      );
+      const existing =
+        kind === "files"
+          ? rest.find((tab): tab is FilesSidePaneTab => tab.kind === "files")
+          : undefined;
+      if (existing) {
+        return { tabs: rest, activeTabId: existing.id };
+      }
+      const id = createId();
+      const tab: SidePaneTab =
+        kind === "files"
+          ? {
+              id,
+              kind: "files",
+              title: t("fileManager.title"),
+              openedAt: Date.now(),
+              previewRelativePath: null,
+            }
+          : {
+              id,
+              kind: "terminal",
+              title: t("terminal.title"),
+              openedAt: Date.now(),
+              terminalId: null,
+            };
+      return { tabs: [tab, ...rest], activeTabId: id };
+    });
+  }, []);
+
+  const openLauncher = useCallback(() => {
+    setState((current) => {
+      const id = createId();
+      const tab: SidePaneTab = {
+        id,
+        kind: "new-tab",
+        title: t("sidePane.newTab"),
+        openedAt: Date.now(),
+      };
+      return { tabs: [tab, ...(current?.tabs ?? [])], activeTabId: id };
+    });
+  }, []);
+
+  return {
+    open,
+    setOpen,
+    state,
+    toggle,
+    openFile,
+    activate,
+    close,
+    closeOthers,
+    closeAll,
+    openFromLauncher,
+    openLauncher,
+    patchActiveFilesTab,
+  };
+}

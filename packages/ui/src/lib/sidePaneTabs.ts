@@ -1,0 +1,184 @@
+/**
+ * 侧边面板多标签页 —— 纯函数层。
+ *
+ * 逐条对齐 ZCode `packages/ui/src/lib/workspaceSidePane.ts` 的
+ * `closeSidePaneTab` / `closeOtherSidePaneTabs` / `closeAllSidePaneTabs` /
+ * `setActiveSidePaneTab` 语义（:2358-2432）：
+ * - 关闭非激活 tab 不动 activeTabId；
+ * - 关闭激活 tab 时优先接右边、越界取左边（`Math.min(closingIndex, len-1)`）；
+ * - 关到空返回 null，由调用方决定面板是否收起；
+ * - 「关闭其他」把被操作的 tab 一并激活——否则内容区会指向一个已被移除的 id。
+ *
+ * 放在纯函数层而不是 store 里，是为了能直接单测这些边界（ZCode 同样这么拆）。
+ */
+
+export type SidePaneTabKind = "files" | "terminal" | "new-tab";
+
+export interface SidePaneTabBase {
+  id: string;
+  kind: SidePaneTabKind;
+  /** tab 标题（`文件` / `终端` / `新标签页`）。 */
+  title: string;
+  openedAt: number;
+}
+
+/** 文件管理器 tab：每个 tab 有自己选中的预览文件与目录展开态。 */
+export interface FilesSidePaneTab extends SidePaneTabBase {
+  kind: "files";
+  previewRelativePath: string | null;
+}
+
+/** 终端 tab：`terminalId` 由 Host 创建后回填，null 表示尚未创建。 */
+export interface TerminalSidePaneTab extends SidePaneTabBase {
+  kind: "terminal";
+  terminalId: string | null;
+}
+
+/** 新标签页启动器（ZCode `NewTabSidePaneTab` 同职责）。 */
+export interface NewTabSidePaneTab extends SidePaneTabBase {
+  kind: "new-tab";
+}
+
+export type SidePaneTab =
+  | FilesSidePaneTab
+  | TerminalSidePaneTab
+  | NewTabSidePaneTab;
+
+export interface SidePaneTabState {
+  tabs: SidePaneTab[];
+  activeTabId: string;
+}
+
+export function findSidePaneTab(
+  state: SidePaneTabState | null,
+  tabId: string,
+): SidePaneTab | undefined {
+  return state?.tabs.find((tab) => tab.id === tabId);
+}
+
+export function activateSidePaneTab(
+  state: SidePaneTabState | null,
+  tabId: string,
+): SidePaneTabState | null {
+  if (!state || !state.tabs.some((tab) => tab.id === tabId)) return state;
+  return { ...state, activeTabId: tabId };
+}
+
+/**
+ * 关闭一个 tab。空集合返回 null（面板随之收起）。
+ *
+ * ZCode 的原注释解释了为什么优先接右边：用户关掉当前 tab 后，视线右侧那个
+ * 才是"下一个"，跳过它去选左边会让人觉得顺序被打乱。
+ */
+export function closeSidePaneTab(
+  state: SidePaneTabState | null,
+  tabId: string,
+): SidePaneTabState | null {
+  if (!state) return null;
+  const closingIndex = state.tabs.findIndex((tab) => tab.id === tabId);
+  if (closingIndex < 0) return state;
+
+  const tabs = state.tabs.filter((tab) => tab.id !== tabId);
+  if (tabs.length === 0) return null;
+  if (state.activeTabId !== tabId)
+    return { tabs, activeTabId: state.activeTabId };
+
+  const fallbackIndex = Math.min(closingIndex, tabs.length - 1);
+  return { tabs, activeTabId: tabs[fallbackIndex]!.id };
+}
+
+/** 关闭其他：保留并激活被操作的那个 tab（ZCode 同语义）。 */
+export function closeOtherSidePaneTabs(
+  state: SidePaneTabState | null,
+  tabId: string,
+): SidePaneTabState | null {
+  if (!state) return null;
+  const target = state.tabs.find((tab) => tab.id === tabId);
+  if (!target || state.tabs.length <= 1) return state;
+  return { tabs: [target], activeTabId: target.id };
+}
+
+/** 关闭全部：返回 null，面板收起。 */
+export function closeAllSidePaneTabs(): null {
+  return null;
+}
+
+/** 横向拖拽排序：把 fromIndex 的 tab 移到 toIndex。 */
+export function moveSidePaneTab(
+  state: SidePaneTabState | null,
+  fromIndex: number,
+  toIndex: number,
+): SidePaneTabState | null {
+  if (!state) return state;
+  if (
+    fromIndex < 0 ||
+    toIndex < 0 ||
+    fromIndex >= state.tabs.length ||
+    toIndex >= state.tabs.length ||
+    fromIndex === toIndex
+  ) {
+    return state;
+  }
+  const tabs = [...state.tabs];
+  const [moved] = tabs.splice(fromIndex, 1);
+  if (!moved) return state;
+  tabs.splice(toIndex, 0, moved);
+  return { tabs, activeTabId: state.activeTabId };
+}
+
+/**
+ * 新 tab 插到最前面并激活（ZCode `addTab` 对 workspace 的做法：
+ * 新打开的项目出现在列表顶部，而不是滚到末尾去找）。
+ */
+export function prependSidePaneTab(
+  state: SidePaneTabState | null,
+  tab: SidePaneTab,
+): SidePaneTabState {
+  return {
+    tabs: [tab, ...(state?.tabs ?? [])],
+    activeTabId: tab.id,
+  };
+}
+
+/** 更新一个 tab 的局部字段（预览路径、terminalId 等）。 */
+export function patchSidePaneTab<T extends SidePaneTab>(
+  state: SidePaneTabState | null,
+  tabId: string,
+  patch: Partial<T>,
+): SidePaneTabState | null {
+  if (!state) return state;
+  let changed = false;
+  const tabs = state.tabs.map((tab) => {
+    if (tab.id !== tabId) return tab;
+    changed = true;
+    return { ...tab, ...patch } as SidePaneTab;
+  });
+  return changed ? { ...state, tabs } : state;
+}
+
+/** 让某个文件在「文件」tab 里打开：已有 files tab 就复用，否则新建一个。 */
+export function openFileInSidePane(
+  state: SidePaneTabState | null,
+  relativePath: string,
+  createId: () => string,
+  title: string,
+): SidePaneTabState {
+  const existing = state?.tabs.find((tab) => tab.kind === "files");
+  if (existing) {
+    return (
+      patchSidePaneTab<FilesSidePaneTab>(
+        activateSidePaneTab(state, existing.id),
+        existing.id,
+        { previewRelativePath: relativePath },
+      ) ?? { tabs: [existing], activeTabId: existing.id }
+    );
+  }
+  const tab: FilesSidePaneTab = {
+    id: createId(),
+    kind: "files",
+    title,
+    openedAt: Date.now(),
+    previewRelativePath: relativePath,
+  };
+  return prependSidePaneTab(state, tab);
+}

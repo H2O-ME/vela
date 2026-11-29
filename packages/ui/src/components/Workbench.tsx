@@ -20,10 +20,8 @@ import { SessionErrorBanner } from "./SessionErrorBanner.js";
 import { SettingsPage } from "./settings/SettingsPage.js";
 import { WorkspaceTerminalPanel } from "./WorkspaceTerminalPanel.js";
 import { DraftGreeting } from "./DraftGreeting.js";
-import {
-  WorkspaceSidePane,
-  type WorkspaceSidePaneTab,
-} from "./WorkspaceSidePane.js";
+import { WorkspaceSidePane } from "./WorkspaceSidePane.js";
+import { useSidePaneTabs } from "./useSidePaneTabs.js";
 import {
   WorkspaceHeader,
   ErrorBanner,
@@ -102,11 +100,12 @@ export function Workbench() {
    * 收起再打开会拿到新 shell，正在跑的长命令被杀。
    */
   const [terminalRendered, setTerminalRendered] = useState(false);
-  const [sidePaneOpen, setSidePaneOpen] = useState(false);
-  const [sidePaneTab, setSidePaneTab] = useState<WorkspaceSidePaneTab>("files");
-  const [previewRelativePath, setPreviewRelativePath] = useState<string | null>(
-    null,
-  );
+  /**
+   * 侧边面板多标签页：状态与动作都由 useSidePaneTabs 唯一持有
+   * （ZCode 同职责放 `useAppPanels`）。首个 files tab 在首次打开面板时创建，
+   * 避免一进应用就出现一个空面板。
+   */
+  const sidePane = useSidePaneTabs(activeProjectId);
   const terminalPanelRef = usePanelRef();
   const sidePanePanelRef = usePanelRef();
 
@@ -243,9 +242,9 @@ export function Workbench() {
   useEffect(() => {
     const panel = sidePanePanelRef.current;
     if (!panel) return;
-    if (sidePaneOpen) panel.expand();
+    if (sidePane.open) panel.expand();
     else panel.collapse();
-  }, [sidePaneOpen, sidePanePanelRef]);
+  }, [sidePane.open, sidePanePanelRef]);
 
   useEffect(() => {
     if (terminalOpen && activeProjectId) setTerminalRendered(true);
@@ -258,23 +257,14 @@ export function Workbench() {
     setTerminalRendered(false);
   }, [activeProjectId]);
 
-  // 侧栏与预览都属于当前 workspace：换项目必须清空，否则会展示上一个项目的
-  // 相对路径（同名文件会被误读成新项目里的文件）。
-  useEffect(() => {
-    setSidePaneOpen(false);
-    setPreviewRelativePath(null);
-  }, [activeProjectId]);
-
   // 文件变更卡 → 右侧预览联动（ZCode openCodeViewerSidePane 同职责：
   // 消息区只抛"打开这个文件"的意图，由面板层展开 side pane 并选中预览）。
   const openFilePreview = useCallback(
     (relativePath: string) => {
       if (!activeProject) return;
-      setSidePaneTab("files");
-      setPreviewRelativePath(relativePath);
-      setSidePaneOpen(true);
+      sidePane.openFile(relativePath);
     },
-    [activeProject],
+    [activeProject, sidePane],
   );
 
   // 滚动条自动显隐（ZCode WorkspaceShellLayout 的 reveal effect 同职责）：
@@ -379,14 +369,9 @@ export function Workbench() {
                           ? () => setTerminalOpen((open) => !open)
                           : undefined
                       }
-                      sidePaneOpen={sidePaneOpen}
+                      sidePaneOpen={sidePane.open}
                       onToggleSidePane={
-                        activeProject
-                          ? () => {
-                              setSidePaneTab("files");
-                              setSidePaneOpen((open) => !open);
-                            }
-                          : undefined
+                        activeProject ? sidePane.toggle : undefined
                       }
                     />
                   </ScopedErrorBoundary>
@@ -514,7 +499,7 @@ export function Workbench() {
 
           <WorkspaceResizeHandle
             className={
-              sidePaneOpen && activeProject
+              sidePane.open && activeProject
                 ? "aria-[orientation=vertical]:w-[3px]"
                 : "hidden"
             }
@@ -531,8 +516,8 @@ export function Workbench() {
             onResize={() => {
               const panel = sidePanePanelRef.current;
               if (!panel) return;
-              if (!sidePaneOpen && !panel.isCollapsed()) panel.collapse();
-              if (sidePaneOpen && panel.isCollapsed()) panel.expand();
+              if (!sidePane.open && !panel.isCollapsed()) panel.collapse();
+              if (sidePane.open && panel.isCollapsed()) panel.expand();
             }}
           >
             {activeProject ? (
@@ -543,19 +528,34 @@ export function Workbench() {
                   // 面板折叠由 React 状态唯一决定：持久化布局偶尔会把 panel
                   // 恢复成极窄宽度，内容若继续渲染就会被裁成一条竖排文字。
                   // hidden 只隐藏、不卸载，文件树展开态与预览滚动位置都保留。
-                  !sidePaneOpen && "hidden",
+                  !sidePane.open && "hidden",
                 )}
               >
-                <WorkspaceSidePane
-                  activeTab={sidePaneTab}
-                  onSelectTab={setSidePaneTab}
-                  rootPath={activeProject.rootPath}
-                  workspaceName={activeProject.name}
-                  previewRelativePath={previewRelativePath}
-                  onOpenPreview={setPreviewRelativePath}
-                  onClosePreview={() => setPreviewRelativePath(null)}
-                  onTogglePane={() => setSidePaneOpen(false)}
-                />
+                {sidePane.state ? (
+                  <WorkspaceSidePane
+                    state={sidePane.state}
+                    rootPath={activeProject.rootPath}
+                    workspaceName={activeProject.name}
+                    onActivate={sidePane.activate}
+                    onClose={sidePane.close}
+                    onCloseOthers={sidePane.closeOthers}
+                    onCloseAll={sidePane.closeAll}
+                    onAdd={sidePane.openLauncher}
+                    onOpenFiles={() => sidePane.openFromLauncher("files")}
+                    onOpenTerminal={() => sidePane.openFromLauncher("terminal")}
+                    onOpenPreview={(relativePath) =>
+                      sidePane.patchActiveFilesTab({
+                        previewRelativePath: relativePath,
+                      })
+                    }
+                    onClosePreview={() =>
+                      sidePane.patchActiveFilesTab({
+                        previewRelativePath: null,
+                      })
+                    }
+                    onTogglePane={() => sidePane.setOpen(false)}
+                  />
+                ) : null}
               </section>
             ) : null}
           </ResizablePanel>
