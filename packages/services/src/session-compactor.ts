@@ -1,4 +1,10 @@
-import type { ChatMessage, ModelProvider } from "@vela/agent-core";
+import {
+  buildDefaultMicrocompactThreshold,
+  type ChatMessage,
+  type MicrocompactPolicyConfig,
+  type ModelProvider,
+} from "@vela/agent-core";
+import { nowMs } from "@vela/shared";
 import type { ConversationRowOf, ModelSelection } from "@vela/shared";
 import type { SessionRepository } from "./session-repository.js";
 import type { SessionFramePublisher } from "./session-frame-publisher.js";
@@ -9,6 +15,7 @@ import {
   buildCompactSummaryMessage,
   estimateMessageTokens,
   extractCompactSummary,
+  resolveCompactThreshold,
   shouldCompact,
   splitHistoryForCompact,
 } from "./session-compaction.js";
@@ -20,12 +27,18 @@ import {
  * 没有基线时按 3 字符 ≈ 1 token 估算。压缩成功后返回替换后的历史
  * （summary + 最近一轮），失败返回 null 继续用原历史——压缩是优化，
  * 不应让这一轮发不出去。
+ *
+ * 同时是轮内 microcompact 的策略所有者（ZCode `resolveLocalMicrocompactConfig`
+ * 的宿主化）：阈值从同一个 autoCompact 阈值推导，保持 microcompact 先于
+ * Auto Compact 触发（microcompact 阈值恒低于压缩阈值）。
  */
 export class SessionCompactor {
   /** 每会话最近一次模型请求的 inputTokens。 */
   private readonly lastInputTokens = new Map<string, number>();
   /** 连续压缩失败次数（ZCode circuit breaker）。 */
   private readonly failures = new Map<string, number>();
+  /** 每会话上一轮 assistant 完成时间（microcompact 空闲触发基准）。 */
+  private readonly lastAssistantCompletedAt = new Map<string, number>();
 
   constructor(
     private readonly sessions: SessionRepository,
@@ -41,20 +54,54 @@ export class SessionCompactor {
     private readonly resolveContextWindow?: (
       model: ModelSelection,
     ) => number | null,
+    private readonly microcompactPolicy?: MicrocompactPolicyConfig,
   ) {}
 
   recordLatestInputTokens(sessionId: string, tokens: number | null): void {
     if (tokens !== null) this.lastInputTokens.set(sessionId, tokens);
   }
 
+  /** turn 收尾即记一次"完成"（空闲触发的基准；任何终态都刷新）。 */
+  recordTurnCompleted(sessionId: string): void {
+    this.lastAssistantCompletedAt.set(sessionId, nowMs());
+  }
+
+  /**
+   * 轮内 microcompact 的 runTurn 输入段（ZCode `resolveLocalMicrocompactConfig`
+   * 同职责）：enabled 必须显式 true（默认关闭），thresholdTokens 缺省时按
+   * 当前模型上下文窗口推导 `buildDefaultMicrocompactThreshold(autoCompact)`。
+   */
+  microcompactTurnInput(
+    model: ModelSelection,
+    sessionId: string,
+  ): {
+    microcompact?: MicrocompactPolicyConfig;
+    lastAssistantCompletedAtMs?: number;
+  } {
+    if (!this.microcompactPolicy || this.microcompactPolicy.enabled !== true)
+      return {};
+    const contextWindow = this.resolveContextWindow?.(model) ?? null;
+    const thresholdTokens =
+      this.microcompactPolicy.thresholdTokens ??
+      buildDefaultMicrocompactThreshold(
+        resolveCompactThreshold(contextWindow ?? undefined),
+      );
+    return {
+      microcompact: { ...this.microcompactPolicy, thresholdTokens },
+      lastAssistantCompletedAtMs: this.lastAssistantCompletedAt.get(sessionId),
+    };
+  }
+
   forget(sessionId: string): void {
     this.lastInputTokens.delete(sessionId);
     this.failures.delete(sessionId);
+    this.lastAssistantCompletedAt.delete(sessionId);
   }
 
   clear(): void {
     this.lastInputTokens.clear();
     this.failures.clear();
+    this.lastAssistantCompletedAt.clear();
   }
 
   /** 手动 `/compact`：跳过阈值判断。调用方负责确认会话空闲。 */

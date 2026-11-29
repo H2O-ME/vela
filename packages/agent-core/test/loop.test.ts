@@ -27,6 +27,10 @@ import {
 } from "../src/loop.js";
 import { builtinTools } from "../src/tools/files.js";
 import { bashTool } from "../src/tools/bash.js";
+import {
+  MICROCOMPACT_CLEARED_TOOL_RESULT_MESSAGE,
+  type MicrocompactPayload,
+} from "../src/microcompact.js";
 
 /**
  * Agent 主循环的端到端测试。
@@ -961,4 +965,95 @@ test("length finish 续写 3 次仍截断 → OutputTokenLimitError", async () =
       return true;
     },
   );
+});
+
+test("microcompact 在模型请求前清理旧工具结果并上报边界", async () => {
+  const root = workspace("microcompact");
+  // 历史里有两组旧的大工具结果；keep=1 时最旧的组被清理，次新的保留。
+  // 关键断言：清理发生在**第一次模型请求之前**（ZCode microcompactIfNeeded
+  // 同时机），且模型收到的是占位符而不是原始内容。
+  const history: ChatMessage[] = [
+    { role: "user", content: "旧任务" },
+    {
+      role: "assistant",
+      content: [
+        {
+          type: "toolCall",
+          toolCallId: "call_old1",
+          toolName: "Read",
+          inputText: "{}",
+        },
+      ],
+    },
+    {
+      role: "tool",
+      content: "r".repeat(3_000),
+      toolCallId: "call_old1",
+      toolName: "Read",
+    },
+    {
+      role: "assistant",
+      content: [
+        {
+          type: "toolCall",
+          toolCallId: "call_old2",
+          toolName: "Read",
+          inputText: "{}",
+        },
+      ],
+    },
+    {
+      role: "tool",
+      content: "r".repeat(3_000),
+      toolCallId: "call_old2",
+      toolName: "Read",
+    },
+  ];
+
+  const provider = scriptedProvider([
+    [
+      { type: "text.delta", text: "done" },
+      { type: "finish", reason: "stop" },
+    ],
+  ]);
+
+  const microcompacts: MicrocompactPayload[] = [];
+  const events = {
+    ...createEvents(),
+    onMicrocompact: (payload: MicrocompactPayload) => {
+      microcompacts.push(payload);
+    },
+  };
+  await runTurn({
+    sessionId: "ses_test",
+    turnId: "turn_micro",
+    rootPath: root,
+    systemPrompt: "test",
+    history,
+    userInput: "新任务",
+    provider,
+    tools: new ToolRegistry(builtinTools),
+    microcompact: {
+      enabled: true,
+      thresholdTokens: 100,
+      keepRecentToolResults: 1,
+    },
+    permissions: allowAll,
+    signal: new AbortController().signal,
+    events,
+  });
+
+  // 边界只上报一次（清理后的结果变成占位符，不再重复进入候选）。
+  assert.equal(microcompacts.length, 1);
+  assert.equal(microcompacts[0]?.trigger, "token_pressure");
+  assert.deepEqual(microcompacts[0]?.clearedToolCallIds, ["call_old1"]);
+  assert.deepEqual(microcompacts[0]?.keptToolCallIds, ["call_old2"]);
+
+  // 第 1 次请求就已经看到清理后的历史：旧结果 → 占位符，次新结果原样。
+  const sent = provider.calls[0]?.messages ?? [];
+  const cleared = sent.find((message) => message.toolCallId === "call_old1");
+  assert.equal(cleared?.content, MICROCOMPACT_CLEARED_TOOL_RESULT_MESSAGE);
+  const kept = sent.find((message) => message.toolCallId === "call_old2");
+  assert.equal(kept?.content, "r".repeat(3_000));
+  assert.equal(sent.at(-1)?.content, "新任务");
 });

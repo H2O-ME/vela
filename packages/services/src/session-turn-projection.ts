@@ -8,7 +8,11 @@ import type {
   ToolCallError,
 } from "@vela/shared";
 import { nowMs } from "@vela/shared";
-import { TOOL_CANCELLED_CODE, type AgentLoopEvents } from "@vela/agent-core";
+import {
+  TOOL_CANCELLED_CODE,
+  type AgentLoopEvents,
+  type MicrocompactPayload,
+} from "@vela/agent-core";
 
 /**
  * 会话投影：把 Agent 事件翻译成会话行增量。
@@ -58,6 +62,12 @@ export interface TurnProjectionWriter {
   append(partial: NewRowPartial): ConversationRow;
   /** 整行替换并广播（op 由调用方决定 delta 或 upsert）。 */
   update(row: ConversationRow, op: DeltaOp): void;
+  /**
+   * 轮内 microcompact 生效（ZCode `MicrocompactBoundary` 事件的等价物）。
+   * 行改写（把已清理的工具结果行替换为占位文本）由 runtime 决定持久化
+   * 策略后再做；当前只上报边界事实。
+   */
+  onMicrocompact?(payload: MicrocompactPayload): void;
 }
 
 export interface TurnUsage {
@@ -327,6 +337,11 @@ export class TurnProjection implements AgentLoopEvents {
   /** 最近一次模型请求的输入 token（上下文基线）；没有 usage 时为 null。 */
   latestInputTokens(): number | null {
     return this.lastInputTokens;
+  }
+
+  onMicrocompact(payload: MicrocompactPayload): void {
+    // 投影不拥有持久化语义（历史行改写属 runtime/repository），只转发边界。
+    this.writer.onMicrocompact?.(payload);
   }
 
   // -------------------------------------------------------------------------

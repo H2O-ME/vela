@@ -14,6 +14,11 @@ import {
   encodeOutcome,
   type ToolOutcome,
 } from "./execute-tool.js";
+import {
+  maybeMicrocompact,
+  type MicrocompactPayload,
+  type MicrocompactPolicyConfig,
+} from "./microcompact.js";
 
 /**
  * Agent 主循环。
@@ -112,6 +117,12 @@ export interface AgentLoopEvents {
   /** 执行本身失败（ZCode `ToolCallError`）；中止走 cancelled 语义。 */
   onToolCallError(event: ToolCallErrorEvent): void;
 
+  /**
+   * 轮内 microcompact 生效（ZCode `MicrocompactBoundary` 事件的 Vela 等价物）。
+   * runtime 用 payload 持久化清理结果并推送行更新；缺省实现只影响内存。
+   */
+  onMicrocompact?(payload: MicrocompactPayload): void;
+
   onUsage(usage: {
     inputTokens: number | null;
     outputTokens: number | null;
@@ -141,6 +152,16 @@ export interface RunTurnInput {
    * 只做廉价的"判定 + 换表"，不要在这里做 IO。
    */
   refreshTools?: () => ToolRegistry;
+  /**
+   * 轮内 microcompact（ZCode LocalToolResultClear 同策略，见 microcompact.ts）。
+   *
+   * 每次模型请求前应用一次：token 压力或空闲触发时，把较早的可压缩工具结果
+   * 替换为占位符。缺省关闭；thresholdTokens 由 runtime 按
+   * buildDefaultMicrocompactThreshold(resolveCompactThreshold(contextWindow)) 计算。
+   */
+  microcompact?: MicrocompactPolicyConfig;
+  /** 上一轮 assistant 完成时间（microcompact 的空闲触发依据）；缺省不做时间触发。 */
+  lastAssistantCompletedAtMs?: number;
   permissions: PermissionBroker;
   signal: AbortSignal;
   events: AgentLoopEvents;
@@ -221,6 +242,22 @@ export async function runTurn(input: RunTurnInput): Promise<void> {
     }
     throwIfAborted(input.signal);
     activeTools = input.refreshTools?.() ?? activeTools;
+
+    // 轮内 microcompact（ZCode microcompactIfNeeded 同时机：每次模型请求前）。
+    // 触发时整体替换内存消息（保持同一数组引用，后续 append 仍落在数组上），
+    // payload 经 events 上报，由 runtime 决定持久化。
+    if (input.microcompact) {
+      const result = maybeMicrocompact({
+        messages,
+        config: input.microcompact,
+        lastAssistantCompletedAtMs: input.lastAssistantCompletedAtMs,
+      });
+      if (result.payload) {
+        messages.length = 0;
+        messages.push(...result.messages);
+        input.events.onMicrocompact?.(result.payload);
+      }
+    }
 
     const round = await runModelRound(messages, input, activeTools);
     // 流结束后再查一次 abort：Stop 可能恰好落在最后一个 chunk 与收尾之间，

@@ -25,11 +25,13 @@ import {
   SessionRepository,
   SessionRuntime,
 } from "@vela/services/node";
+import type { SessionRuntimeDeps } from "@vela/services/node";
 import type {
   ModelProvider,
   StreamChatParams,
   StreamEvent,
 } from "@vela/agent-core";
+import { MICROCOMPACT_CLEARED_TOOL_RESULT_MESSAGE } from "@vela/agent-core";
 
 /**
  * SessionRuntime 端到端测试。
@@ -63,6 +65,7 @@ async function createHarness(
   options: {
     subscribeFrames?: boolean;
     createProvider?: () => ModelProvider;
+    microcompactPolicy?: SessionRuntimeDeps["microcompactPolicy"];
   } = {},
 ): Promise<Harness> {
   const unique = randomUUID();
@@ -87,6 +90,9 @@ async function createHarness(
       apiKey: null,
       kind: "mock",
     }),
+    ...(options.microcompactPolicy
+      ? { microcompactPolicy: options.microcompactPolicy }
+      : {}),
   });
 
   const frames: ConversationFrame[] = [];
@@ -1129,3 +1135,87 @@ async function waitFor(
     await new Promise((resolve) => setTimeout(resolve, 5));
   }
 }
+
+test("microcompact：轮内清理旧工具结果，模型收到占位符而历史行不变", async () => {
+  const provider = scriptedProvider([
+    // 第 1 轮：两次 Read，中间夹一段正文 —— 历史水合按 assistant 消息分组，
+    // 这样两个工具结果才会落在两个组里（microcompact 按 assistant 轮分组）。
+    [
+      { type: "toolCall.start", toolCallId: "call_1", toolName: "Read" },
+      {
+        type: "toolCall.delta",
+        toolCallId: "call_1",
+        inputTextDelta: '{"file_path":"big.txt"}',
+      },
+      { type: "toolCall.end", toolCallId: "call_1" },
+      { type: "finish", reason: "toolUse" },
+    ],
+    [
+      { type: "text.delta", text: "先看了一遍。" },
+      { type: "toolCall.start", toolCallId: "call_2", toolName: "Read" },
+      {
+        type: "toolCall.delta",
+        toolCallId: "call_2",
+        inputTextDelta: '{"file_path":"big.txt"}',
+      },
+      { type: "toolCall.end", toolCallId: "call_2" },
+      { type: "finish", reason: "toolUse" },
+    ],
+    [
+      { type: "text.delta", text: "第一轮完成" },
+      { type: "finish", reason: "stop" },
+    ],
+    // 第 2 轮：历史达到阈值，模型请求前清理最旧的组。
+    [
+      { type: "text.delta", text: "第二轮完成" },
+      { type: "finish", reason: "stop" },
+    ],
+  ]);
+  const harness = await createHarness(provider, {
+    microcompactPolicy: {
+      enabled: true,
+      thresholdTokens: 100,
+      keepRecentToolResults: 1,
+    },
+  });
+  writeFileSync(
+    join(harness.projectRoot, "big.txt"),
+    "r".repeat(3_000),
+    "utf8",
+  );
+  try {
+    await harness.runtime.startTurn(harness.sessionId, "读大文件");
+    await harness.runtime.startTurn(harness.sessionId, "再看看");
+
+    // 第 2 轮的第一次模型请求（第 4 次调用）：call_1 的结果已是占位符，
+    // call_2（保留组）原样；当前轮用户输入在末尾。
+    const turn2Messages = provider.calls[3]?.messages ?? [];
+    const cleared = turn2Messages.find(
+      (message) => message.toolCallId === "call_1",
+    );
+    const kept = turn2Messages.find(
+      (message) => message.toolCallId === "call_2",
+    );
+    assert.equal(cleared?.content, MICROCOMPACT_CLEARED_TOOL_RESULT_MESSAGE);
+    assert.ok(String(kept?.content).includes("rrr"));
+    assert.equal(turn2Messages.at(-1)?.content, "再看看");
+
+    // 持久化是后续批次：数据库里的行保持原样，UI 时间线不受影响。
+    const rows = harness.sessions.readRows(harness.sessionId);
+    const row1 = rows.find(
+      (row) => row.kind === "toolCall" && row.toolCallId === "call_1",
+    );
+    assert.notEqual(
+      row1 && "output" in row1 ? row1.output?.text : undefined,
+      MICROCOMPACT_CLEARED_TOOL_RESULT_MESSAGE,
+    );
+    assert.ok(
+      (row1 && "output" in row1 ? (row1.output?.text ?? "") : "").length > 1000,
+    );
+
+    const snapshot = latestSnapshot(harness.runtime, harness.sessionId);
+    assert.equal(snapshot.control.phase, "completedSuccess");
+  } finally {
+    harness.dispose();
+  }
+});

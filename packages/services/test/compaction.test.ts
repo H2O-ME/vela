@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
-import type { ChatMessage } from "@vela/agent-core";
+import { openDatabase } from "@vela/db";
+import type { ChatMessage, MicrocompactPolicyConfig } from "@vela/agent-core";
+import { SessionRepository } from "../src/session-repository.js";
+import { SessionCompactor } from "../src/session-compactor.js";
 import {
   estimateMessageTokens,
   extractCompactSummary,
@@ -8,6 +14,11 @@ import {
   shouldCompact,
   splitHistoryForCompact,
 } from "../src/session-compaction.js";
+
+const dir = mkdtempSync(join(tmpdir(), "vela-compaction-"));
+process.on("exit", () => {
+  rmSync(dir, { recursive: true, force: true });
+});
 
 /**
  * 上下文压缩纯函数（照 ZCode policy.ts / manual.ts 的语义）：
@@ -108,4 +119,67 @@ test("保留最后一轮 user 之后的消息，其余进入摘要", () => {
   assert.equal(summarized.length, 2);
   assert.equal(preserved.length, 3);
   assert.equal(preserved[0]?.role, "user");
+});
+
+test("microcompact 策略门控与阈值推导（ZCode resolveLocalMicrocompactConfig 同职责）", async () => {
+  const database = await openDatabase(join(dir, "mc.sqlite"));
+  try {
+    const sessions = new SessionRepository(database.db, database.sqlite);
+    // microcompactTurnInput 不触碰 frames（投影与广播都归 runtime），
+    // 这里用 null 占位以避免为纯策略测试搭整条快照输入。
+    const compactor = (
+      policy: MicrocompactPolicyConfig | undefined,
+      contextWindow: number | null,
+    ) =>
+      new SessionCompactor(
+        sessions,
+        null as unknown as ConstructorParameters<typeof SessionCompactor>[1],
+        () => {
+          throw new Error("not used");
+        },
+        undefined,
+        () => contextWindow,
+        policy,
+      );
+
+    const model = { providerId: "p", modelId: "m" };
+
+    // 未配置 / enabled !== true：关闭（ZCode 默认关闭同语义）。
+    assert.deepEqual(
+      compactor(undefined, null).microcompactTurnInput(model, "s1"),
+      {},
+    );
+    assert.deepEqual(
+      compactor({ enabled: false }, null).microcompactTurnInput(model, "s1"),
+      {},
+    );
+
+    // enabled: true 且未给阈值：按模型上下文窗口推导（200k → 155k → 139.5k）。
+    const derived = compactor({ enabled: true }, 200_000).microcompactTurnInput(
+      model,
+      "s1",
+    );
+    assert.equal(derived.microcompact?.enabled, true);
+    assert.equal(derived.microcompact?.thresholdTokens, 139_500);
+
+    // 显式阈值优先；窗口缺失时走 COMPACT_DEFAULTS.contextWindow。
+    const explicit = compactor(
+      { enabled: true, thresholdTokens: 500 },
+      null,
+    ).microcompactTurnInput(model, "s1");
+    assert.equal(explicit.microcompact?.thresholdTokens, 500);
+
+    // 空闲触发基准：turn 收尾时间随 recordTurnCompleted 记录、随 forget 清除。
+    const withTime = compactor({ enabled: true }, null);
+    withTime.recordTurnCompleted("s1");
+    const first = withTime.microcompactTurnInput(model, "s1");
+    assert.ok(typeof first.lastAssistantCompletedAtMs === "number");
+    withTime.forget("s1");
+    assert.equal(
+      withTime.microcompactTurnInput(model, "s1").lastAssistantCompletedAtMs,
+      undefined,
+    );
+  } finally {
+    database.close();
+  }
 });

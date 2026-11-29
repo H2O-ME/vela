@@ -12,14 +12,14 @@ import type {
   SessionMetaState,
   TodoItem,
 } from "@vela/shared";
-import { createId, nowMs } from "@vela/shared";
+import { createId, nowMs, type McpPort } from "@vela/shared";
 import {
   PolicyPermissionBroker,
   runTurn,
+  type MicrocompactPolicyConfig,
   type ModelProvider,
   type ReadFileStateMap,
 } from "@vela/agent-core";
-import type { McpPort } from "@vela/shared";
 import type { Event } from "@vela/rpc";
 import type { SessionRepository } from "./session-repository.js";
 import type { ProjectRepository } from "./project-repository.js";
@@ -60,9 +60,8 @@ import type { AttachmentContentReader } from "./attachment-store.js";
  * `control` / `meta` / `usage` / `pendingInteractions` / `queue` 由本类写；
  * 两者走同一个帧通道推进 seq，客户端只认 seq。
  *
- * 权限请求是**状态**（`pendingInteractions`），不是 Host 反向 RPC 请求：
- * 一次性请求在重连后就丢了，而挂起交互必须能从快照恢复。
- * 输入队列同样对齐 ZCode snapshot 的 queue 段：运行中入队，正常结束后续跑，不落库。
+ * 权限请求是**状态**（`pendingInteractions`），不是 Host 反向 RPC 请求：一次性
+ * 请求重连后就丢了，挂起交互必须能从快照恢复（输入队列同 queue 段语义）。
  */
 
 interface ActiveTurn {
@@ -102,12 +101,12 @@ export interface SessionRuntimeDeps {
    */
   mcp?: McpPort;
   /**
-   * 附件内容读取（图片 → base64、文本 → 字符串）。
-   *
-   * Host 注入 AttachmentStore；不在 runtime 内直接碰磁盘，便于测试替身。
+   * 附件内容读取（图片 → base64、文本 → 字符串）。Host 注入 AttachmentStore；
    * 缺省时附件只保留在行里、不进模型输入（历史仍可读）。
    */
   attachmentReader?: AttachmentContentReader;
+  /** 轮内 microcompact 策略；enabled !== true 即关闭（ZCode config.microcompact 同职责）。 */
+  microcompactPolicy?: MicrocompactPolicyConfig;
 }
 
 export class SessionRuntime {
@@ -196,6 +195,7 @@ export class SessionRuntime {
       (input) => this.deps.createProvider(input),
       this.deps.attachmentReader,
       this.deps.resolveContextWindow,
+      this.deps.microcompactPolicy,
     );
     this.permissionBroker = new PolicyPermissionBroker(
       {
@@ -254,6 +254,8 @@ export class SessionRuntime {
     const projection = new TurnProjection({
       append: (partial) => this.frames.appendRow(sessionId, turnId, partial),
       update: (row, op) => this.frames.updateRow(sessionId, row, op),
+      onMicrocompact: (payload) =>
+        this.logger.info("microcompact applied", { sessionId, ...payload }),
     });
     // 文件 checkpoint 按轮持有：同一文件多次写入只保留首次 before，
     // 轮尾统一落库并在 header 上写聚合值（ZCode checkpoint 同职责）。
@@ -365,6 +367,7 @@ export class SessionRuntime {
         },
         signal: abort.signal,
         events: projection,
+        ...this.compactor.microcompactTurnInput(model, sessionId),
       });
 
       // 收尾：把流式行标记为完成，避免 UI 一直显示"正在输入"。
@@ -397,6 +400,8 @@ export class SessionRuntime {
       if (latestInputTokens !== null) {
         this.compactor.recordLatestInputTokens(sessionId, latestInputTokens);
       }
+      // turn 收尾时间刷新（microcompact 空闲触发的基准；任何终态都算）。
+      this.compactor.recordTurnCompleted(sessionId);
       // 权限等待不属于执行工时（ZCode header.activeMs）：收尾时把仍在挂起的
       // 等待也算进去，避免"等待授权 5 分钟"被显示成"已工作 5 分钟"。
       const active = this.activeTurns.get(sessionId);
@@ -452,9 +457,8 @@ export class SessionRuntime {
     }
   }
 
-  /** 提交一条用户输入，按权威路由处理（ZCode `inputRouting`）：
-   * 运行中入队（不写行、不报 session.busy），空闲立即开始；前置校验只在
-   * startNow 同步抛出；requestedDelivery 是显式覆盖（startNow 抢占 / queue 强制入队）。 */
+  /** 提交一条用户输入，按权威路由处理（ZCode `inputRouting`）：运行中入队
+   * （不写行、不报 session.busy），空闲立即开始；startNow 抢占 / queue 强制入队。 */
   submit(
     sessionId: string,
     text: string,
@@ -562,11 +566,10 @@ export class SessionRuntime {
   }
 
   private readStateFor(sessionId: string): ReadFileStateMap {
-    let state = this.readFileStates.get(sessionId);
-    if (!state) {
-      state = new Map();
-      this.readFileStates.set(sessionId, state);
-    }
+    const existing = this.readFileStates.get(sessionId);
+    if (existing) return existing;
+    const state: ReadFileStateMap = new Map();
+    this.readFileStates.set(sessionId, state);
     return state;
   }
 
