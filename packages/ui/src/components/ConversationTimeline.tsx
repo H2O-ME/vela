@@ -15,6 +15,7 @@ import type {
 } from "@vela/shared";
 import { cn } from "../lib/cn.js";
 import { CONVERSATION_CONTENT_WIDTH_CLASS_NAME } from "../lib/conversationLayout.js";
+import { isVisibleWorkRow } from "../lib/conversationRowVisibility.js";
 import { useStickToBottom } from "../lib/useStickToBottom.js";
 import { t } from "../i18n/messages.js";
 import {
@@ -348,17 +349,20 @@ const TurnSection = memo(
         row.kind === "timelineMarker",
     );
     const contentRows = workRows.filter((row) => row.kind !== "timelineMarker");
+    // provider 的空白正文段（只有换行）在协议里是真实行，但不可见：
+    // 渲染与分组都必须跳过，否则会撑出多余间距并切断工具组（见 lib 注释）。
+    const visibleRows = contentRows.filter(isVisibleWorkRow);
     const running =
       header?.state === "running" || contentRows.some(isRowRunning);
 
     // 只有「轮内最后一行就是正文」才把它当作最终正文；最后一行是工具调用时，
     // ZCode 会把整轮历史默认展开（否则用户看不到任何内容，只剩一条状态行）。
-    const lastWorkRow = contentRows.at(-1);
+    const lastWorkRow = visibleRows.at(-1);
     const finalText =
       !running && lastWorkRow?.kind === "assistantText"
         ? lastWorkRow
         : undefined;
-    const historyRows = finalText ? contentRows.slice(0, -1) : contentRows;
+    const historyRows = finalText ? visibleRows.slice(0, -1) : visibleRows;
     // ZCode 的 forced-open 轮（无最终正文 / 运行中 / 中断 / 失败）不允许收起：
     // 这些轮没有折叠区之外的内容，一旦收起整轮就只剩一条状态行，用户会以为内容丢了。
     // `assistantHistoryDefaultOpen` 在 ZCode 里同样是 OR 进 open 的硬门。
@@ -367,7 +371,7 @@ const TurnSection = memo(
       running ||
       header.state === "completedInterrupted" ||
       header.state === "failed" ||
-      (finalText === undefined && contentRows.length > 0);
+      (finalText === undefined && visibleRows.length > 0);
     const defaultOpen = forcedOpen;
 
     const [historyOpen, setHistoryOpen] = useState(defaultOpen);

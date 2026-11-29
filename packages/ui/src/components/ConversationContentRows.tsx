@@ -49,6 +49,10 @@ export function AssistantMessage({
   text: string;
   state: ConversationRowOf<"assistantText">["state"];
 }) {
+  // provider 会单独流出只有换行的 text part；行存在但没有内容，
+  // 渲染空 DOM 会占住工作项节奏（原因与过滤规则见
+  // lib/conversationRowVisibility.ts）。
+  if (text.trim().length === 0) return null;
   return (
     <div className="group/assistant-row flex w-full flex-col gap-1">
       {/* 终态由轮状态行（已停止/失败）和历史区呈现；ZCode 不在正文下重复

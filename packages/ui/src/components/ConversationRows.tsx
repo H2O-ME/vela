@@ -442,7 +442,7 @@ export const ToolGroupRow = memo(
         </button>
 
         <CollapsiblePanel open={open}>
-          {/* 分组内容照 ZCode ConsecutiveSummaryGroup：左侧导线 + gap-1，
+          {/* 分组内容照 ZCode ConsecutiveSummaryGroup：左侧导线 + gap-2，
             子项不再重复图标与思考导线。展开上限 16lh + 30 spacing，
             超出后在组内滚动；否则 20 条工具会把整轮撑到无限高。
             贴底跟随与滚动遮罩照 ZCode useBottomFollowingScroll/scrollMask。 */}
@@ -451,9 +451,9 @@ export const ToolGroupRow = memo(
             onScroll={scroll.onScroll}
             style={scroll.maskStyle}
             data-scroll-mask={scroll.maskData}
-            className="relative mt-2 ml-2 flex max-h-[calc(16lh+30*var(--spacing))] flex-col gap-1 overflow-y-auto pl-4 before:absolute before:inset-y-0 before:left-0 before:border-l before:border-[var(--color-border)] [&_[data-reasoning-content]]:ml-0 [&_[data-reasoning-content]]:border-l-0 [&_[data-reasoning-content]]:pl-0 [&_[data-tool-icon]]:hidden"
+            className="relative mt-2 ml-2 flex max-h-[calc(16lh+30*var(--spacing))] flex-col gap-2 overflow-y-auto pl-4 before:absolute before:inset-y-0 before:left-0 before:border-l before:border-[var(--color-border)] [&_[data-reasoning-content]]:ml-0 [&_[data-reasoning-content]]:border-l-0 [&_[data-reasoning-content]]:pl-0 [&_[data-tool-icon]]:hidden"
           >
-            <div ref={scroll.contentRef} className="flex flex-col gap-1">
+            <div ref={scroll.contentRef} className="flex flex-col gap-2">
               {rows.map((row) =>
                 row.kind === "toolCall" ? (
                   <ToolCallRow key={row.rowId} row={row} />
