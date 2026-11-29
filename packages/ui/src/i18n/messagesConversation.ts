@@ -43,6 +43,30 @@ export const conversationMessages = {
   "chat.slash.app.settings.description": "打开设置页",
   "chat.slash.app.compact.label": "压缩上下文",
   "chat.slash.app.compact.description": "压缩当前会话以释放上下文空间",
+  "chat.slash.app.expert.label": "专家工作流",
+  "chat.slash.app.expert.description":
+    "多阶段执行复杂任务：/expert <任务>，/expert status|resume|stop",
+  // 工作流进度胶囊（ZCode 无桌面端 workflow UI 可对齐，文案是本仓补充项；
+  // 阶段名取自 expert definition 的 phase id）。
+  "chat.capsule.workflow.pending": "专家工作流准备中",
+  "chat.capsule.workflow.running": "专家工作流进行中",
+  "chat.capsule.workflow.paused": "专家工作流已暂停",
+  "chat.capsule.workflow.completed": "专家工作流已完成",
+  "chat.capsule.workflow.failed": "专家工作流失败",
+  "chat.capsule.workflow.cancelled": "专家工作流已取消",
+  "chat.workflow.phase.clarify": "澄清需求",
+  "chat.workflow.phase.task_analysis": "任务分析",
+  "chat.workflow.phase.arch_decompose": "架构拆解",
+  "chat.workflow.phase.env_setup": "环境准备",
+  "chat.workflow.phase.meta_prompt": "生成执行提示",
+  "chat.workflow.phase.exec": "执行节点",
+  "chat.workflow.phase.final_critic": "终审",
+  "chat.workflow.phase.complete": "收尾",
+  "chat.workflow.events": "最近事件",
+  "chat.workflow.cancel": "取消运行",
+  "chat.workflow.retry": "重试失败节点",
+  "chat.workflow.resume": "继续运行",
+  "chat.workflow.dismiss": "关闭进度",
   // 附件（文案照 ZCode chat.composer.attachment / chat.attachments.*；
   // Vela 只支持图片与文本文件，类型/大小错误的文案是本仓补充项）。
   "chat.composer.attachment": "附件",

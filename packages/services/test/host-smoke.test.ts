@@ -2,7 +2,13 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ChannelClient, ProxyChannel, RpcPeer, createLoopbackPair, type IDisposable } from "@vela/rpc";
+import {
+  ChannelClient,
+  ProxyChannel,
+  RpcPeer,
+  createLoopbackPair,
+  type IDisposable,
+} from "@vela/rpc";
 import { createHost } from "@vela/services/node";
 import {
   IAgentService,
@@ -11,6 +17,7 @@ import {
   IProviderService,
   ISessionService,
   ITerminalService,
+  IWorkflowService,
 } from "@vela/services";
 import type { ConversationFrame } from "@vela/shared";
 
@@ -54,6 +61,9 @@ const terminalService = ProxyChannel.toService<ITerminalService>(
 const appService = ProxyChannel.toService<IAppService>(
   channels.getChannel(IAppService.channelName),
 );
+const workflowService = ProxyChannel.toService<IWorkflowService>(
+  channels.getChannel(IWorkflowService.channelName),
+);
 
 const cleanups: IDisposable[] = [];
 
@@ -72,7 +82,9 @@ try {
   assert.equal(info.platform, "test");
 
   // 3. 创建项目
-  const project = await projectService.add({ rootPath: join(dir, "demo-project") });
+  const project = await projectService.add({
+    rootPath: join(dir, "demo-project"),
+  });
   assert.equal(project.rootPath, join(dir, "demo-project"));
   assert.equal((await projectService.list()).length, 1);
 
@@ -90,14 +102,17 @@ try {
   assert.equal(session.phase, "draft");
   assert.equal(session.sessionEnded, false);
   assert.equal(session.titleSource, "default");
-  assert.equal((await sessionService.list({ projectId: project.id })).length, 1);
+  assert.equal(
+    (await sessionService.list({ projectId: project.id })).length,
+    1,
+  );
   assert.deepEqual(await sessionService.rows({ sessionId: session.id }), []);
 
   // 6. 事件通道：订阅后立刻收到 snapshot（走 rpc.listen，不是 notification）
   const frames: ConversationFrame[] = [];
-  const subscription = agentService.onDynamicSessionEvent({ sessionId: session.id })(
-    (frame) => frames.push(frame),
-  );
+  const subscription = agentService.onDynamicSessionEvent({
+    sessionId: session.id,
+  })((frame) => frames.push(frame));
   cleanups.push(subscription);
 
   await waitFor(() => frames.length > 0);
@@ -138,9 +153,36 @@ try {
   // 幂等：重复释放不应抛错
   await terminalService.dispose({ terminalId: terminal.terminalId });
 
-  // 10. 项目软删除后不再出现在列表
+  // 10. workflow 服务接线（expert 线）：空状态、参数校验、缺会话拒绝。
+  //     不真正跑 run——子会话 turn 需要已配置模型，属于 workflow-service 测试的范围。
+  assert.equal(
+    await workflowService.status({}),
+    null,
+    "no workflow run initially",
+  );
+  assert.deepEqual(
+    await workflowService.list({}),
+    [],
+    "workflow run list empty",
+  );
+  await assert.rejects(
+    () => (workflowService.start as (input: unknown) => Promise<unknown>)({}),
+    /invalid|Invalid/i,
+    "workflow.start schema must reject empty params",
+  );
+  await assert.rejects(
+    () => workflowService.start({ sessionId: "ses_missing", task: "x" }),
+    /session\.not-found/,
+    "workflow.start requires an existing parent session",
+  );
+
+  // 11. 项目软删除后不再出现在列表
   await projectService.remove({ projectId: project.id });
-  assert.deepEqual(await projectService.list(), [], "soft-deleted project hidden");
+  assert.deepEqual(
+    await projectService.list(),
+    [],
+    "soft-deleted project hidden",
+  );
 
   console.log("HOST_SMOKE_OK");
 } finally {
@@ -151,7 +193,10 @@ try {
   rmSync(dir, { recursive: true, force: true });
 }
 
-async function waitFor(predicate: () => boolean, timeoutMs = 2000): Promise<void> {
+async function waitFor(
+  predicate: () => boolean,
+  timeoutMs = 2000,
+): Promise<void> {
   const started = Date.now();
   while (!predicate()) {
     if (Date.now() - started > timeoutMs) {

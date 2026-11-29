@@ -35,6 +35,8 @@ export interface IWorkflowService {
   }): Promise<WorkflowCommandResult>;
   /** 按 runId（缺省取最近一次 run）读快照与状态。 */
   status(input: { runId?: string }): Promise<WorkflowCommandResult | null>;
+  /** 从 paused/中断快照修复陈旧 active 并续跑（缺省取最近一次 run）。 */
+  resume(input: { runId?: string }): Promise<WorkflowCommandResult>;
   /** 从 paused 快照复位失败节点并续跑（缺省取最近一次 run）。 */
   retry(input: { runId?: string }): Promise<WorkflowCommandResult>;
   /** 取消运行中的 run（缺省取最近一次 run）；幂等，终态原样返回。 */

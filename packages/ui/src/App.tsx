@@ -33,21 +33,32 @@ function AppBootstrap({ client }: { client: VelaClient }) {
 
     // 侧栏列表的实时源：新建 / 自动标题 / 阶段变化 / 归档 / 删除都由 Host 推送，
     // 不再依赖"下一次 loadSessions"才刷新（ZCode 的任务列表同样是推送态）。
-    const sessionChanges = client.services.sessionService
-      .onDynamicSessionChanged({})
-      ((change) => useWorkbench.getState().applySessionChange(change));
+    const sessionChanges =
+      client.services.sessionService.onDynamicSessionChanged({})((change) =>
+        useWorkbench.getState().applySessionChange(change),
+      );
     // 项目 / Provider 同款双通道（ZCode onDidChange + mutation 返回值）：
     // 设置页保存后无需整表重拉，事件按 id 原位替换。
-    const projectChanges = client.services.projectService
-      .onDynamicProjectChanged({})
-      ((change) => useWorkbench.getState().applyProjectChange(change));
-    const providerChanges = client.services.providerService
-      .onDynamicProviderChanged({})
-      ((change) => useWorkbench.getState().applyProviderChange(change));
+    const projectChanges =
+      client.services.projectService.onDynamicProjectChanged({})((change) =>
+        useWorkbench.getState().applyProjectChange(change),
+      );
+    const providerChanges =
+      client.services.providerService.onDynamicProviderChanged({})((change) =>
+        useWorkbench.getState().applyProviderChange(change),
+      );
+    // workflow 进度（expert 线）：事件流是唯一增量通道，胶囊的投影在这里进 store；
+    // 权威快照仍在 Host（ZCode onWorkflowEvent 同职责）。
+    const workflowEvents =
+      client.services.workflowService.onDynamicWorkflowEvent()((event) =>
+        useWorkbench.getState().applyWorkflowEvent(event),
+      );
 
     // 断线感知（ZCode `conversationProjectionStore` 的断线出口）：Host 进程
     // 死亡或传输断开时亮徽标并把活跃会话换到断线面板，而不是静默死掉。
-    const peerClosed = client.onDidClose(() => useWorkbench.getState().peerDisconnected());
+    const peerClosed = client.onDidClose(() =>
+      useWorkbench.getState().peerDisconnected(),
+    );
 
     void (async () => {
       // MessagePort 已建立，Host 连接本身是好的；数据加载失败不应让 header
@@ -73,6 +84,7 @@ function AppBootstrap({ client }: { client: VelaClient }) {
       sessionChanges.dispose();
       projectChanges.dispose();
       providerChanges.dispose();
+      workflowEvents.dispose();
       state.disposeSubscription();
     };
   }, [client]);

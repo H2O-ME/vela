@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ArrowUp,
   FileText,
@@ -13,7 +13,7 @@ import { useVelaStore } from "../store/StoreProvider.js";
 import { selectComposerText } from "../store/selectors.js";
 import { composerScopeKey } from "../lib/composerDrafts.js";
 import { resolveChatPlaceholderKey } from "../lib/chatPlaceholder.js";
-import type { AppSlashCommand } from "../lib/composerSlashCommands.js";
+import { parseAppSlashCommandInput } from "../lib/composerSlashCommands.js";
 import {
   appendPromptHistoryEntry,
   navigatePromptHistory,
@@ -30,6 +30,7 @@ import { ComposerWorkspaceHeader } from "./ComposerWorkspaceHeader.js";
 import { ComposerModelMenu } from "./ComposerModelMenu.js";
 import { ComposerPermissionMenu } from "./ComposerPermissionMenu.js";
 import { useComposerAssist } from "./ComposerAssist.js";
+import { useAppSlashCommands } from "./useAppSlashCommands.js";
 import { useComposerAttachments } from "./useComposerAttachments.js";
 
 /**
@@ -63,7 +64,6 @@ export function Composer({
   const setText = useVelaStore((state) => state.setComposerText);
   const sendMessage = useVelaStore((state) => state.sendMessage);
   const cancelRun = useVelaStore((state) => state.cancelRun);
-  const compactSession = useVelaStore((state) => state.compactSession);
   // 控制面是唯一权威：`canStop` 来自会话快照/状态补丁，不靠字符串比较猜测。
   const canStop = useVelaStore((state) => state.control.canStop);
   // Host 权威输入路由：运行中提交 = 入队（ZCode `inputRouting.mode`）。
@@ -91,7 +91,6 @@ export function Composer({
     }
     return null;
   });
-  const startNewTask = useVelaStore((state) => state.startNewTask);
   // @ 文件引用的索引根：活动项目的 rootPath（草稿态也有项目）。
   const activeRootPath = useVelaStore(
     (state) =>
@@ -136,44 +135,9 @@ export function Composer({
   // 队列面板是 bottomDock 的兄弟节点，不受影响——"阻塞交互只隐藏编辑器、队列仍可管理"。
   const blockedByInteraction = awaitingApproval;
 
-  // App 层斜杠命令（ZCode `AppSlashCommand` 同构）：只挂 Vela 真实存在的动作。
-  // ZCode 的 `/reload`（重启任务）与 `/side`（辅助对话）在 Vela 没有对应能力，
-  // `/plan` 依赖计划模式（Vela 只有权限档位），均不放入面板。
-  const slashCommands = useMemo<AppSlashCommand[]>(() => {
-    const commands: AppSlashCommand[] = [
-      {
-        value: "new",
-        label: t("chat.slash.app.new.label"),
-        description: t("chat.slash.app.new.description"),
-        keywords: ["new", "task", "新建", "任务", "新会话"],
-        run: () => {
-          void startNewTask();
-        },
-      },
-    ];
-    if (onOpenSettings) {
-      commands.push({
-        value: "settings",
-        label: t("chat.slash.app.settings.label"),
-        description: t("chat.slash.app.settings.description"),
-        keywords: ["settings", "preferences", "设置", "偏好"],
-        run: () => onOpenSettings(),
-      });
-    }
-    if (sessionId) {
-      commands.push({
-        value: "compact",
-        label: t("chat.slash.app.compact.label"),
-        description: t("chat.slash.app.compact.description"),
-        keywords: ["compact", "compress", "压缩", "上下文"],
-        run: async () => {
-          await compactSession();
-          return true;
-        },
-      });
-    }
-    return commands;
-  }, [compactSession, onOpenSettings, sessionId, startNewTask]);
+  // App 层斜杠命令（ZCode `AppSlashCommand` 同构）：命令表在
+  // useAppSlashCommands.ts（含 `/expert` 的子命令解析），这里只消费。
+  const slashCommands = useAppSlashCommands({ onOpenSettings });
 
   // 添加上上下文 / @ 文件 / / 斜杠命令共用一套建议面板（ZCode PromptActionMenu + MentionPanel）。
   // 「附件」是 + 菜单「添加」分区的动作项：选中后打开文件选择，上传走附件服务。
@@ -243,6 +207,19 @@ export function Composer({
     const attachmentRefs = queueEditing ? [] : attachments.readyRefs();
     if ((value.length === 0 && attachmentRefs.length === 0) || disabled) return;
     if (!queueEditing && attachments.uploading) return;
+    // 带参数的命令（ZCode `/expert [status|resume|stop|<task>]`）在提交路径解析：
+    // `/` 面板只覆盖命令 token，参数是在 token 之后继续输入的；不拦截的话
+    // `/expert 任务` 会被当成普通消息发进对话。
+    if (!queueEditing) {
+      const appCommand = parseAppSlashCommandInput(value, slashCommands);
+      if (appCommand) {
+        assist.close();
+        const consumed = await appCommand.command.run(appCommand.args);
+        // 启动失败时保留草稿，用户可以直接重试；成功（或命令本身无副作用）才清空。
+        if (consumed !== false) setText("");
+        return;
+      }
+    }
     assist.close();
     // 修饰键反转投递（ZCode `followupModeSettings.resolveOppositeFollowupDelivery`）：
     // Vela 是 queue 模式，反向 = startNow 抢占当前轮立即发送（队列保留）。

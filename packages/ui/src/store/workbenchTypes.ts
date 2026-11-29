@@ -17,7 +17,21 @@ import type {
   SessionPermissionMode,
   SessionUsageState,
   TodoItem,
+  WorkflowEvent,
+  WorkflowRunStatus,
 } from "@vela/shared";
+
+/**
+ * workflow run 的进度投影（ZCode 无桌面端 workflow UI 可对齐，
+ * 按事件流最小投影设计；权威状态以 Host 快照为准）。
+ */
+export interface WorkflowRunProgress {
+  kind: string;
+  phase: string | null;
+  runId: string;
+  status: WorkflowRunStatus;
+  task: string;
+}
 
 /** `IAppService.info()` 的投影；`dataDir` 为 null 表示 Host 没有可展示的数据目录。 */
 export interface AppInfo {
@@ -96,6 +110,14 @@ export interface WorkbenchState {
   draftModel: { providerId: string; modelId: string } | null;
   /** 草稿页选中的权限模式；首次发送建会话后由 patch 落库。 */
   draftPermissionMode: SessionPermissionMode | null;
+
+  // workflow（expert 线；进度是事件流投影，权威在 Host 的快照）
+  /** 最近一次 run 的进度投影；null = 无可见 run 或已手动关闭。 */
+  workflowRun: WorkflowRunProgress | null;
+  /** 事件尾（popover 渲染用，最多保留 30 条）。 */
+  workflowEvents: WorkflowEvent[];
+  /** 手动关闭的 runId：其后续事件不再重建胶囊；新 run 会清掉它。 */
+  workflowDismissedRunId: string | null;
 }
 
 export interface WorkbenchActions {
@@ -170,6 +192,19 @@ export interface WorkbenchActions {
     model?: { providerId: string; modelId: string };
     permissionMode?: SessionPermissionMode;
   }): Promise<void>;
+
+  // workflow（expert 线）：所有动作都只是意图，权威快照在 Host 的 NodeWorkflowStore。
+  /** 用当前会话启动一次 expert workflow；无活跃会话或任务为空时返回 false。 */
+  startExpertWorkflow(task: string): Promise<boolean>;
+  /** 读一次快照并投影（`/expert status`；缺省取最近一次 run）。 */
+  refreshWorkflowStatus(runId?: string): Promise<void>;
+  cancelWorkflow(runId?: string): Promise<void>;
+  retryWorkflow(runId?: string): Promise<void>;
+  resumeWorkflow(runId?: string): Promise<void>;
+  /** 手动关闭胶囊；该 run 的后续事件不再重建投影。 */
+  dismissWorkflow(): void;
+  /** 应用服务端推送的 workflow 事件（进度投影的唯一增量通道）。 */
+  applyWorkflowEvent(event: WorkflowEvent): void;
 
   sendMessage(
     text: string,

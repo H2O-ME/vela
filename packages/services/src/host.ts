@@ -436,6 +436,7 @@ export async function createHost(
     .register(IWorkflowService, workflowService, {
       start: { params: schemas.workflowStart },
       status: { params: schemas.workflowRunId },
+      resume: { params: schemas.workflowRunId },
       retry: { params: schemas.workflowRunId },
       cancel: { params: schemas.workflowRunId },
       list: { params: schemas.workflowList },

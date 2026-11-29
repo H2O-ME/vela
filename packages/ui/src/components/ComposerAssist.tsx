@@ -1,7 +1,16 @@
-import { useEffect, useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
+import {
+  useEffect,
+  useMemo,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
 import { FileText, Info, Paperclip, SquareSlash } from "lucide-react";
 import { t } from "../i18n/messages.js";
-import { buildFileMentionSuggestions, filterFileMentionSuggestions } from "../lib/fileMentionSearch.js";
+import {
+  buildFileMentionSuggestions,
+  filterFileMentionSuggestions,
+} from "../lib/fileMentionSearch.js";
 import {
   buildAppSlashCommandSuggestions,
   normalizeSlashCommandValue,
@@ -85,7 +94,10 @@ export function useComposerAssist({
     if (mode === "slash") {
       return filterPromptInputSuggestions(commandSuggestions, query);
     }
-    return filterFileMentionSuggestions(fileSuggestions, mode === "mention" ? query : "");
+    return filterFileMentionSuggestions(
+      fileSuggestions,
+      mode === "mention" ? query : "",
+    );
   }, [commandSuggestions, fileSuggestions, mode, query]);
 
   // 面板里的可选行：`+` 菜单最前面是「附件」动作（ZCode `ChatPromptActionMenu`
@@ -122,7 +134,9 @@ export function useComposerAssist({
   // 查询/来源变化时把选中项定到最佳匹配（ZCode `getBestPromptInputSuggestionIndex` 同款）。
   useEffect(() => {
     if (mode === null) return;
-    setSelectedIndex(getBestPromptInputSuggestionIndex(visibleSuggestions, query));
+    setSelectedIndex(
+      getBestPromptInputSuggestionIndex(visibleSuggestions, query),
+    );
     // visibleSuggestions 由 query 派生；只跟随 query 与 mode 重置，避免文件加载后抢走选中。
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mode, query]);
@@ -188,6 +202,8 @@ export function useComposerAssist({
 
   function runSlashCommand(command: AppSlashCommand): void {
     const element = textareaRef.current;
+    // 参数 = 去掉命令 token 之后剩下的草稿（ZCode `/expert <task>` 的提交形态）。
+    let args = "";
     if (element) {
       const value = element.value;
       const start = element.selectionStart;
@@ -195,11 +211,15 @@ export function useComposerAssist({
       const trigger = extractActivePromptInputTrigger(before);
       if (trigger && trigger.trigger === "/") {
         const tokenStart = before.length - trigger.query.length - 1;
-        setText(`${before.slice(0, tokenStart)}${value.slice(element.selectionEnd)}`);
+        const remaining = `${before.slice(0, tokenStart)}${value.slice(element.selectionEnd)}`;
+        setText(remaining);
         restoreCursor(tokenStart);
+        args = remaining.trim();
+      } else {
+        args = value.trim();
       }
     }
-    void command.run();
+    void command.run(args);
   }
 
   function selectOption(index: number): void {
@@ -253,7 +273,9 @@ export function useComposerAssist({
       const delta = event.key === "ArrowDown" ? 1 : -1;
       setSelectedIndex((current) => {
         for (let step = 1; step <= panelOptions.length; step += 1) {
-          const next = (current + delta * step + panelOptions.length) % panelOptions.length;
+          const next =
+            (current + delta * step + panelOptions.length) %
+            panelOptions.length;
           if (!panelOptions[next]) continue;
           return next;
         }
@@ -296,7 +318,9 @@ export function useComposerAssist({
 
   const attachOptions =
     mode === "action" && attachmentAction
-      ? panelOptions.filter((option) => option.action === "attach").map(toSectionOption)
+      ? panelOptions
+          .filter((option) => option.action === "attach")
+          .map(toSectionOption)
       : [];
   const suggestionOptions = panelOptions
     .filter((option) => option.action === "suggestion")
@@ -332,7 +356,9 @@ export function useComposerAssist({
               errorText: fileIndex.error,
               showHeader: false,
             },
-          ].filter((section) => section.options.length > 0 || section.id === "files")
+          ].filter(
+            (section) => section.options.length > 0 || section.id === "files",
+          )
         : [
             {
               id: "files",
@@ -358,7 +384,11 @@ export function useComposerAssist({
         sections={sections}
         selectedIndex={selectedIndex}
         hasActiveQuery={query.trim().length > 0}
-        emptyText={mode === "slash" ? t("chat.slash.emptyResults") : t("chat.mention.files.empty")}
+        emptyText={
+          mode === "slash"
+            ? t("chat.slash.emptyResults")
+            : t("chat.mention.files.empty")
+        }
         onSelect={selectOption}
         footer={
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 text-ui-sm text-[var(--color-foreground-subtle)]">

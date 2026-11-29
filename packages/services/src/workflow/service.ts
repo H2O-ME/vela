@@ -78,6 +78,15 @@ export class WorkflowService implements IWorkflowService {
     };
   }
 
+  async resume(input: { runId?: string }): Promise<WorkflowCommandResult> {
+    const snapshot = await this.resolveSnapshot(input.runId);
+    if (!snapshot) throw new Error("workflow.run-not-found");
+    return await this.runtime.resume({
+      cwd: snapshot.cwd,
+      runId: snapshot.runId,
+    });
+  }
+
   async retry(input: { runId?: string }): Promise<WorkflowCommandResult> {
     const snapshot = await this.resolveSnapshot(input.runId);
     if (!snapshot) throw new Error("workflow.run-not-found");
