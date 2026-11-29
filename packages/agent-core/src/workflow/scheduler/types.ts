@@ -141,6 +141,12 @@ export interface NodeRunStarted {
   snapshot: WorkflowRunSnapshot;
 }
 
+/** 调度器 while 循环内的快照读写口（ZCode types.ts 同名接口）。 */
+export interface WorkflowGraphSchedulerSnapshotAccess {
+  getSnapshot(): WorkflowRunSnapshot;
+  setSnapshot(next: WorkflowRunSnapshot): WorkflowRunSnapshot;
+}
+
 export interface NodeRunOutcome {
   nodeId: string;
   ok: boolean;
