@@ -7,7 +7,13 @@
     "lib": ["ES2023", "DOM"],
     "types": ["node", "electron"]
   },
-  "include": ["src/main/index.ts", "src/main/host-process.ts"],
+  "include": [
+    "src/main/index.ts",
+    "src/main/host-process.ts",
+    "src/main/file-open-guard.ts",
+    "src/main/window-state.ts",
+    "src/main/windows-repaint.ts"
+  ],
   "references": [
     { "path": "../../packages/shared" },
     { "path": "../../packages/rpc" },

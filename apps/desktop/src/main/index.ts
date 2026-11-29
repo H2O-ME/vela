@@ -4,10 +4,23 @@ import {
   dialog,
   ipcMain,
   nativeTheme,
+  screen,
   shell,
 } from "electron";
-import { isAbsolute, join } from "node:path";
+import { isAbsolute, join, normalize } from "node:path";
+import { realpath } from "node:fs/promises";
 import { PlatformChannels } from "@vela/shared/channels";
+import {
+  confirmExecutableOpen,
+  isExecutableFilePath,
+} from "./file-open-guard.js";
+import {
+  attachWindowStatePersistence,
+  readPersistedWindowState,
+  resolveWindowState,
+  writePersistedWindowState,
+} from "./window-state.js";
+import { attachWindowsWindowRepaint } from "./windows-repaint.js";
 
 /**
  * Electron 主进程。
@@ -24,14 +37,24 @@ import { PlatformChannels } from "@vela/shared/channels";
 
 let mainWindow: BrowserWindow | null = null;
 /** 当前窗口的 Host 句柄；renderer reload / macOS 重开窗口时用它重新 attach。 */
-let hostHandle: { attachToWindow(window: BrowserWindow): Promise<void> } | null = null;
+let hostHandle: {
+  attachToWindow(window: BrowserWindow): Promise<void>;
+} | null = null;
 
 const isDev = !app.isPackaged;
 
-function createMainWindow(): BrowserWindow {
+function createMainWindow(
+  persisted: Awaited<ReturnType<typeof readPersistedWindowState>>,
+): BrowserWindow {
+  // 恢复上次窗口状态（照 ZCode desktopWindowSize）：按当前工作区夹取，
+  // 显示器变更（拔显示器/换分辨率）时旧尺寸不会被还原成出屏窗口。
+  const initialSize = resolveWindowState(
+    persisted,
+    screen.getPrimaryDisplay().workAreaSize,
+  );
   const window = new BrowserWindow({
-    width: 1280,
-    height: 820,
+    width: initialSize.width,
+    height: initialSize.height,
     minWidth: 720,
     minHeight: 480,
     show: false,
@@ -54,6 +77,17 @@ function createMainWindow(): BrowserWindow {
   });
 
   window.once("ready-to-show", () => window.show());
+
+  if (initialSize.maximized) window.maximize();
+
+  // 尺寸持久化：防抖 250ms（resize 高频），maximize/unmaximize 立即写。
+  attachWindowStatePersistence(
+    window,
+    (state) => writePersistedWindowState(app.getPath("userData"), state),
+    (error) => console.error("[vela-main] window state save failed", error),
+  );
+  // Windows 遮挡检测的"切回前台停在最后一帧"补丁（照 ZCode attachWindowsWindowRepaint）。
+  attachWindowsWindowRepaint(window);
 
   // 自绘窗控需要知道最大化状态才能切换图标；跟随窗口事件推送。
   const sendWindowState = (): void => {
@@ -139,7 +173,11 @@ if (!app.requestSingleInstanceLock()) {
 
   app.whenReady().then(async () => {
     registerPlatformHandlers();
-    mainWindow = createMainWindow();
+    // 窗口状态在创建前读取：恢复必须发生在 new BrowserWindow 之前。
+    const persistedWindowState = await readPersistedWindowState(
+      app.getPath("userData"),
+    );
+    mainWindow = createMainWindow(persistedWindowState);
 
     // Host 在窗口创建后启动：它需要把 MessagePort 投递进已存在的 webContents。
     //
@@ -165,7 +203,7 @@ if (!app.requestSingleInstanceLock()) {
 
     app.on("activate", () => {
       if (BrowserWindow.getAllWindows().length === 0)
-        mainWindow = createMainWindow();
+        mainWindow = createMainWindow(persistedWindowState);
     });
   });
 
@@ -219,8 +257,27 @@ function registerPlatformHandlers(): void {
   );
 
   ipcMain.handle(PlatformChannels.OpenPath, async (_event, target: unknown) => {
-    if (typeof target !== "string" || !isAbsolute(target)) return;
-    await shell.openPath(target);
+    if (
+      typeof target !== "string" ||
+      !isAbsolute(target) ||
+      // 空字节可以截断系统调用的路径解析，任何入口都不接受。
+      target.includes("\0")
+    )
+      return;
+    // 照 ZCode openPathInDefaultApp：规范化 + realpath 后，命中本平台
+    // 可执行类后缀的文件先弹确认框（shell.openPath 会直接执行它们）。
+    let normalized = normalize(target);
+    try {
+      normalized = await realpath(normalized);
+    } catch {
+      // 路径不存在时仍按规范化后的原路径交给系统，让系统返回具体错误。
+    }
+    if (
+      (await isExecutableFilePath(normalized)) &&
+      !(await confirmExecutableOpen(normalized))
+    )
+      return;
+    await shell.openPath(normalized);
   });
 
   ipcMain.handle(PlatformChannels.WindowGetState, (event) => ({
