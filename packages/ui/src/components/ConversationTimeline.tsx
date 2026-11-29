@@ -404,10 +404,6 @@ const TurnSection = memo(
           <ConversationRowView key={row.rowId} row={row} />
         ))}
 
-        {markerRows.map((row) => (
-          <ConversationRowView key={row.rowId} row={row} />
-        ))}
-
         {workRows.length > 0 || header || showIndicator ? (
           <div className="group/assistant-turn flex w-full flex-col">
             {showStatus && header ? (
@@ -470,6 +466,14 @@ const TurnSection = memo(
             ) : null}
           </div>
         ) : null}
+
+        {/* 压缩 marker 按行序渲染在轮尾（ZCode `case "timelineMarker"` 同职责：
+          行分发按 rows 顺序，不提升）。运行时把 marker 追加到上一轮末尾
+          （session-compactor「marker 属于上一轮」），提升到用户气泡后会让
+          分隔线插进轮中间，看起来像把上一条消息和它的回答隔开。 */}
+        {markerRows.map((row) => (
+          <ConversationRowView key={row.rowId} row={row} />
+        ))}
       </section>
     );
   },

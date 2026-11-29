@@ -5,7 +5,7 @@ import {
   useState,
   type CSSProperties,
 } from "react";
-import { Brain, Check, ChevronRight, Copy } from "lucide-react";
+import { Archive, Brain, Check, ChevronRight, Copy } from "lucide-react";
 import type { ConversationRowOf } from "@vela/shared";
 import { cn } from "../lib/cn.js";
 import { formatMessageTimeLabel } from "../lib/messageTimeLabel.js";
@@ -332,16 +332,27 @@ export function TimelineMarker({
             : t("chat.contextCompaction.failed");
 
   return (
-    <div className="flex items-center gap-2 py-0.5 text-ui-xs text-[var(--color-foreground-subtlest)]">
-      <span className="h-px flex-1 bg-[var(--color-border)]" />
-      <span
-        className={
-          marker.status === "running" ? "animated-gradient-text" : undefined
-        }
-      >
-        {label}
+    // 视觉照 ZCode MarkerDividerRow：两侧细线（bg-border/50）+ 居中图标与文案，
+    // running 态隐藏图标、文案流光 + font-medium。
+    <div className="flex w-full items-center gap-3 py-2 text-ui-base text-[var(--color-foreground-subtle)]">
+      <span aria-hidden="true" className="h-px min-w-8 flex-1 bg-border/50" />
+      <span className="inline-flex min-w-0 shrink items-center justify-center gap-1.5 text-center leading-5">
+        {marker.status === "running" ? null : (
+          <Archive
+            aria-hidden="true"
+            className="size-3.5 shrink-0 text-[var(--color-foreground-subtle)]"
+          />
+        )}
+        <span
+          className={cn(
+            "min-w-0 break-words",
+            marker.status === "running" && "animated-gradient-text font-medium",
+          )}
+        >
+          {label}
+        </span>
       </span>
-      <span className="h-px flex-1 bg-[var(--color-border)]" />
+      <span aria-hidden="true" className="h-px min-w-8 flex-1 bg-border/50" />
     </div>
   );
 }

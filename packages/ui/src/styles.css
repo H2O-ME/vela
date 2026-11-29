@@ -672,6 +672,14 @@
   border: 0;
   border-radius: 0;
   background: transparent;
+  /* Streamdown 以内联样式给根元素写死 contentVisibility:auto +
+   * containIntrinsicSize:"auto 200px"（为聊天时间线的长列表优化）。
+   * 预览面板是嵌套滚动容器，该优化会误判跳过渲染：内容在可视高度处被
+   * 截断（overflow-hidden 半行裁切）、下方只剩空白，外层滚动条也无从滚动。
+   * 预览是专用只读容器且已有 64k 字符护栏（CODE_HIGHLIGHT_MAX_CHARS），
+   * 恢复确定性整渲染；内联样式必须 !important 才能覆盖。 */
+  content-visibility: visible !important;
+  contain-intrinsic-size: none !important;
 }
 .vela-code-preview [data-streamdown="code-block-header"],
 .vela-code-preview [data-streamdown="code-block-actions"] {
