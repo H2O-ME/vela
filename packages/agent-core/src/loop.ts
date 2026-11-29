@@ -135,6 +135,12 @@ export interface RunTurnInput {
   userContent?: ContentPart[];
   provider: ModelProvider;
   tools: ToolRegistry;
+  /**
+   * 每次模型请求前刷新工具表（ZCode tools/list_changed 的轮内重建）。
+   * 返回的新表同时用于本轮的 schema 下发与工具分派；缺省沿用 `tools`。
+   * 只做廉价的"判定 + 换表"，不要在这里做 IO。
+   */
+  refreshTools?: () => ToolRegistry;
   permissions: PermissionBroker;
   signal: AbortSignal;
   events: AgentLoopEvents;
@@ -182,13 +188,17 @@ export async function runTurn(input: RunTurnInput): Promise<void> {
   // 靠 abort 信号、上下文预算与用户停止收口，而不是固定轮数。
   // 曾经写死 40 轮 —— 那是自造策略，会让合法的长任务在正常执行中被误杀。
   // `maxSteps` 只保留给测试与显式防护使用。
+  // 工具表按模型请求刷新（ZCode tools/list_changed 轮内重建）：MCP 服务器
+  // 在轮内通知工具变化或新连上时，下一次模型请求就能看到新表，而不是等下一轮。
+  let activeTools = input.tools;
   for (let step = 0; ; step += 1) {
     if (input.maxSteps !== undefined && step >= input.maxSteps) {
       throw new AgentStepLimitError(input.maxSteps);
     }
     throwIfAborted(input.signal);
+    activeTools = input.refreshTools?.() ?? activeTools;
 
-    const round = await runModelRound(messages, input);
+    const round = await runModelRound(messages, input, activeTools);
     // 流结束后再查一次 abort：Stop 可能恰好落在最后一个 chunk 与收尾之间，
     // 只看事件循环内的检查会让整轮被标成 completed。
     throwIfAborted(input.signal);
@@ -219,14 +229,16 @@ export async function runTurn(input: RunTurnInput): Promise<void> {
       while (index < calls.length && batch.length < 4) {
         const call = calls[index];
         if (call === undefined) break;
-        if (input.tools.get(call.toolName)?.concurrentSafe !== true) break;
+        if (activeTools.get(call.toolName)?.concurrentSafe !== true) break;
         batch.push(call);
         index += 1;
       }
 
       if (batch.length > 1) {
         const outcomes = await Promise.all(
-          batch.map((call) => executeToolCall(call, input, readFileState)),
+          batch.map((call) =>
+            executeToolCall(call, input, activeTools, readFileState),
+          ),
         );
         for (let offset = 0; offset < batch.length; offset += 1) {
           const call = batch[offset]!;
@@ -244,7 +256,12 @@ export async function runTurn(input: RunTurnInput): Promise<void> {
 
       if (batch.length === 1) {
         const call = batch[0]!;
-        const outcome = await executeToolCall(call, input, readFileState);
+        const outcome = await executeToolCall(
+          call,
+          input,
+          activeTools,
+          readFileState,
+        );
         messages.push({
           role: "tool",
           content: encodeOutcome(outcome),
@@ -257,7 +274,12 @@ export async function runTurn(input: RunTurnInput): Promise<void> {
 
       const call = calls[index]!;
       index += 1;
-      const outcome = await executeToolCall(call, input, readFileState);
+      const outcome = await executeToolCall(
+        call,
+        input,
+        activeTools,
+        readFileState,
+      );
       messages.push({
         role: "tool",
         content: encodeOutcome(outcome),
@@ -284,6 +306,7 @@ export async function runTurn(input: RunTurnInput): Promise<void> {
 async function executeToolCall(
   call: ToolCallPart,
   input: RunTurnInput,
+  tools: ToolRegistry,
   readFileState: ReadFileStateMap,
 ): Promise<ToolOutcome> {
   const startedAt = nowMs();
@@ -301,7 +324,7 @@ async function executeToolCall(
       sessionId: input.sessionId,
       turnId: input.turnId,
       rootPath: input.rootPath,
-      tools: input.tools,
+      tools,
       permissions: input.permissions,
       signal: input.signal,
       readFileState,
@@ -383,6 +406,7 @@ interface ModelRound {
 async function runModelRound(
   messages: ChatMessage[],
   input: RunTurnInput,
+  tools: ToolRegistry,
 ): Promise<ModelRound> {
   const assistantText: string[] = [];
   const toolCalls = new Map<string, ToolCallPart>();
@@ -396,7 +420,7 @@ async function runModelRound(
 
   const stream = input.provider.streamChat({
     messages,
-    tools: input.tools.schemas(),
+    tools: tools.schemas(),
     systemPrompt: input.systemPrompt,
     signal: input.signal,
   });

@@ -15,9 +15,6 @@ import type {
 import { createId, nowMs } from "@vela/shared";
 import {
   PolicyPermissionBroker,
-  ToolRegistry,
-  defaultTools,
-  registerMcpTools,
   runTurn,
   type ModelProvider,
   type ReadFileStateMap,
@@ -46,6 +43,10 @@ import {
 } from "./session-turn-input.js";
 import { TurnProjection } from "./session-turn-projection.js";
 import { finalizeTurnRow } from "./session-turn-finalize.js";
+import {
+  buildToolRegistry,
+  createToolTableRefresher,
+} from "./session-tool-table.js";
 import type { AttachmentContentReader } from "./attachment-store.js";
 
 /**
@@ -337,6 +338,10 @@ export class SessionRuntime {
         meta = { title: nextTitle, titleSource: "generated" };
       }
 
+      // 工具表在本轮按模型请求刷新：MCP tools/list_changed 轮内生效
+      // （组装与刷新逻辑在 session-tool-table.ts，不含 IO）。
+      const toolTable = createToolTableRefresher(this.deps.mcp);
+
       await runTurn({
         sessionId,
         turnId,
@@ -346,7 +351,8 @@ export class SessionRuntime {
         userInput: text,
         ...(typeof userContent === "string" ? {} : { userContent }),
         provider,
-        tools: this.buildToolRegistry(),
+        tools: toolTable ? toolTable.tools : buildToolRegistry(this.deps.mcp),
+        ...(toolTable ? { refreshTools: toolTable.refreshTools } : {}),
         permissions: this.permissionBroker,
         readFileState: this.readStateFor(sessionId),
         recordFileChange: (change) => fileChangeTracker.record(change),
@@ -553,15 +559,6 @@ export class SessionRuntime {
     this.compactor.clear();
     this.queue.clear();
     this.state.clear();
-  }
-
-  /** 组装本轮工具表：内置 + MCP；重名注册期抛错（配置错误应显式失败）。 */
-  private buildToolRegistry(): ToolRegistry {
-    const registry = new ToolRegistry(defaultTools);
-    if (this.deps.mcp) {
-      registerMcpTools(registry, this.deps.mcp, this.deps.mcp.listTools());
-    }
-    return registry;
   }
 
   private readStateFor(sessionId: string): ReadFileStateMap {

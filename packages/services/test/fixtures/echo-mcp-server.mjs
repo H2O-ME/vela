@@ -32,10 +32,27 @@ const tools = [
   },
   {
     name: "env",
-    description: "Return whether VELA_TEST_SECRET is visible to the child process",
+    description:
+      "Return whether VELA_TEST_SECRET is visible to the child process",
+    inputSchema: { type: "object", properties: {} },
+  },
+  {
+    name: "refresh",
+    description: "Register the extra tool and broadcast tools/list_changed",
     inputSchema: { type: "object", properties: {} },
   },
 ];
+
+/** refresh 调用后注册新工具并广播 list_changed，供客户端刷新测试使用。 */
+function registerExtraTool() {
+  if (tools.some((tool) => tool.name === "extra")) return;
+  tools.push({
+    name: "extra",
+    description: "Appears after the refresh tool is called",
+    inputSchema: { type: "object", properties: {} },
+  });
+  send({ jsonrpc: "2.0", method: "notifications/tools/list_changed" });
+}
 
 function send(message) {
   process.stdout.write(JSON.stringify(message) + "\n");
@@ -61,7 +78,7 @@ rl.on("line", (line) => {
       id: message.id,
       result: {
         protocolVersion: message.params?.protocolVersion ?? PROTOCOL_VERSION,
-        capabilities: { tools: {} },
+        capabilities: { tools: { listChanged: true } },
         serverInfo: { name: "vela-echo-server", version: "0.0.1" },
       },
     });
@@ -103,10 +120,24 @@ rl.on("line", (line) => {
           content: [
             {
               type: "text",
-              text: process.env.VELA_TEST_SECRET === undefined ? "absent" : "leaked",
+              text:
+                process.env.VELA_TEST_SECRET === undefined
+                  ? "absent"
+                  : "leaked",
             },
           ],
         },
+      });
+      return;
+    }
+
+    if (name === "refresh") {
+      // 先广播通知再应答：通知是单行的无 id 消息，客户端按行解析互不干扰。
+      registerExtraTool();
+      send({
+        jsonrpc: "2.0",
+        id: message.id,
+        result: { content: [{ type: "text", text: "registered" }] },
       });
       return;
     }
@@ -123,7 +154,10 @@ rl.on("line", (line) => {
     send({
       jsonrpc: "2.0",
       id: message.id,
-      error: { code: -32601, message: "Method not found: " + String(message.method) },
+      error: {
+        code: -32601,
+        message: "Method not found: " + String(message.method),
+      },
     });
   }
 });

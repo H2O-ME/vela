@@ -790,3 +790,93 @@ test("连续只读工具并行执行，写工具保持串行", async () => {
   assert.equal(events.rows.get("a")?.status, "success");
   assert.equal(events.rows.get("b")?.status, "success");
 });
+
+test("refreshTools swaps the tool table before each model request", async () => {
+  const root = workspace("tool-refresh");
+  writeFileSync(join(root, "a.txt"), "alpha\n", "utf8");
+
+  // MCP tools/list_changed 轮内重建的最小等价物：第 2 次模型请求起，
+  // 工具表多出一个 extra_tool（ZCode 的 toolsVersion → runtime 重注册同语义）。
+  // 关键断言有两个：schema 下发要在下一次请求就带上新工具，分派也要用新表；
+  // 只断言前者会让"模型点名了新工具却报 unknown tool"漏测。
+  const extraTool: AgentTool = {
+    name: "extra_tool",
+    description: "Only visible after the tool table refreshes",
+    inputSchema: { type: "object", properties: {} },
+    sideEffect: "none",
+    concurrentSafe: true,
+    needsApproval: false,
+    async invoke() {
+      return { text: "extra ran" };
+    },
+  };
+  let refreshCount = 0;
+  const refreshTools = () => {
+    refreshCount += 1;
+    return refreshCount >= 2
+      ? new ToolRegistry([...builtinTools, extraTool])
+      : new ToolRegistry(builtinTools);
+  };
+
+  const provider = scriptedProvider([
+    // 第 1 轮：模型用基础表里的 Read 读文件。
+    [
+      { type: "toolCall.start", toolCallId: "call_base", toolName: "Read" },
+      {
+        type: "toolCall.delta",
+        toolCallId: "call_base",
+        inputTextDelta: '{"file_path":"a.txt"}',
+      },
+      { type: "toolCall.end", toolCallId: "call_base" },
+      { type: "finish", reason: "toolUse" },
+    ],
+    // 第 2 轮：模型点名"新出现"的 extra_tool —— 只有刷新后的表才能分派它。
+    [
+      {
+        type: "toolCall.start",
+        toolCallId: "call_extra",
+        toolName: "extra_tool",
+      },
+      { type: "toolCall.input", toolCallId: "call_extra", input: {} },
+      { type: "finish", reason: "toolUse" },
+    ],
+    [
+      { type: "text.delta", text: "done" },
+      { type: "finish", reason: "stop" },
+    ],
+  ]);
+
+  const events = createEvents();
+  await runTurn({
+    sessionId: "ses_test",
+    turnId: "turn_refresh",
+    rootPath: root,
+    systemPrompt: "test",
+    history: [],
+    userInput: "use tools",
+    provider,
+    tools: new ToolRegistry(builtinTools),
+    refreshTools,
+    permissions: allowAll,
+    signal: new AbortController().signal,
+    events,
+  });
+
+  // 每次模型请求前都要刷一次表（含最后一轮纯文本收尾），不是只刷一次。
+  assert.equal(refreshCount, 3);
+
+  // 第 1 次请求还没看到新工具；第 2 次请求的 schema 里必须已经带上。
+  assert.equal(
+    provider.calls[0]?.tools.some((tool) => tool.name === "extra_tool"),
+    false,
+  );
+  assert.equal(
+    provider.calls[1]?.tools.some((tool) => tool.name === "extra_tool"),
+    true,
+  );
+
+  // 基础表工具照常执行；新表工具也能分派成功。
+  assert.equal(events.rows.get("call_base")?.status, "success");
+  assert.equal(events.rows.get("call_extra")?.status, "success");
+  assert.equal(events.rows.get("call_extra")?.output, "extra ran");
+});

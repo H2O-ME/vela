@@ -16,7 +16,9 @@ import { McpAdapter } from "../src/mcp-adapter.js";
  * `normalizeToolDescriptor`，stdio 通了就证明归一化正确。
  */
 
-const fixture = fileURLToPath(new URL("./fixtures/echo-mcp-server.mjs", import.meta.url));
+const fixture = fileURLToPath(
+  new URL("./fixtures/echo-mcp-server.mjs", import.meta.url),
+);
 
 function createAdapter(): McpAdapter {
   return new McpAdapter({
@@ -33,13 +35,15 @@ test("connects over stdio, lists tools, and calls them", async () => {
       args: [fixture],
     });
     assert.equal(status.kind, "connected");
-    assert.equal(status.toolCount, 3);
+    assert.equal(status.toolCount, 4);
 
     const tools = adapter.listTools();
-    assert.deepEqual(
-      tools.map((tool) => tool.name).sort(),
-      ["mcp__echo__echo", "mcp__echo__env", "mcp__echo__fail"],
-    );
+    assert.deepEqual(tools.map((tool) => tool.name).sort(), [
+      "mcp__echo__echo",
+      "mcp__echo__env",
+      "mcp__echo__fail",
+      "mcp__echo__refresh",
+    ]);
     const echo = tools.find((tool) => tool.toolName === "echo");
     // 注解只影响风险分级，不影响授权；这里先确认归一化保留了它。
     assert.equal(echo?.annotations?.readOnlyHint, true);
@@ -92,7 +96,7 @@ test("reconnecting with a removed config drops the server and its tools", async 
       command: process.execPath,
       args: [fixture],
     });
-    assert.equal(adapter.listTools().length, 3);
+    assert.equal(adapter.listTools().length, 4);
 
     const snapshot = await adapter.connectConfiguredServers({});
     assert.deepEqual(snapshot.statuses, {});
@@ -113,6 +117,49 @@ test("ping detects a live connection", async () => {
       args: [fixture],
     });
     assert.equal(await adapter.pingServer("echo"), true);
+  } finally {
+    await adapter.close();
+  }
+});
+
+test("tools/list_changed updates the snapshot and bumps the revision", async () => {
+  const adapter = createAdapter();
+  try {
+    await adapter.connectServer("echo", {
+      type: "stdio",
+      command: process.execPath,
+      args: [fixture],
+    });
+    const initialRevision = adapter.toolListRevision();
+    assert.ok(initialRevision > 0, "连接成功即递增 revision");
+
+    // refresh 工具在服务器侧注册 extra 并广播 notifications/tools/list_changed。
+    await adapter.callTool({
+      serverName: "echo",
+      toolName: "refresh",
+      arguments: {},
+    });
+
+    // SDK 的 autoRefresh + 300ms debounce 异步落快照；轮询等待 revision 变化。
+    const deadline = Date.now() + 5000;
+    let refreshed = false;
+    while (Date.now() < deadline) {
+      if (adapter.toolListRevision() > initialRevision) {
+        refreshed = true;
+        break;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    assert.equal(refreshed, true, "list_changed 后 revision 必须递增");
+
+    const names = adapter
+      .listTools()
+      .map((tool) => tool.name)
+      .sort();
+    assert.ok(
+      names.includes("mcp__echo__extra"),
+      "快照替换后 listTools 必须包含新工具",
+    );
   } finally {
     await adapter.close();
   }

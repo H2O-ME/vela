@@ -2,6 +2,7 @@ import {
   Client,
   SSEClientTransport,
   StreamableHTTPClientTransport,
+  type Tool as McpSdkTool,
   type Transport as McpSdkTransport,
 } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
@@ -65,8 +66,6 @@ interface McpServerRecord {
   /** 进行中的连接任务；并发 connect 复用同一个，避免拉起两个子进程。 */
   connecting?: Promise<McpServerStatus>;
   abort?: AbortController;
-  /** 收到 tools/list_changed 后置位，下次取工具时重拉。 */
-  toolsStale?: boolean;
 }
 
 export interface McpAdapterOptions {
@@ -77,8 +76,13 @@ export interface McpAdapterOptions {
    * 让任意 MCP 服务器都能读到等于绕过权限系统（与 bash 工具同一条边界）。
    */
   env: NodeJS.ProcessEnv;
-  /** 注入点，便于测试；默认指向 SDK 的 Client。 */
-  createClient?: () => Client;
+  /**
+   * 注入点，便于测试；默认指向 SDK 的 Client（带 tools listChanged 订阅：
+   * 服务器通知工具变化时 SDK 自动重拉列表并回调，适配器据此替换快照）。
+   */
+  createClient?: (options: {
+    onToolsChanged: (tools: readonly McpSdkTool[]) => void;
+  }) => Client;
   logger?: {
     info(message: string, data?: Record<string, unknown>): void;
     warn(message: string, data?: Record<string, unknown>): void;
@@ -88,7 +92,9 @@ export interface McpAdapterOptions {
 export class McpAdapter implements McpPort {
   private readonly records = new Map<string, McpServerRecord>();
   private readonly env: NodeJS.ProcessEnv;
-  private readonly createClient: () => Client;
+  private readonly createClient: (options: {
+    onToolsChanged: (tools: readonly McpSdkTool[]) => void;
+  }) => Client;
   private readonly logger: McpAdapterOptions["logger"];
   /**
    * tools/list_changed 的累计次数。
@@ -100,7 +106,24 @@ export class McpAdapter implements McpPort {
 
   constructor(options: McpAdapterOptions) {
     this.env = options.env;
-    this.createClient = options.createClient ?? (() => new Client({ name: CLIENT_NAME, version: CLIENT_VERSION }));
+    // tools listChanged（ZCode `MCP_NOTIFICATION_TOOLS_LIST_CHANGED` 的同职责）：
+    // 服务器通知后 SDK 自动重拉并回调；autoRefresh 默认开，error 时保留旧表。
+    this.createClient =
+      options.createClient ??
+      (({ onToolsChanged }) =>
+        new Client(
+          { name: CLIENT_NAME, version: CLIENT_VERSION },
+          {
+            listChanged: {
+              tools: {
+                onChanged: (error, tools) => {
+                  if (error) return;
+                  onToolsChanged(tools ?? []);
+                },
+              },
+            },
+          },
+        ));
     this.logger = options.logger;
   }
 
@@ -148,7 +171,11 @@ export class McpAdapter implements McpPort {
     const existing = this.records.get(name);
     // 已经连上且配置没变：直接复用。配置变了必须重连，否则用户改了 command
     // 却继续用旧进程，属最难排查的一类问题。
-    if (existing?.client && existing.status.kind === "connected" && sameConfig(existing.config, config)) {
+    if (
+      existing?.client &&
+      existing.status.kind === "connected" &&
+      sameConfig(existing.config, config)
+    ) {
       return existing.status;
     }
     if (existing?.connecting) return existing.connecting;
@@ -158,7 +185,10 @@ export class McpAdapter implements McpPort {
     const abort = new AbortController();
     if (options.signal) {
       if (options.signal.aborted) abort.abort();
-      else options.signal.addEventListener("abort", () => abort.abort(), { once: true });
+      else
+        options.signal.addEventListener("abort", () => abort.abort(), {
+          once: true,
+        });
     }
 
     const record: McpServerRecord = {
@@ -170,7 +200,11 @@ export class McpAdapter implements McpPort {
     };
     this.records.set(name, record);
 
-    const connecting = this.openConnection(name, record, options.workingDirectory).finally(() => {
+    const connecting = this.openConnection(
+      name,
+      record,
+      options.workingDirectory,
+    ).finally(() => {
       record.connecting = undefined;
     });
     record.connecting = connecting;
@@ -182,7 +216,12 @@ export class McpAdapter implements McpPort {
     if (!record) return undefined;
     await this.closeRecord(name);
     const status: McpServerStatus = { kind: "disconnected", toolCount: 0 };
-    this.records.set(name, { serverName: name, config: record.config, status, tools: [] });
+    this.records.set(name, {
+      serverName: name,
+      config: record.config,
+      status,
+      tools: [],
+    });
     return status;
   }
 
@@ -193,7 +232,10 @@ export class McpAdapter implements McpPort {
    * 不会派发 close 事件，`status()` 会长期停在 connected，直到下一次
    * 调用才突兀地失败。ping 是唯一能提前暴露"无声死亡"的手段。
    */
-  async pingServer(name: string, options: { timeoutMs?: number } = {}): Promise<boolean> {
+  async pingServer(
+    name: string,
+    options: { timeoutMs?: number } = {},
+  ): Promise<boolean> {
     const record = this.records.get(name);
     if (!record?.client || record.status.kind !== "connected") return false;
     try {
@@ -221,7 +263,6 @@ export class McpAdapter implements McpPort {
   }
 
   listTools(): McpToolDescriptor[] {
-    this.refreshStaleServers();
     return this.collectToolsFromRecords();
   }
 
@@ -233,23 +274,39 @@ export class McpAdapter implements McpPort {
     request: McpCallToolRequest,
     options: McpCallToolOptions = {},
   ): Promise<McpToolCallResult> {
-    const record = await this.resolveConnectedRecord(request.serverName, options.signal);
+    const record = await this.resolveConnectedRecord(
+      request.serverName,
+      options.signal,
+    );
     const client = record.client;
     if (!client) throw new Error("mcp.not-connected");
 
-    const timeoutMs = options.timeoutMs ?? record.config.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+    const timeoutMs =
+      options.timeoutMs ?? record.config.timeoutMs ?? DEFAULT_TIMEOUT_MS;
 
     try {
       const result = await withTimeout(
         client.callTool(
-          { name: request.toolName, arguments: asArgumentsObject(request.arguments) },
+          {
+            name: request.toolName,
+            arguments: asArgumentsObject(request.arguments),
+          },
           {
             signal: options.signal,
             onprogress: (progress) => {
               options.onProgress?.({
-                progress: typeof progress.progress === "number" ? progress.progress : undefined,
-                total: typeof progress.total === "number" ? progress.total : undefined,
-                message: typeof progress.message === "string" ? progress.message : undefined,
+                progress:
+                  typeof progress.progress === "number"
+                    ? progress.progress
+                    : undefined,
+                total:
+                  typeof progress.total === "number"
+                    ? progress.total
+                    : undefined,
+                message:
+                  typeof progress.message === "string"
+                    ? progress.message
+                    : undefined,
               });
             },
           },
@@ -271,7 +328,9 @@ export class McpAdapter implements McpPort {
   }
 
   async close(): Promise<void> {
-    await Promise.all([...this.records.keys()].map((name) => this.closeRecord(name)));
+    await Promise.all(
+      [...this.records.keys()].map((name) => this.closeRecord(name)),
+    );
     this.records.clear();
   }
 
@@ -292,7 +351,23 @@ export class McpAdapter implements McpPort {
       return this.fail(name, record, error, "spawn_failed");
     }
 
-    const client = this.createClient();
+    const client = this.createClient({
+      onToolsChanged: (changed) => {
+        const current = this.records.get(name);
+        if (!current || current.client !== client) return;
+        current.tools = changed.map((tool) =>
+          normalizeToolDescriptor(name, tool, config.timeoutMs),
+        );
+        current.status = { kind: "connected", toolCount: current.tools.length };
+        // 只有真的拿到新列表才递增：运行时看到 revision 变化时，
+        // 新工具表保证已经落进快照（ZCode toolsVersion 同语义）。
+        this.bumpToolListRevision();
+        this.logger?.info("mcp tool list changed", {
+          server: name,
+          tools: current.tools.length,
+        });
+      },
+    });
     record.client = client;
     record.transport = transport;
 
@@ -321,7 +396,9 @@ export class McpAdapter implements McpPort {
         `MCP server ${name} tool listing timed out after ${timeoutMs}ms`,
         record.abort?.signal,
       );
-      tools = listed.tools.map((tool) => normalizeToolDescriptor(name, tool, config.timeoutMs));
+      tools = listed.tools.map((tool) =>
+        normalizeToolDescriptor(name, tool, config.timeoutMs),
+      );
     } catch (error) {
       await this.closeRecord(name);
       return this.fail(name, record, error, "tool_list_failed");
@@ -345,12 +422,27 @@ export class McpAdapter implements McpPort {
 
     record.status = { kind: "connected", toolCount: tools.length };
     record.tools = tools;
-    record.toolsStale = false;
-    this.logger?.info("mcp server connected", { server: name, tools: tools.length });
+    this.bumpToolListRevision();
+
+    // tools/list_changed 到达时 SDK 已重拉好新列表，这里只负责替换快照并
+    // 递增 revision（运行时按它判定是否在轮内重建工具表）。按 client 身份
+    // 核对来源：被替换的旧连接迟到的通知不能给同名新连接改表。
+    this.logger?.info("mcp server connected", {
+      server: name,
+      tools: tools.length,
+    });
     return record.status;
   }
 
-  private createTransport(config: McpServerConfig, workingDirectory?: string): McpSdkTransport {
+  /** 工具表实际发生变化（首次列表 / 刷新成功）后递增；运行时据此重建工具表。 */
+  private bumpToolListRevision(): void {
+    this.listRevision += 1;
+  }
+
+  private createTransport(
+    config: McpServerConfig,
+    workingDirectory?: string,
+  ): McpSdkTransport {
     if (config.type === "stdio") {
       return new StdioClientTransport({
         command: config.command,
@@ -392,24 +484,6 @@ export class McpAdapter implements McpPort {
     return this.records.get(serverName) ?? record;
   }
 
-  private refreshStaleServers(): void {
-    for (const record of this.records.values()) {
-      if (!record.toolsStale || !record.client) continue;
-      record.toolsStale = false;
-      void record.client
-        .listTools()
-        .then((listed) => {
-          record.tools = listed.tools.map((tool) =>
-            normalizeToolDescriptor(record.serverName, tool, record.config.timeoutMs),
-          );
-          record.status = { kind: "connected", toolCount: record.tools.length };
-        })
-        .catch(() => {
-          // 重拉失败不回滚已有工具：它们仍然可用，等下次 list_changed 再试。
-        });
-    }
-  }
-
   private collectTools(): McpToolDescriptor[] {
     return this.collectToolsFromRecords();
   }
@@ -430,7 +504,12 @@ export class McpAdapter implements McpPort {
     failureKind: McpServerFailureKind,
   ): McpServerStatus {
     const message = error instanceof Error ? error.message : String(error);
-    record.status = { kind: "failed", toolCount: 0, error: message, failureKind };
+    record.status = {
+      kind: "failed",
+      toolCount: 0,
+      error: message,
+      failureKind,
+    };
     record.tools = [];
     this.logger?.warn("mcp server connection failed", {
       server: name,
