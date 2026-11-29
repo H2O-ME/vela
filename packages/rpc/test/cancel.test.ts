@@ -59,6 +59,7 @@ test("rpc.cancel rejects the caller and aborts the server handler", { timeout: 5
     },
     listen: () => Event.None,
   });
+  server.ready();
 
   const cts = new CancellationTokenSource();
   try {
@@ -93,6 +94,7 @@ test("a call that has already completed is unaffected by later cancellation", { 
     call: <T>(): Promise<T> => Promise.resolve("ok" as T),
     listen: () => Event.None,
   });
+  server.ready();
 
   const cts = new CancellationTokenSource();
   try {
@@ -125,6 +127,7 @@ test("an already-cancelled token never sends the request", { timeout: 5000 }, as
     },
     listen: () => Event.None,
   });
+  server.ready();
 
   const cts = new CancellationTokenSource();
   cts.cancel();

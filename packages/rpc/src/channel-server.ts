@@ -70,6 +70,15 @@ export class ChannelServer<TContext = string> implements IChannelServer<TContext
     setTimeout(() => this.flushDeferred(channelName), 0);
   }
 
+  /**
+   * 服务注册完成（ZCode `ResponseType.Initialize` / `deferInit+ready()`）。
+   * Host 在 `exposeOnChannelServer` 全部完成后调用；此后客户端的
+   * call/listen 才会真正发出（此前一直在客户端排队）。
+   */
+  ready(): void {
+    this.peer.notify(RpcVerbs.Ready);
+  }
+
   has(channelName: string): boolean {
     return this.channels.has(channelName);
   }

@@ -224,7 +224,7 @@ export class RpcPeer {
       this.pending.delete(key);
       clearTimeout(pending.timer);
       if ("error" in message) {
-        pending.reject(new RpcError(message.error.code, message.error.message, message.error.data));
+        pending.reject(rebuildRemoteError(message.error));
       } else {
         pending.resolve(message.result);
       }
@@ -364,6 +364,37 @@ const ERROR_PASSTHROUGH_KEYS = [
   "retryable",
   "profileId",
 ] as const;
+
+/**
+ * 客户端侧错误重建（照 ZCode `channelClient.ts` 的 PromiseError 处理）：
+ * - `data.name` / `data.stack` 还原为 Error 的 name 与 stack；
+ * - passthrough 键**平铺**到 error 实例上（`error.retryable`、`error.retryAfterMs`
+ *   可直接读），否则调用方必须知道字段埋在 `error.data` 里才能用。
+ * data 原样保留，便于调试时看全量载荷。
+ */
+function rebuildRemoteError(error: JsonRpcErrorObject): RpcError {
+  const data =
+    typeof error.data === "object" && error.data !== null
+      ? (error.data as Record<string, unknown>)
+      : undefined;
+  const rpcError = new RpcError(error.code, error.message, error.data);
+  if (data === undefined) return rpcError;
+
+  if (typeof data.name === "string" && data.name.length > 0) {
+    (rpcError as unknown as { name: string }).name = data.name;
+  }
+  if (Array.isArray(data.stack)) {
+    const stack = data.stack.filter((line): line is string => typeof line === "string");
+    if (stack.length > 0) rpcError.stack = stack.join("\n");
+  }
+  for (const key of ERROR_PASSTHROUGH_KEYS) {
+    const value = data[key];
+    if (value !== undefined) {
+      (rpcError as unknown as Record<string, unknown>)[key] = value;
+    }
+  }
+  return rpcError;
+}
 
 export function toErrorObject(error: unknown): JsonRpcErrorObject {
   if (error instanceof RpcError) return error.toObject();

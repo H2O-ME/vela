@@ -23,6 +23,8 @@ import { PlatformChannels } from "@vela/shared/channels";
  */
 
 let mainWindow: BrowserWindow | null = null;
+/** 当前窗口的 Host 句柄；renderer reload / macOS 重开窗口时用它重新 attach。 */
+let hostHandle: { attachToWindow(window: BrowserWindow): Promise<void> } | null = null;
 
 const isDev = !app.isPackaged;
 
@@ -85,6 +87,17 @@ function createMainWindow(): BrowserWindow {
     void window.loadFile(join(__dirname, "../renderer/index.html"));
   }
 
+  // renderer reload / macOS 重开窗口：Host 仍在运行，重新牵一条 MessagePort。
+  // 首次加载时 Host 尚未启动（hostHandle 为空），由 startHostProcess 负责首次投递；
+  // 之后每次 did-finish-load 都复用同一个 Host，运行中的会话不会因为 reload 消失
+  //（ZCode `desktopWindowLifecycle` 的 reattach 分支同语义）。
+  window.webContents.on("did-finish-load", () => {
+    if (!hostHandle || window.isDestroyed()) return;
+    void hostHandle.attachToWindow(window).catch((error: unknown) => {
+      console.error("[vela-main] host reattach failed", error);
+    });
+  });
+
   window.on("closed", () => {
     mainWindow = null;
   });
@@ -135,7 +148,7 @@ if (!app.requestSingleInstanceLock()) {
     // 而真实产物是 out/main/host.js。
     const { startHostProcess } = await import("./host-process.js");
     try {
-      await startHostProcess(mainWindow, {
+      hostHandle = await startHostProcess(mainWindow, {
         hostEntryPath: join(app.getAppPath(), "out", "main", "host.js"),
         userDataDir: app.getPath("userData"),
         version: app.getVersion(),

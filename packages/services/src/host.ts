@@ -80,6 +80,14 @@ export interface VelaHost {
   channelServer: ChannelServer;
   services: IServiceAccessor;
   collection: ServiceCollection;
+  /**
+   * 为新的传输附加一条 RPC 连接（renderer reload / macOS 重开窗口）。
+   *
+   * 服务集合、运行时、数据库只构造一次；每次 attach 新建一条 RpcPeer +
+   * ChannelServer 并复用同一个集合暴露（ZCode `AttachServicePort` 同语义）。
+   * 旧连接的订阅在 peer 关闭时由 ChannelServer 自动释放，不需要在这里手动解绑。
+   */
+  attachTransport(transport: Transport): { peer: RpcPeer; channelServer: ChannelServer };
   dispose(): void;
 }
 
@@ -235,16 +243,34 @@ export async function createHost(
   sessionsRepo.resetInterruptedStatuses();
 
   const hostLogger = createServiceLogger("vela-host");
-  const peer = new RpcPeer(transport, {
-    onError: (error, context) => {
-      // Host 侧错误只出现在主进程日志里；不把堆栈经 RPC 回传 renderer，
-      // 避免泄漏本地路径等内部信息。
-      hostLogger.error("rpc error", {
-        method: context.method ?? "(unknown)",
-        message: error instanceof Error ? error.message : String(error),
-      });
-    },
-  });
+
+  // 一条 RPC 连接 = 一个 RpcPeer + 一个 ChannelServer；服务集合可被多条连接
+  // 复用（renderer reload 时旧连接关闭、新连接 attach，运行中的会话不丢）。
+  const rpcAttachments: Array<{ peer: RpcPeer; channelServer: ChannelServer }> = [];
+  const attachTransport = (nextTransport: Transport) => {
+    const peer = new RpcPeer(nextTransport, {
+      onError: (error, context) => {
+        // Host 侧错误只出现在主进程日志里；不把堆栈经 RPC 回传 renderer，
+        // 避免泄漏本地路径等内部信息。
+        hostLogger.error("rpc error", {
+          method: context.method ?? "(unknown)",
+          message: error instanceof Error ? error.message : String(error),
+        });
+      },
+    });
+    const channelServer = new ChannelServer(peer, "local");
+    collection.exposeOnChannelServer(channelServer);
+    // RPC Initialize 握手（ZCode ResponseType.Initialize）：注册全部频道后才发
+    // `rpc.ready`，客户端的 call/listen 在此之前排队，启动竞态就此消灭。
+    channelServer.ready();
+    const attachment = { peer, channelServer };
+    rpcAttachments.push(attachment);
+    peer.onDidClose(() => {
+      const index = rpcAttachments.indexOf(attachment);
+      if (index >= 0) rpcAttachments.splice(index, 1);
+    });
+    return attachment;
+  };
 
   const filesystem = new FileSystemService();
   const git = new GitService();
@@ -358,8 +384,8 @@ export async function createHost(
       new AppServiceImpl(options.version, options.platform, paths.userDataDir),
     );
 
-  const channelServer = new ChannelServer(peer, "local");
-  collection.exposeOnChannelServer(channelServer);
+  const initial = attachTransport(transport);
+  const { peer, channelServer } = initial;
 
   // 权限提示不再需要 Host 级接线：它是会话状态（`pendingInteractions`），
   // 由 runtime 通过 `state.updated` 推送，重连后也从快照恢复。
@@ -387,12 +413,15 @@ export async function createHost(
     channelServer,
     services,
     collection,
+    attachTransport,
     dispose: () => {
       runtime.dispose();
       terminal.disposeAll();
       void mcp.close();
-      channelServer.dispose();
-      peer.dispose();
+      for (const attachment of rpcAttachments) {
+        attachment.channelServer.dispose();
+        attachment.peer.dispose();
+      }
       database.close();
     },
   };

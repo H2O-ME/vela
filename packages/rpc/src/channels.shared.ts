@@ -55,6 +55,12 @@ export const RpcVerbs = {
   Event: "rpc.event",
   /** 订阅建立失败的推送（通知）。ZCode 用 ResponseType.EventError。 */
   EventError: "rpc.eventError",
+  /**
+   * ZCode ResponseType.Initialize —— 服务端注册完所有频道后的一次性通知。
+   * 客户端在收到它之前把 call/listen 入队（ZCode `whenInitialized` 同语义），
+   * 消灭"请求早于服务注册"的启动竞态。
+   */
+  Ready: "rpc.ready",
 } as const;
 
 export type RpcVerb = (typeof RpcVerbs)[keyof typeof RpcVerbs];

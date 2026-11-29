@@ -25,8 +25,10 @@ process.parentPort.on("message", (event) => {
   }
 
   if (host) {
-    // 重复 attach 会创建两个 RpcPeer 抢同一条通道，表现为响应错配。
-    console.error("[vela-host] host already attached; ignoring duplicate port");
+    // renderer reload / macOS 重开窗口：Host 仍活着，重新 attach 一条新连接。
+    // 旧连接在 peer 关闭时自动释放订阅，运行中的会话与队列不受影响
+    //（ZCode `dom-ready` 的 reattach 分支同语义）。
+    host.attachTransport(createMessagePortTransport(port));
     return;
   }
 

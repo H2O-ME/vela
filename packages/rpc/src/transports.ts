@@ -1,36 +1,56 @@
 import type { Transport } from "./transport.js";
 
-/** 进程内直连传输：零序列化开销，用于测试与同进程装配。 */
+/**
+ * 进程内直连传输：零序列化开销，用于测试与同进程装配。
+ *
+ * 未监听时**缓存消息**而不是丢弃：这与真实 MessagePort 的语义一致——
+ * Host 在 renderer 挂上 onMessage 之前就发出的 `rpc.ready` 会被端口缓存，
+ * renderer 一监听就能收到。若 loopback 直接丢弃，Host 侧 ready 先于客户端
+ * 构造的装配顺序会让 ChannelClient 永远等不到 Initialize。
+ */
 export function createLoopbackPair(): [Transport, Transport] {
-  const handlersA = new Set<(m: unknown) => void>();
-  const handlersB = new Set<(m: unknown) => void>();
+  return createBufferedTransportPair();
+}
 
-  const a: Transport = {
+interface BufferedEndpoint {
+  handlers: Set<(m: unknown) => void>;
+  pending: unknown[];
+}
+
+function createBufferedTransportPair(): [Transport, Transport] {
+  const a: BufferedEndpoint = { handlers: new Set(), pending: [] };
+  const b: BufferedEndpoint = { handlers: new Set(), pending: [] };
+
+  const deliver = (to: BufferedEndpoint, message: unknown): void => {
+    if (to.handlers.size === 0) {
+      to.pending.push(message);
+      return;
+    }
+    for (const handler of [...to.handlers]) handler(structuredClone(message));
+  };
+
+  const flush = (endpoint: BufferedEndpoint): void => {
+    const queued = endpoint.pending;
+    endpoint.pending = [];
+    for (const message of queued) {
+      for (const handler of [...endpoint.handlers]) handler(structuredClone(message));
+    }
+  };
+
+  const makeTransport = (self: BufferedEndpoint, peer: BufferedEndpoint): Transport => ({
     send: (message) => {
       // 异步投递，模拟真实信道的"不同步"特性，避免测试掩盖时序 bug。
-      queueMicrotask(() => {
-        for (const handler of [...handlersB]) handler(structuredClone(message));
-      });
+      queueMicrotask(() => deliver(peer, message));
     },
     onMessage: (handler) => {
-      handlersA.add(handler);
-      return () => handlersA.delete(handler);
+      self.handlers.add(handler);
+      // 先挂 handler 再 flush：保证缓存的 Initialize 不会在监听之前被消费。
+      queueMicrotask(() => flush(self));
+      return () => self.handlers.delete(handler);
     },
-  };
+  });
 
-  const b: Transport = {
-    send: (message) => {
-      queueMicrotask(() => {
-        for (const handler of [...handlersA]) handler(structuredClone(message));
-      });
-    },
-    onMessage: (handler) => {
-      handlersB.add(handler);
-      return () => handlersB.delete(handler);
-    },
-  };
-
-  return [a, b];
+  return [makeTransport(a, b), makeTransport(b, a)];
 }
 
 /**

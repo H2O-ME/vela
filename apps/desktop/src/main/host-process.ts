@@ -21,6 +21,13 @@ import { PlatformChannels } from "@vela/shared/channels";
 
 export interface HostProcessHandle {
   child: Electron.UtilityProcess;
+  /**
+   * 为新加载的 renderer 重新牵一条 MessagePort（Host 仍存活时）。
+   *
+   * renderer reload 会丢掉旧端口，Host 进程本身不该重启——那会杀掉正在跑的
+   * 会话。主进程在 did-finish-load 时调用它，等价于 ZCode 的 reattach 分支。
+   */
+  attachToWindow(window: BrowserWindow): Promise<void>;
   dispose(): void;
 }
 
@@ -98,6 +105,11 @@ export async function startHostProcess(
 
   const handle: HostProcessHandle = {
     child,
+    attachToWindow: async (target) => {
+      const { port1, port2 } = new MessageChannelMain();
+      child.postMessage({ type: "attach-port" }, [port1]);
+      target.webContents.postMessage(SERVICE_PORT_CHANNEL, SERVICE_PORT_CHANNEL, [port2]);
+    },
     dispose: () => {
       try {
         child.kill();

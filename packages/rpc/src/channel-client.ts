@@ -34,11 +34,25 @@ export class ChannelClient implements IChannelClient, IDisposable {
   private readonly subscriptions = new Map<string, Subscription>();
   private readonly unsubscribers: Array<() => void> = [];
   private readonly activeCancellations = new Set<() => void>();
+  /**
+   * Initialize 门（ZCode `whenInitialized`）：服务端 `ready()` 之前，
+   * call/listen 全部入队，收到 `rpc.ready` 后按序回放。
+   * 没有 it 时，客户端先于服务端注册完成的请求会撞"未知频道 1s 超时"。
+   */
+  private ready = false;
+  private readonly queued: Array<() => void> = [];
   private nextSubscriptionId = 1;
   private disposed = false;
 
   constructor(peer: RpcPeer) {
     this.peer = peer;
+
+    this.unsubscribers.push(
+      peer.onNotification(RpcVerbs.Ready, () => {
+        this.ready = true;
+        for (const replay of this.queued.splice(0)) replay();
+      }),
+    );
 
     this.unsubscribers.push(
       peer.onNotification(RpcVerbs.Event, (params) => {
@@ -84,7 +98,11 @@ export class ChannelClient implements IChannelClient, IDisposable {
 
         const request: CallRequest = { channel: channelName, command, arg };
         const signal = cancellationToken ? toAbortSignal(cancellationToken) : undefined;
-        return this.peer.call(RpcVerbs.Call, request, signal) as Promise<TResult>;
+        const call = this.peer.call(RpcVerbs.Call, request, signal) as Promise<TResult>;
+        if (this.ready) return call;
+        return new Promise<TResult>((resolve, reject) => {
+          this.queued.push(() => call.then(resolve, reject));
+        });
       },
 
       listen: <TEvent>(event: string, arg?: unknown): EventType<TEvent> =>
@@ -136,7 +154,7 @@ export class ChannelClient implements IChannelClient, IDisposable {
         });
 
         const request: ListenRequest = { channel: channelName, event, arg, subscriptionId };
-        void this.peer.call(RpcVerbs.Listen, request).catch((error: unknown) => {
+        const listen = this.peer.call(RpcVerbs.Listen, request).catch((error: unknown) => {
           if (!subscriptionId) return;
           this.subscriptions.delete(subscriptionId);
           emitter.dispose();
@@ -144,6 +162,8 @@ export class ChannelClient implements IChannelClient, IDisposable {
           console.error("RPC event subscription failed:", channelName + "." + event, failure);
           notifyError(failure);
         });
+        // 服务端 ready 之前订阅也排队；否则首帧事件可能快于频道注册。
+        if (!this.ready) this.queued.push(() => void listen);
       },
 
       onDidRemoveLastListener: () => {
