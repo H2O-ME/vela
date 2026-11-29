@@ -1,6 +1,7 @@
 import {
   ServiceChannels,
   type FileEntry,
+  type FileImageSlice,
   type FileTextSlice,
   type FileTreeChange,
   type WorkspaceFileList,
@@ -36,6 +37,17 @@ export interface IFileService {
     offset?: number;
     length?: number;
   }): Promise<FileTextSlice>;
+
+  /**
+   * 读取图片预览（base64 + 扩展名推断的 media type，见 `FILE_IMAGE_READ_LIMITS`）。
+   *
+   * media type 由服务端按扩展名推断，调用方不必再传；超过上限时 `dataBase64`
+   * 为空串且 `truncated = true`，与 readTextFile 一样用结果字段降级、不抛错。
+   */
+  readImagePreview(input: {
+    rootPath: string;
+    relativePath: string;
+  }): Promise<FileImageSlice>;
 
   /**
    * 递归列出 workspace 内的全部文件（相对路径，供 composer 的 @ 文件引用）。

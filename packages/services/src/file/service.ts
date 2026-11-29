@@ -2,6 +2,7 @@ import { watch, type FSWatcher } from "node:fs";
 import { sep } from "node:path";
 import type {
   FileEntry,
+  FileImageSlice,
   FileTextSlice,
   FileTreeChange,
   WorkspaceFileList,
@@ -42,6 +43,13 @@ export class FileService implements IFileService {
     length?: number;
   }): Promise<FileTextSlice> {
     return this.files.readTextFile(input);
+  }
+
+  readImagePreview(input: {
+    rootPath: string;
+    relativePath: string;
+  }): Promise<FileImageSlice> {
+    return this.files.readImagePreview(input);
   }
 
   listWorkspaceFiles(input: {

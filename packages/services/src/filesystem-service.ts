@@ -1,10 +1,13 @@
 import { open, readdir, stat } from "node:fs/promises";
 import { join, normalize, resolve, sep } from "node:path";
 import {
+  FILE_IMAGE_READ_LIMITS,
   FILE_TEXT_READ_LIMITS,
   WORKSPACE_FILE_LIST_LIMITS,
+  inferImageMediaType,
   type FileEntry,
   type FileEntryType,
+  type FileImageSlice,
   type FileTextSlice,
   type WorkspaceFileList,
 } from "@vela/shared";
@@ -161,6 +164,43 @@ export class FileSystemService {
     }
   }
 
+  async readImagePreview(input: {
+    rootPath: string;
+    relativePath: string;
+  }): Promise<FileImageSlice> {
+    const root = normalize(resolve(input.rootPath));
+    const target = this.resolveInside(root, input.relativePath);
+    const fileStat = await stat(target);
+    if (!fileStat.isFile()) throw new Error("fs.not-a-file");
+    const mediaType = inferImageMediaType(input.relativePath);
+
+    // 超限直接按过大降级：图片必须整体进内存才能编码 base64，没有 offset 切片可言。
+    if (fileStat.size > FILE_IMAGE_READ_LIMITS.maxBytes) {
+      return {
+        relativePath: input.relativePath,
+        mediaType,
+        dataBase64: "",
+        totalBytes: fileStat.size,
+        truncated: true,
+      };
+    }
+
+    const handle = await open(target, "r");
+    try {
+      const buffer = Buffer.allocUnsafe(fileStat.size);
+      const { bytesRead } = await handle.read(buffer, 0, fileStat.size, 0);
+      return {
+        relativePath: input.relativePath,
+        mediaType,
+        dataBase64: buffer.subarray(0, bytesRead).toString("base64"),
+        totalBytes: fileStat.size,
+        truncated: false,
+      };
+    } finally {
+      await handle.close();
+    }
+  }
+
   /**
    * 软链接目录本身也要能进树；`Dirent.isDirectory()` 对链接返回 false，
    * 必须 stat 目标才知道该显示目录还是文件。链接失效时按文件处理，避免整目录读取失败。
@@ -177,7 +217,8 @@ export class FileSystemService {
   }
 
   private resolveInside(root: string, relativePath: string): string {
-    const target = relativePath === "" ? root : normalize(resolve(root, relativePath));
+    const target =
+      relativePath === "" ? root : normalize(resolve(root, relativePath));
     const withSeparator = root.endsWith(sep) ? root : root.concat(sep);
     if (target !== root && !target.startsWith(withSeparator)) {
       throw new Error("path.outside-workspace");
@@ -238,9 +279,12 @@ function isProbablyBinary(buffer: Buffer): boolean {
   let suspiciousBytes = 0;
   for (const value of buffer) {
     if (value === 0) return true;
-    const isCommonWhitespace = value === 9 || value === 10 || value === 12 || value === 13;
+    const isCommonWhitespace =
+      value === 9 || value === 10 || value === 12 || value === 13;
     const isControlChar =
-      (value >= 1 && value <= 8) || (value >= 14 && value <= 31) || value === 127;
+      (value >= 1 && value <= 8) ||
+      (value >= 14 && value <= 31) ||
+      value === 127;
     if (!isCommonWhitespace && isControlChar) suspiciousBytes += 1;
   }
   return suspiciousBytes / buffer.length > 0.3;

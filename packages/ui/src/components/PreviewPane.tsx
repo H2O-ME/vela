@@ -5,7 +5,11 @@ import {
   FileWarning,
   LoaderCircle,
 } from "lucide-react";
-import { FILE_TEXT_READ_LIMITS } from "@vela/shared";
+import {
+  FILE_IMAGE_READ_LIMITS,
+  FILE_TEXT_READ_LIMITS,
+  inferImageMediaType,
+} from "@vela/shared";
 import { useVelaServices } from "../store/StoreProvider.js";
 import { t } from "../i18n/messages.js";
 
@@ -16,6 +20,8 @@ import { t } from "../i18n/messages.js";
  * - 一次最多读 256KB（`FILE_TEXT_READ_LIMITS`）；
  * - 非二进制但被截断的文件不渲染半份文本，直接提示文件过大；
  * - 二进制文件提示不可预览；读取失败展示错误，而不是空白。
+ * - 图片按扩展名分流到 `readImagePreview`（ZCode resolvePreviewPaneImageSource
+ *   同职责；SVG 是文本且可能是脚本载体，同样不进 `<img>`，留在文本预览）。
  *
  * 语法高亮、行号与换行开关属于下一批只读 CodeViewer（CodeMirror）的范围；
  * 本轮先把"真实读取 + 正确降级"跑通。
@@ -24,9 +30,23 @@ import { t } from "../i18n/messages.js";
 type PreviewState =
   | { status: "loading" }
   | { status: "ready"; content: string }
+  | { status: "image"; dataUrl: string }
   | { status: "binary" }
   | { status: "too-large"; totalBytes: number }
   | { status: "error"; message: string };
+
+/**
+ * 图片底衬的棋盘格背景（照 ZCode `previewPaneImageContent.tsx` 的
+ * `IMAGE_PREVIEW_CHECKERBOARD_CLASS`）：8px 双向渐变表达透明区域。
+ */
+const IMAGE_PREVIEW_CHECKERBOARD_CLASS =
+  "[background-color:var(--color-background)] [background-image:linear-gradient(45deg,var(--color-surface)_25%,transparent_25%),linear-gradient(-45deg,var(--color-surface)_25%,transparent_25%),linear-gradient(45deg,transparent_75%,var(--color-surface)_75%),linear-gradient(-45deg,transparent_75%,var(--color-surface)_75%)] [background-position:0_0,0_4px,4px_-4px,-4px_0] [background-size:8px_8px]";
+
+/** 图片预览（png/jpg/webp/gif/avif/bmp/ico/apng；svg 不在内）。 */
+function resolvePreviewImageMediaType(relativePath: string): string | null {
+  const mediaType = inferImageMediaType(relativePath);
+  return mediaType && mediaType !== "image/svg+xml" ? mediaType : null;
+}
 
 export function PreviewPane({
   rootPath,
@@ -41,6 +61,34 @@ export function PreviewPane({
   useEffect(() => {
     let disposed = false;
     setState({ status: "loading" });
+
+    const imageMediaType = resolvePreviewImageMediaType(relativePath);
+    if (imageMediaType) {
+      void fileService
+        .readImagePreview({ rootPath, relativePath })
+        .then((result) => {
+          if (disposed) return;
+          if (result.truncated || !result.dataBase64) {
+            setState({ status: "too-large", totalBytes: result.totalBytes });
+            return;
+          }
+          setState({
+            status: "image",
+            dataUrl: `data:${imageMediaType};base64,${result.dataBase64}`,
+          });
+        })
+        .catch((error: unknown) => {
+          if (disposed) return;
+          setState({
+            status: "error",
+            message: error instanceof Error ? error.message : String(error),
+          });
+        });
+
+      return () => {
+        disposed = true;
+      };
+    }
 
     void fileService
       .readTextFile({
@@ -78,7 +126,11 @@ export function PreviewPane({
     return (
       <PreviewNotice
         icon={<LoaderCircle className="size-4 animate-spin" />}
-        title={t("codeViewer.loadingFile")}
+        title={
+          resolvePreviewImageMediaType(relativePath)
+            ? t("codeViewer.loadingImage")
+            : t("codeViewer.loadingFile")
+        }
       />
     );
   }
@@ -99,7 +151,11 @@ export function PreviewPane({
         title={t("codeViewer.fileTooLarge")}
         description={t("vela.preview.tooLargeDescription", {
           size: formatBytes(state.totalBytes),
-          limit: formatBytes(FILE_TEXT_READ_LIMITS.maxBytes),
+          limit: formatBytes(
+            resolvePreviewImageMediaType(relativePath)
+              ? FILE_IMAGE_READ_LIMITS.maxBytes
+              : FILE_TEXT_READ_LIMITS.maxBytes,
+          ),
         })}
       />
     );
@@ -143,11 +199,25 @@ export function PreviewPane({
           </button>
         ) : null}
       </div>
-      <div className="min-h-0 flex-1 overflow-auto">
-        <pre className="w-max min-w-full px-3 py-3 font-mono text-ui-sm leading-relaxed whitespace-pre text-[var(--color-foreground)] select-text">
-          {state.content}
-        </pre>
-      </div>
+      {state.status === "image" ? (
+        // 照 ZCode `ImagePreviewContent`（非 fitToContainer 分支）：原始尺寸展示，
+        // 超出容器再被 max-h/max-w 压回；居中 + 10 单位内边距 + 棋盘格底衬。
+        <div
+          className={`relative flex min-h-0 flex-1 items-center justify-center overflow-hidden p-10 ${IMAGE_PREVIEW_CHECKERBOARD_CLASS}`}
+        >
+          <img
+            alt={relativePath}
+            className="h-auto max-h-full w-auto max-w-full object-contain"
+            src={state.dataUrl}
+          />
+        </div>
+      ) : (
+        <div className="min-h-0 flex-1 overflow-auto">
+          <pre className="w-max min-w-full px-3 py-3 font-mono text-ui-sm leading-relaxed whitespace-pre text-[var(--color-foreground)] select-text">
+            {state.content}
+          </pre>
+        </div>
+      )}
     </div>
   );
 }

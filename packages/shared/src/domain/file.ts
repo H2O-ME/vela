@@ -32,6 +32,47 @@ export interface FileTextSlice {
 }
 
 /**
+ * 图片预览的扩展名 → media type（照 ZCode `codeViewer.ts` 的
+ * `IMAGE_EXTENSION_TO_MEDIA_TYPE`）。调用方决定是否排除 svg：
+ * SVG 是文本且可能是脚本载体，ZCode 的图片预览同样不把它送进 `<img>`。
+ */
+const IMAGE_EXTENSION_MEDIA_TYPES: Record<string, string> = {
+  apng: "image/apng",
+  avif: "image/avif",
+  bmp: "image/bmp",
+  gif: "image/gif",
+  ico: "image/x-icon",
+  jpeg: "image/jpeg",
+  jpg: "image/jpeg",
+  png: "image/png",
+  svg: "image/svg+xml",
+  webp: "image/webp",
+};
+
+/** 按扩展名推断图片 media type；未知扩展返回 null。 */
+export function inferImageMediaType(path: string): string | null {
+  const leaf = path.split(/[\\/]/).pop() ?? "";
+  const dot = leaf.lastIndexOf(".");
+  if (dot <= 0) return null;
+  const extension = leaf.slice(dot + 1).toLowerCase();
+  return IMAGE_EXTENSION_MEDIA_TYPES[extension] ?? null;
+}
+
+/** 图片预览的读取上限（ZCode media preview 同量级；超过按过大降级）。 */
+export const FILE_IMAGE_READ_LIMITS = {
+  maxBytes: 20 * 1024 * 1024,
+} as const;
+
+/** 图片预览切片：`dataBase64` 在超过上限时为空串，`truncated` 表达过大。 */
+export interface FileImageSlice {
+  relativePath: string;
+  mediaType: string | null;
+  dataBase64: string;
+  totalBytes: number;
+  truncated: boolean;
+}
+
+/**
  * 文件树变更通知（ZCode `WorkspaceFileTree` 的 fs watcher 对应物）。
  *
  * 只带变化路径供客户端决定是否刷新已展开目录；不推送目录内容，

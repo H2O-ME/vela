@@ -207,6 +207,8 @@ export const messages = {
   "codeViewer.binary": "当前文件看起来像二进制内容，暂不支持代码预览。",
   "codeViewer.fileTooLarge": "文件过大，暂不支持预览。",
   "codeViewer.loadFailed": "无法读取此文件",
+  "codeViewer.loadingImage": "正在加载图片预览...",
+  "codeViewer.imageUnavailable": "暂时无法显示这张图片。",
   "vela.fileTree.refresh": "刷新文件",
   "vela.fileTree.readError": "无法读取此文件夹",
   "vela.fileTree.loading": "正在加载文件...",
