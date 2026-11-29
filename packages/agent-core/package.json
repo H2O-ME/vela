@@ -10,6 +10,7 @@
     "test": "tsx --test test/*.test.ts"
   },
   "dependencies": {
-    "@vela/shared": "workspace:*"
+    "@vela/shared": "workspace:*",
+    "ipaddr.js": "1.9.1"
   }
 }
