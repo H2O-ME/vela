@@ -51,6 +51,8 @@ const coreMessages = {
   "project.viewRecentlyUpdated": "最近更新",
   "project.viewUnread": "按未读",
   "project.hasUnread": "项目有未读任务",
+  "project.expandAll": "全部展开",
+  "project.collapseAll": "全部折叠",
   "taskList.noUnreadTasks": "暂无未读任务",
   "taskList.markAsUnread": "标记为未读",
   // 文件树 Git 状态（文案照 ZCode git.kind.* / git.section.untracked）。
@@ -217,6 +219,9 @@ const coreMessages = {
   "codeViewer.loadingMedia": "正在加载媒体预览...",
   "codeViewer.mediaUnsupported": "当前环境不支持播放这种媒体格式。",
   "codeViewer.mediaLoadFailed": "媒体加载失败，请稍后重试或使用外部应用打开。",
+  // 目录栏「…」菜单（ZCode `WorkspaceFileTree` 的 fileManagerLabel / appHeader.copyPath）。
+  "fileManager.openInFileManager": "在文件管理器中打开",
+  "fileManager.copyPath": "复制路径",
   "vela.fileTree.refresh": "刷新文件",
   "vela.fileTree.readError": "无法读取此文件夹",
   "vela.fileTree.loading": "正在加载文件...",

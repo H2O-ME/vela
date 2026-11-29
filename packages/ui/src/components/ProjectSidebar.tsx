@@ -1,28 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Project, Session } from "@vela/shared";
-import {
-  Clock,
-  Folder,
-  FolderPlus,
-  Inbox,
-  ListFilter,
-  Loader2,
-  MessageCirclePlus,
-  Search,
-  Settings,
-} from "lucide-react";
+import { FolderPlus, Loader2, MessageCirclePlus, Settings } from "lucide-react";
 import { useVelaStore } from "../store/StoreProvider.js";
 import { useAddProject } from "../lib/useAddProject.js";
 import {
   isPrimaryModifier,
   matchesShortcut,
 } from "../lib/keyboardShortcuts.js";
-import {
-  Sidebar,
-  SidebarDragRegion,
-  SidebarIconButton,
-  SidebarListHeader,
-} from "./Sidebar.js";
+import { Sidebar, SidebarDragRegion } from "./Sidebar.js";
 import { SidebarTaskRow } from "./SidebarTaskRow.js";
 import { TaskSearchDialog } from "./TaskSearchDialog.js";
 import { EmptyProjects } from "./sidebar/SidebarParts.js";
@@ -31,7 +16,8 @@ import {
   ProjectContextItems,
   TaskContextItems,
 } from "./sidebar/SidebarContextMenus.js";
-import { MenuItem, MenuPopover } from "./ui/menu-popover.js";
+import { ScrollFadeViewport } from "./ui/scroll-fade-viewport.js";
+import { ProjectSidebarHeader } from "./sidebar/ProjectSidebarHeader.js";
 import { ContextMenu, type ContextMenuPoint } from "./ui/context-menu.js";
 import { ConfirmDialog, PromptDialog } from "./ui/prompt-dialog.js";
 import {
@@ -42,6 +28,7 @@ import { compareSessionListItemsWithRunningFirst } from "../lib/taskListOrdering
 import {
   readProjectExpanded,
   readProjectSidebarView,
+  writeAllProjectsExpanded,
   writeProjectExpanded,
   writeProjectSidebarView,
   type ProjectSidebarView,
@@ -104,9 +91,7 @@ export function ProjectSidebar({
   const [view, setView] = useState<ProjectSidebarView>(readProjectSidebarView);
   const [expanded, setExpanded] =
     useState<Record<string, boolean>>(readProjectExpanded);
-  const [viewMenuOpen, setViewMenuOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
-  const viewButtonRef = useRef<HTMLButtonElement>(null);
   const [contextTarget, setContextTarget] = useState<ContextTarget | null>(
     null,
   );
@@ -186,21 +171,36 @@ export function ProjectSidebar({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [activeProjectId, deleteOpen, renameOpen, startNewTask, shortcutsEnabled]);
 
-  // 搜索是模态层：打开时收起列表头菜单与右键菜单，避免两个浮层叠在一起。
+  // 搜索是模态层：打开时收起右键菜单，避免两个浮层叠在一起。
+  // 视图菜单由 ProjectSidebarHeader 自持，搜索打开时它会随列表头一起被覆盖。
   useEffect(() => {
     if (!searchOpen) return;
-    setViewMenuOpen(false);
     closeContextMenu();
   }, [searchOpen]);
 
   function changeView(next: ProjectSidebarView): void {
     setView(next);
     writeProjectSidebarView(next);
-    setViewMenuOpen(false);
   }
 
   function isProjectExpanded(projectId: string): boolean {
     return expanded[projectId] !== false;
+  }
+
+  // ZCode `hasExpandedProjects`（index.tsx:182）：只要有一个项目还展开着，
+  // 按钮就表示「全部折叠」；全部收起后才变「全部展开」。
+  const hasExpandedProjects = projects.some((project) =>
+    isProjectExpanded(project.id),
+  );
+
+  function toggleAllProjects(): void {
+    const nextExpanded = !hasExpandedProjects;
+    setExpanded(
+      writeAllProjectsExpanded(
+        projects.map((project) => project.id),
+        nextExpanded,
+      ),
+    );
   }
 
   function toggleProject(projectId: string): void {
@@ -363,64 +363,15 @@ export function ProjectSidebar({
       </div>
 
       <div className="flex min-h-0 flex-1 flex-col border-t border-[var(--color-border)]/50 pt-3">
-        <SidebarListHeader
-          title={t("taskList.title")}
-          action={
-            <>
-              {loadingSessions ? (
-                <Loader2
-                  className="mr-0.5 size-3.5 shrink-0 animate-spin text-[var(--color-foreground-subtle)]"
-                  strokeWidth={1.8}
-                />
-              ) : null}
-              <SidebarIconButton
-                label={t("vela.sidebar.searchTitle")}
-                onClick={() => setSearchOpen(true)}
-              >
-                <Search />
-              </SidebarIconButton>
-              <SidebarIconButton
-                buttonRef={viewButtonRef}
-                label={t("project.view")}
-                active={viewMenuOpen}
-                onClick={() => setViewMenuOpen((open) => !open)}
-              >
-                <ListFilter />
-              </SidebarIconButton>
-            </>
-          }
+        <ProjectSidebarHeader
+          view={view}
+          onChangeView={changeView}
+          loadingSessions={loadingSessions}
+          hasExpandedProjects={hasExpandedProjects}
+          canToggleProjects={projects.length > 0}
+          onToggleAllProjects={toggleAllProjects}
+          onOpenSearch={() => setSearchOpen(true)}
         />
-
-        <MenuPopover
-          open={viewMenuOpen}
-          onClose={() => setViewMenuOpen(false)}
-          anchorRef={viewButtonRef}
-          side="bottom"
-          align="end"
-          className="w-44"
-        >
-          <MenuItem
-            icon={<Folder />}
-            selected={view === "projects"}
-            onSelect={() => changeView("projects")}
-          >
-            {t("project.viewByProject")}
-          </MenuItem>
-          <MenuItem
-            icon={<Clock />}
-            selected={view === "timeline"}
-            onSelect={() => changeView("timeline")}
-          >
-            {t("project.viewRecentlyUpdated")}
-          </MenuItem>
-          <MenuItem
-            icon={<Inbox />}
-            selected={view === "unread"}
-            onSelect={() => changeView("unread")}
-          >
-            {t("project.viewUnread")}
-          </MenuItem>
-        </MenuPopover>
 
         <div className="flex min-h-0 flex-1 flex-col">
           {projects.length === 0 ? (
@@ -429,27 +380,28 @@ export function ProjectSidebar({
               adding={adding}
             />
           ) : (
-            <div
-              key={view}
-              className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto pb-3 animate-in fade-in-0 duration-150 motion-reduce:animate-none"
-            >
-              <SidebarSessionViews
-                view={view}
-                projects={projects}
-                sessionsByProject={sessionsByProject}
-                timelineSessions={sortedSessions}
-                unreadSessions={unreadSessions}
-                headings={headings}
-                projectNames={projectNames}
-                isProjectExpanded={isProjectExpanded}
-                onToggleProject={toggleProject}
-                onProjectContextMenu={openProjectContext}
-                onCreateTaskInProject={(projectId) =>
-                  void createTaskInProject(projectId)
-                }
-                onOpenProjectMenu={openProjectMenu}
-                renderSessionRow={renderSessionRow}
-              />
+            <div key={view} className="flex min-h-0 flex-1 flex-col">
+              {/* 边缘渐隐照 ZCode `ScrollFadeViewport`：内容比视口长时
+                  首尾 24px 才显示渐变，短列表不受影响。 */}
+              <ScrollFadeViewport className="overflow-x-hidden pb-3">
+                <SidebarSessionViews
+                  view={view}
+                  projects={projects}
+                  sessionsByProject={sessionsByProject}
+                  timelineSessions={sortedSessions}
+                  unreadSessions={unreadSessions}
+                  headings={headings}
+                  projectNames={projectNames}
+                  isProjectExpanded={isProjectExpanded}
+                  onToggleProject={toggleProject}
+                  onProjectContextMenu={openProjectContext}
+                  onCreateTaskInProject={(projectId) =>
+                    void createTaskInProject(projectId)
+                  }
+                  onOpenProjectMenu={openProjectMenu}
+                  renderSessionRow={renderSessionRow}
+                />
+              </ScrollFadeViewport>
             </div>
           )}
         </div>

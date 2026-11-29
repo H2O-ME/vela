@@ -35,8 +35,7 @@ export { ITerminalService } from "#src/terminal/contract.js";
 export { IAppService } from "#src/app/contract.js";
 export { IMcpService } from "#src/mcp/service.js";
 export { IWorkflowService } from "#src/workflow/contract.js";
-export { WorkflowService } from "#src/workflow/service.js";
-export {
-  NodeWorkflowStore,
-  NodeWorkflowDefinitionStore,
-} from "#src/workflow/store.js";
+// workflow 的实现（runtime 宿主 / 文件 JSONL 存储）依赖 node:path 与 agent-core，
+// 只从 `@vela/services/node` 导出。根入口一旦转发它们，renderer 会经
+// client 的 serviceAccess import 到本文件，Vite 把 node:path externalize 后
+// 启动即抛错整页白屏（实机：Electron 窗口停在 #e5e5e5 底色）。

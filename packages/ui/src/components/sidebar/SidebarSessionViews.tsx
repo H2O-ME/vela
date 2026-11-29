@@ -52,11 +52,17 @@ export function SidebarSessionViews({
         {projects.map((project) => {
           const projectSessions = sessionsByProject.get(project.id) ?? [];
           const open = isProjectExpanded(project.id);
+          // ZCode `projectHasUnread`：项目下任一任务 unreadAt 非空即算未读；
+          // 折叠时才画出聚合点，展开后逐行各自有未读点。
+          const hasUnread = projectSessions.some(
+            (session) => session.unreadAt !== null,
+          );
           return (
             <section key={project.id} className="min-w-0">
               <SidebarProjectRow
                 project={project}
                 open={open}
+                hasUnread={hasUnread}
                 onToggle={() => onToggleProject(project.id)}
                 onContextMenu={(event) => onProjectContextMenu(project, event)}
                 onCreateTask={() => onCreateTaskInProject(project.id)}

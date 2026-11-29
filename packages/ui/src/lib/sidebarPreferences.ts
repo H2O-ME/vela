@@ -76,6 +76,23 @@ export function writeProjectExpanded(expanded: Record<string, boolean>): void {
   writePreferences({ ...readPreferences(), expanded });
 }
 
+/**
+ * 一次写入全部项目的展开状态。
+ *
+ * 对齐 ZCode `useProjectSidebarPreferences.setAllExpanded`（:182-194）：它用一个
+ * `setPreferences` 批量合并，不逐项写入——逐项写会互相覆盖（每次都读回旧快照），
+ * 最后只有最后一个项目留下新值。Vela 这里同样只序列化一次。
+ */
+export function writeAllProjectsExpanded(
+  projectIds: readonly string[],
+  expanded: boolean,
+): Record<string, boolean> {
+  const next = { ...readPreferences().expanded };
+  for (const projectId of projectIds) next[projectId] = expanded;
+  writePreferences({ ...readPreferences(), expanded: next });
+  return next;
+}
+
 /** 宽度下限 264；上限由容器宽度决定，调用方负责再夹一次 50%。 */
 export function normalizeSidebarWidth(value: unknown): number {
   return typeof value === "number" && Number.isFinite(value)

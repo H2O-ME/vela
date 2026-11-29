@@ -10,14 +10,18 @@ import {
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   AlertCircle,
+  Copy,
+  Ellipsis,
   Files,
-  ListFilter,
+  FolderOpen,
+  GitCommitVertical,
   LoaderCircle,
   RefreshCw,
   Search,
   X,
 } from "lucide-react";
 import { Button } from "../components/ui/button.js";
+import { MenuItem, MenuPopover } from "../components/ui/menu-popover.js";
 import { cn } from "../lib/cn.js";
 import { useVelaServices } from "../store/StoreProvider.js";
 import {
@@ -68,6 +72,8 @@ export function WorkspaceFileTree({
   const [fileIndex, setFileIndex] = useState<string[] | null>(null);
   const [searchLoading, setSearchLoading] = useState(false);
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const menuButtonRef = useRef<HTMLButtonElement | null>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
 
   // 搜索索引与 composer 的 @ 引用共用 listWorkspaceFiles；首次输入时才拉，
   // 与 ZCode `useWorkspaceFileSearchIndex` 的懒加载一致（不在打开文件树时扫全仓）。
@@ -188,10 +194,65 @@ export function WorkspaceFileTree({
 
   return (
     <section className="flex h-full min-h-0 flex-col text-[var(--color-foreground)]">
-      <div className="flex h-9 shrink-0 items-center gap-1 border-b border-[var(--color-border)] px-2">
-        <h3 className="min-w-0 flex-1 truncate text-ui-base font-medium text-[var(--color-foreground-subtle)]">
+      {/*
+        头部顺序照 ZCode `workspace-file-tree/WorkspaceFileTree.tsx`（:638-752）：
+        1. 搜索框（`px-2 pb-2`，`h-7` 透明输入框，聚焦才出边框）；
+        2. 标题行（文件夹名 + 「…」+ 仅变更 + 刷新），标题 `text-ui-base` 用
+           `foreground-subtlest`，比列表标题更弱。
+        这里没有 ZCode 顶部那条 `h-9 border-b` 的工具栏——ZCode 的目录栏是
+        文件管理器分栏里的纯内容区，分隔线由分栏 handle 承担；多画一条会把
+        搜索框压到第二条横线下面，和 ZCode 的视觉节奏对不上。
+      */}
+      <div className="flex shrink-0 items-center px-2 pb-2 pt-2">
+        <div className="relative min-w-0 flex-1">
+          <Search
+            className="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-[var(--color-foreground-subtlest)]"
+            strokeWidth={1.8}
+            aria-hidden="true"
+          />
+          <input
+            type="text"
+            value={searchQuery}
+            aria-label={t("workspaceFileTree.searchLabel")}
+            placeholder={t("workspaceFileTree.searchPlaceholder")}
+            onChange={(event) => setSearchQuery(event.currentTarget.value)}
+            onKeyDown={(event) => {
+              if (event.key !== "Escape") return;
+              event.preventDefault();
+              setSearchQuery("");
+            }}
+            className="h-7 w-full rounded-md border border-transparent bg-transparent pl-7 pr-7 text-ui-base text-[var(--color-foreground)] outline-none placeholder:text-[var(--color-foreground-subtlest)] focus:border-[var(--color-input-border-focused)] focus:bg-[var(--color-input-focused)]"
+          />
+          {searchQuery.length > 0 ? (
+            <button
+              type="button"
+              aria-label={t("workspaceFileTree.clearSearch")}
+              title={t("workspaceFileTree.clearSearch")}
+              onClick={() => setSearchQuery("")}
+              className="absolute right-1 top-1/2 flex size-5 -translate-y-1/2 items-center justify-center rounded-md text-[var(--color-foreground-subtlest)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-foreground)]"
+            >
+              <X className="size-3" strokeWidth={2} />
+            </button>
+          ) : null}
+        </div>
+      </div>
+
+      <div className="flex shrink-0 items-center px-2 pb-2">
+        <h3 className="min-w-0 flex-1 truncate py-1 pl-2.5 pr-0.5 text-ui-base font-medium text-[var(--color-foreground-subtlest)]">
           {title}
         </h3>
+        {/* 锚点用原生 button：仓库的 Button 没有 forwardRef，
+            MenuPopover 需要真实 DOM 引用定位。类名与 ghost/icon-sm 一致。 */}
+        <button
+          ref={menuButtonRef}
+          type="button"
+          title={t("common.more")}
+          aria-label={t("common.more")}
+          onClick={() => setMenuOpen((open) => !open)}
+          className="inline-flex size-6 shrink-0 items-center justify-center rounded-md text-[var(--color-foreground-subtle)] transition-colors hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-foreground)]"
+        >
+          <Ellipsis className="size-3.5" strokeWidth={1.8} />
+        </button>
         {tree.gitStatus.fileStatus.size > 0 ? (
           <Button
             variant="ghost"
@@ -214,7 +275,7 @@ export function WorkspaceFileTree({
             }
             onClick={() => setShowChangedOnly((value) => !value)}
           >
-            <ListFilter className="size-3.5" strokeWidth={1.8} />
+            <GitCommitVertical className="size-3.5" strokeWidth={1.8} />
           </Button>
         ) : null}
         <Button
@@ -235,39 +296,34 @@ export function WorkspaceFileTree({
         </Button>
       </div>
 
-      <div className="flex shrink-0 items-center px-2 pb-1">
-        <div className="relative min-w-0 flex-1">
-          <Search
-            className="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-[var(--color-foreground-subtlest)]"
-            strokeWidth={1.8}
-            aria-hidden="true"
-          />
-          <input
-            type="text"
-            value={searchQuery}
-            aria-label={t("workspaceFileTree.searchLabel")}
-            placeholder={t("workspaceFileTree.searchPlaceholder")}
-            onChange={(event) => setSearchQuery(event.currentTarget.value)}
-            onKeyDown={(event) => {
-              if (event.key !== "Escape") return;
-              event.preventDefault();
-              setSearchQuery("");
-            }}
-            className="h-7 w-full rounded-md border border-transparent bg-transparent pl-7 pr-7 text-ui-base text-[var(--color-foreground)] outline-none placeholder:text-[var(--color-foreground-subtlest)] focus:border-[var(--color-input-border-focused)] focus:bg-[var(--color-input)]"
-          />
-          {searchQuery.length > 0 ? (
-            <button
-              type="button"
-              aria-label={t("workspaceFileTree.clearSearch")}
-              title={t("workspaceFileTree.clearSearch")}
-              onClick={() => setSearchQuery("")}
-              className="absolute right-1 top-1/2 flex size-5 -translate-y-1/2 items-center justify-center rounded-md text-[var(--color-foreground-subtlest)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-foreground)]"
-            >
-              <X className="size-3" strokeWidth={2} />
-            </button>
-          ) : null}
-        </div>
-      </div>
+      {/* 目录栏「…」菜单：ZCode 只有「在文件管理器中打开」「复制路径」两项。 */}
+      <MenuPopover
+        open={menuOpen}
+        onClose={() => setMenuOpen(false)}
+        anchorRef={menuButtonRef}
+        side="bottom"
+        align="end"
+        className="w-48"
+      >
+        <MenuItem
+          icon={<FolderOpen />}
+          onSelect={() => {
+            setMenuOpen(false);
+            void window.vela?.showItemInFolder(rootPath);
+          }}
+        >
+          {t("fileManager.openInFileManager")}
+        </MenuItem>
+        <MenuItem
+          icon={<Copy />}
+          onSelect={() => {
+            setMenuOpen(false);
+            void navigator.clipboard.writeText(rootPath);
+          }}
+        >
+          {t("fileManager.copyPath")}
+        </MenuItem>
+      </MenuPopover>
 
       <div ref={scrollRef} className="min-h-0 flex-1 overflow-auto px-1 py-1">
         {searchResults !== null ? (

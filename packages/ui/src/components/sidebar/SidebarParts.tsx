@@ -1,4 +1,12 @@
-import { ChevronDown, ChevronRight, Ellipsis, Folder, FolderOpen, Loader2, MessageCirclePlus, Pin } from "lucide-react";
+import {
+  Ellipsis,
+  Folder,
+  FolderOpen,
+  Folders,
+  Loader2,
+  MessageCirclePlus,
+  Pin,
+} from "lucide-react";
 import type { Project } from "@vela/shared";
 import { Button } from "../ui/button.js";
 import { SidebarIconButton } from "../Sidebar.js";
@@ -8,13 +16,19 @@ import type { SidebarTimelineHeading } from "../../lib/sidebarTimeline.js";
 /**
  * 项目行。
  *
- * 照 ZCode `ProjectNodeContent` 的行几何：`ml-2 h-8 rounded-lg pl-2.5`，
- * 折叠箭头 + 文件夹 + 名称 + 置顶标记；新增任务与更多操作只在 hover /
- * 键盘焦点时出现，避免每行常驻两个图标抢注意力。
+ * 照 ZCode `ProjectNodeContent`（:205-406）的行几何与信息层级：
+ * - `ml-2 h-8 rounded-lg pl-2.5 pr-1`，图标槽固定 16px；
+ * - **没有 chevron 三角**——展开态由文件夹图标本身表达（ZCode
+ *   `ProjectFolderIcon` 用 `Folder/FolderOpen` 切换），三角会让一行里出现
+ *   两个等价的展开暗示；
+ * - 名称 `text-ui-base` 用 `foreground-subtle`，折叠且项目有未读时在名称后
+ *   补一个 6px 蓝点（ZCode `virtual-project-unread`）；
+ * - 新建任务与「…」只在 hover / 焦点内出现。
  */
 export function SidebarProjectRow({
   project,
   open,
+  hasUnread,
   onToggle,
   onContextMenu,
   onCreateTask,
@@ -22,6 +36,7 @@ export function SidebarProjectRow({
 }: {
   project: Project;
   open: boolean;
+  hasUnread: boolean;
   onToggle(): void;
   onContextMenu(event: React.MouseEvent): void;
   onCreateTask(): void;
@@ -29,24 +44,33 @@ export function SidebarProjectRow({
 }) {
   return (
     <div
-      className="group/project ml-2 mr-1 flex h-8 min-w-0 items-center rounded-lg pl-2.5 pr-1 text-[var(--color-foreground-subtle)] transition-colors hover:bg-[var(--color-surface-hover)]"
+      className="group/project ml-2 mr-1 flex h-8 min-w-0 items-center gap-1 rounded-lg pl-2.5 pr-1 text-[var(--color-foreground-subtle)] transition-colors hover:bg-[var(--color-surface-hover)]"
       onContextMenu={onContextMenu}
     >
       <button
         type="button"
         aria-expanded={open}
         onClick={onToggle}
-        className="flex h-8 min-w-0 flex-1 items-center gap-1.5 text-left"
+        className="flex h-8 min-w-0 flex-1 items-center gap-2 text-left hover:text-[var(--color-foreground)]"
       >
-        {open ? (
-          <ChevronDown className="size-3.5 shrink-0" strokeWidth={2} />
-        ) : (
-          <ChevronRight className="size-3.5 shrink-0" strokeWidth={2} />
-        )}
-        <Folder className="size-4 shrink-0" strokeWidth={1.8} />
-        <span className="min-w-0 truncate text-ui-base font-medium text-[var(--color-foreground)]">
+        <span className="flex size-4 shrink-0 items-center justify-center">
+          {open ? (
+            <FolderOpen className="size-4" strokeWidth={1.6} />
+          ) : (
+            <Folder className="size-4" strokeWidth={1.6} />
+          )}
+        </span>
+        <span className="min-w-0 truncate text-ui-base text-[var(--color-foreground-subtle)]">
           {project.name}
         </span>
+        {/* ZCode：未读点只在折叠时显示（展开后逐行有未读点，聚合点会重复表达）。 */}
+        {!open && hasUnread ? (
+          <span
+            role="img"
+            aria-label={t("project.hasUnread")}
+            className="size-1.5 shrink-0 rounded-full bg-[var(--color-icon-blue)]"
+          />
+        ) : null}
         {project.pinned ? (
           <Pin
             className="size-3 shrink-0 text-[var(--color-foreground-subtlest)]"
@@ -54,8 +78,11 @@ export function SidebarProjectRow({
           />
         ) : null}
       </button>
-      <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover/project:opacity-100 group-focus-within/project:opacity-100">
-        <SidebarIconButton label={t("taskList.newThread")} onClick={onCreateTask}>
+      <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover/project:opacity-100 group-focus-within/project:opacity-100 [&:has([data-state=open])]:opacity-100">
+        <SidebarIconButton
+          label={t("taskList.newThread")}
+          onClick={onCreateTask}
+        >
           <MessageCirclePlus />
         </SidebarIconButton>
         <SidebarIconButton
@@ -70,7 +97,11 @@ export function SidebarProjectRow({
 }
 
 /** 日期段标题，文案与样式照 ZCode `ProjectTaskRows` 标题行。 */
-export function SessionDateHeading({ heading }: { heading: SidebarTimelineHeading }) {
+export function SessionDateHeading({
+  heading,
+}: {
+  heading: SidebarTimelineHeading;
+}) {
   const label =
     heading.kind === "daysAgo"
       ? t("taskTimeline.daysAgo", { days: heading.days ?? 0 })
@@ -99,7 +130,13 @@ const HEADING_MESSAGE_IDS: Record<
   older: "taskTimeline.older",
 };
 
-export function EmptyProjects({ onAdd, adding }: { onAdd(): void; adding: boolean }) {
+export function EmptyProjects({
+  onAdd,
+  adding,
+}: {
+  onAdd(): void;
+  adding: boolean;
+}) {
   return (
     <div className="flex flex-col items-start gap-2 px-4 py-2">
       <p className="text-ui-base leading-relaxed text-[var(--color-foreground-subtlest)]">
