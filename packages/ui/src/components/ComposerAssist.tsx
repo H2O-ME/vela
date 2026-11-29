@@ -5,17 +5,14 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from "react";
-import { FileText, Info, Paperclip, SquareSlash } from "lucide-react";
+import { Info, Paperclip } from "lucide-react";
 import { t } from "../i18n/messages.js";
-import {
-  buildFileMentionSuggestions,
-  filterFileMentionSuggestions,
-} from "../lib/fileMentionSearch.js";
 import {
   buildAppSlashCommandSuggestions,
   normalizeSlashCommandValue,
   type AppSlashCommand,
 } from "../lib/composerSlashCommands.js";
+import { FileDisplayInline } from "../lib/fileDisplay.js";
 import {
   extractActivePromptInputTrigger,
   filterPromptInputSuggestions,
@@ -23,7 +20,7 @@ import {
   replaceActivePromptInputToken,
   type PromptInputSuggestionItem,
 } from "../lib/promptInputTriggers.js";
-import { useWorkspaceFileIndex } from "../lib/useWorkspaceFileIndex.js";
+import { useWorkspaceFileSearch } from "../lib/useWorkspaceFileSearch.js";
 import {
   ComposerSuggestionPanel,
   type ComposerSuggestionOption,
@@ -35,10 +32,14 @@ import {
  *
  * 结构照 ZCode `ChatPromptActionMenu` + `MentionPlugin` + `SlashCommandPlugin`：
  * - `+` 菜单（action）：预览 workspace 文件，选中即插入 `@路径`；
- * - `@`：输入时实时过滤文件，选中替换活动 token；
+ * - `@`：输入时向服务端搜索文件，选中替换活动 token；
  * - `/`：列出 App 层斜杠命令（`AppSlashCommand`），选中即执行并从文本中移除命令 token。
  * 三种面板共用 `ComposerSuggestionPanel`，键盘模型与 ZCode 一致：
  * 上下循环、Enter/Tab 确认、Esc 关闭且消费事件（不再触发"Esc 停止生成"）。
+ *
+ * 文件候选来自服务端 `searchWorkspaceFiles`（见 `useWorkspaceFileSearch`），
+ * 客户端不再自己过滤：旧实现拿的是被 4000 条上限截断的样本，靠后的文件
+ * 根本不在候选里。
  */
 
 type ComposerAssistMode = "action" | "mention" | "slash";
@@ -47,7 +48,8 @@ interface PanelOption {
   id: string;
   label: string;
   description: string;
-  icon: ReactNode;
+  /** 自定义整行内容（文件候选走 `FileDisplayInline`，ZCode 同款）。 */
+  content?: ReactNode;
   action: "attach" | "suggestion";
   suggestion?: PromptInputSuggestionItem;
 }
@@ -76,28 +78,37 @@ export function useComposerAssist({
   attachmentAction?: { label: string; onSelect(): void };
   disabled: boolean;
 }): ComposerAssist {
-  const fileIndex = useWorkspaceFileIndex(rootPath);
   const [mode, setMode] = useState<ComposerAssistMode | null>(null);
   const [query, setQuery] = useState("");
   const [selectedIndex, setSelectedIndex] = useState(0);
 
-  const fileSuggestions = useMemo(
-    () => buildFileMentionSuggestions(fileIndex.files),
-    [fileIndex.files],
-  );
+  // 只有面板开着时才搜索（ZCode provider 的 `enabled` 同语义）。
+  const active = mode !== null && !disabled;
+  const fileSearch = useWorkspaceFileSearch(rootPath, query, active);
+
   const commandSuggestions = useMemo(
     () => buildAppSlashCommandSuggestions(slashCommands),
     [slashCommands],
+  );
+
+  // `+` 菜单不发送 query（ZCode 传空串），展示预览条数。
+  const fileSuggestions = useMemo<PromptInputSuggestionItem[]>(
+    () =>
+      fileSearch.files.map((relativePath) => ({
+        id: `file:${relativePath}`,
+        trigger: "@",
+        value: relativePath,
+        label: relativePath.slice(relativePath.lastIndexOf("/") + 1),
+        description: relativePath,
+      })),
+    [fileSearch.files],
   );
 
   const visibleSuggestions = useMemo<PromptInputSuggestionItem[]>(() => {
     if (mode === "slash") {
       return filterPromptInputSuggestions(commandSuggestions, query);
     }
-    return filterFileMentionSuggestions(
-      fileSuggestions,
-      mode === "mention" ? query : "",
-    );
+    return fileSuggestions;
   }, [commandSuggestions, fileSuggestions, mode, query]);
 
   // 面板里的可选行：`+` 菜单最前面是「附件」动作（ZCode `ChatPromptActionMenu`
@@ -109,7 +120,14 @@ export function useComposerAssist({
         id: "attach-files",
         label: attachmentAction.label,
         description: "",
-        icon: <Paperclip className="size-4" strokeWidth={1.8} />,
+        content: (
+          <>
+            <Paperclip className="size-4 shrink-0" strokeWidth={1.8} />
+            <span className="truncate text-ui-base font-medium">
+              {attachmentAction.label}
+            </span>
+          </>
+        ),
         action: "attach",
       });
     }
@@ -118,11 +136,28 @@ export function useComposerAssist({
         id: suggestion.id,
         label: suggestion.label,
         description: suggestion.description,
-        icon:
+        content:
           mode === "slash" ? (
-            <SquareSlash className="size-4" strokeWidth={1.8} />
+            // ZCode `slashCommandPanelSections`：命令名在左（40% 上限），
+            // 描述占满剩余宽度，同一行。
+            <span className="flex min-w-0 flex-1 items-center gap-2">
+              <span className="max-w-[40%] truncate text-ui-base font-medium text-[var(--color-foreground)]">
+                {suggestion.label}
+              </span>
+              <span className="min-w-0 flex-1 truncate text-ui-base text-[var(--color-foreground-subtlest)]">
+                {suggestion.description}
+              </span>
+            </span>
           ) : (
-            <FileText className="size-4" strokeWidth={1.8} />
+            // ZCode `ContextMentionOptionContent`：文件图标 + 文件名 + 目录同行。
+            <span className="flex min-w-0 flex-1 items-center gap-2">
+              <span className="min-w-0 flex-1 truncate">
+                <FileDisplayInline
+                  path={suggestion.value}
+                  options={{ showFilePath: true, iconSize: 16 }}
+                />
+              </span>
+            </span>
           ),
         action: "suggestion",
         suggestion,
@@ -312,7 +347,7 @@ export function useComposerAssist({
       id: option.id,
       label: option.label,
       description: option.description,
-      icon: option.icon,
+      content: option.content,
     };
   }
 
@@ -352,8 +387,9 @@ export function useComposerAssist({
               id: "files",
               title: t("chat.mention.files.title"),
               options: suggestionOptions,
-              loading: fileIndex.loading,
-              errorText: fileIndex.error,
+              loading: fileSearch.loading,
+              errorText: fileSearch.error,
+              emptyText: t("chat.mention.files.empty"),
               showHeader: false,
             },
           ].filter(
@@ -364,8 +400,9 @@ export function useComposerAssist({
               id: "files",
               title: t("chat.mention.files.title"),
               options: suggestionOptions,
-              loading: fileIndex.loading,
-              errorText: fileIndex.error,
+              loading: fileSearch.loading,
+              errorText: fileSearch.error,
+              emptyText: t("chat.mention.files.empty"),
               showHeader: false,
             },
           ];
@@ -374,20 +411,31 @@ export function useComposerAssist({
     mode === null ? null : (
       <ComposerSuggestionPanel
         title={
-          mode === "slash"
-            ? t("chat.slash.title")
-            : mode === "action"
-              ? t("chat.composer.actionMenu")
-              : t("chat.mention.files.title")
+          mode === "slash" ? t("chat.slash.title") : t("chat.mention.title")
+        }
+        // ZCode `MentionPlugin` 的 panelDescription：空 query 时提示可搜索，
+        // 有 query 时不显示（footer 已经收起）。
+        description={
+          mode === "mention" && query.trim().length === 0
+            ? t("chat.mention.searchHint")
+            : undefined
         }
         trigger={mode === "action" ? "+" : mode === "mention" ? "@" : "/"}
         sections={sections}
         selectedIndex={selectedIndex}
-        hasActiveQuery={query.trim().length > 0}
+        hasActiveQuery={mode !== "action" && query.trim().length > 0}
+        // `+` 菜单挂在 composer 上沿，高度受可用视口限制（ZCode 用
+        // `--radix-popover-content-available-height` 算，Vela 无 Radix，
+        // 用视口高度减去 dock 占位近似同一条曲线）。
+        listMaxHeight={
+          mode === "action"
+            ? "min(24rem, max(8rem, calc(100vh - 20rem)))"
+            : undefined
+        }
         emptyText={
           mode === "slash"
             ? t("chat.slash.emptyResults")
-            : t("chat.mention.files.empty")
+            : t("chat.mention.emptyResults")
         }
         onSelect={selectOption}
         footer={

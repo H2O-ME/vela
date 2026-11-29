@@ -4,6 +4,7 @@ import type { PermissionOption } from "@vela/shared";
 import { useVelaStore } from "../store/StoreProvider.js";
 import { Button } from "./ui/button.js";
 import { ComposerPermissionMenu } from "./ComposerPermissionMenu.js";
+import { PermissionToolPreview } from "./PermissionToolPreview.js";
 import { cn } from "../lib/cn.js";
 import { CONVERSATION_CONTENT_WIDTH_CLASS_NAME } from "../lib/conversationLayout.js";
 import { t } from "../i18n/messages.js";
@@ -20,7 +21,9 @@ import { t } from "../i18n/messages.js";
  * 数据源是会话状态里的 `pendingInteractions`（照 ZCode），不是一次性反向 RPC。
  */
 export function PermissionBar() {
-  const interaction = useVelaStore((state) => state.pendingInteractions[0] ?? null);
+  const interaction = useVelaStore(
+    (state) => state.pendingInteractions[0] ?? null,
+  );
   const queueLength = useVelaStore((state) => state.pendingInteractions.length);
   const respond = useVelaStore((state) => state.respondPermission);
   const [submitting, setSubmitting] = useState(false);
@@ -41,7 +44,8 @@ export function PermissionBar() {
 
   function optionLabel(option: PermissionOption): string {
     if (option.optionId === "deny") return t("chat.permission.deny");
-    if (option.optionId === "allowSession") return t("chat.permission.allowForSession");
+    if (option.optionId === "allowSession")
+      return t("chat.permission.allowForSession");
     return t("chat.permission.approve");
   }
 
@@ -69,7 +73,9 @@ export function PermissionBar() {
         await respond({
           interactionId: interaction.interactionId,
           decision: option.optionId === "deny" ? "deny" : "allow",
-          ...(option.permissionUpdates ? { sessionPermissionUpdates: option.permissionUpdates } : {}),
+          ...(option.permissionUpdates
+            ? { sessionPermissionUpdates: option.permissionUpdates }
+            : {}),
         });
       } finally {
         setSubmitting(false);
@@ -84,7 +90,8 @@ export function PermissionBar() {
   function moveSelection(direction: 1 | -1): void {
     if (options.length === 0) return;
     setSelectedIndex(
-      (currentIndex) => (currentIndex + direction + options.length) % options.length,
+      (currentIndex) =>
+        (currentIndex + direction + options.length) % options.length,
     );
   }
 
@@ -93,7 +100,8 @@ export function PermissionBar() {
   function handleKeyDown(event: React.KeyboardEvent): void {
     if (submitting || event.nativeEvent.isComposing) return;
     const target = event.target as HTMLElement | null;
-    if (target?.closest('input, textarea, [role="menu"], [role="menuitem"]')) return;
+    if (target?.closest('input, textarea, [role="menu"], [role="menuitem"]'))
+      return;
 
     if (event.key === "1" || event.key === "2" || event.key === "3") {
       const option = options[Number(event.key) - 1];
@@ -125,7 +133,9 @@ export function PermissionBar() {
 
   return (
     <div className="flex-none px-2 pt-2">
-      <div className={cn("mx-auto w-full", CONVERSATION_CONTENT_WIDTH_CLASS_NAME)}>
+      <div
+        className={cn("mx-auto w-full", CONVERSATION_CONTENT_WIDTH_CLASS_NAME)}
+      >
         <div
           ref={rootRef}
           onKeyDown={handleKeyDown}
@@ -147,9 +157,13 @@ export function PermissionBar() {
               <p className="text-ui-base leading-5 text-[var(--color-foreground)]">
                 {payload.summary || t("chat.permission.fallbackSummary")}
               </p>
-              <pre className="max-h-32 overflow-auto whitespace-pre-wrap break-all rounded-lg bg-[var(--color-surface)] px-2 py-1.5 font-mono text-ui-xs leading-relaxed text-[var(--color-foreground-subtle)]">
-                {JSON.stringify(payload.detail, null, 2)}
-              </pre>
+              {/* 工具入参按 toolName 分流（ZCode `PermissionDialog` 的 blockKind
+                  分流同职责）：旧实现对每个工具都摊 JSON.stringify，用户审批时
+                  读的是调试载荷。 */}
+              <PermissionToolPreview
+                toolName={payload.toolName}
+                input={payload.detail}
+              />
             </div>
 
             {/* 反馈行曾被外层 gap-3 隔开；用同一 4px 视觉分组，保留 listbox 的权限选项边界。 */}
@@ -227,7 +241,10 @@ export function PermissionBar() {
                     切换立即经 patch 生效，broker 每次裁决都读库里当前值。 */}
                 <ComposerPermissionMenu />
                 <span className="inline-flex items-center gap-2">
-                  <Info className="size-4 shrink-0 text-[var(--color-foreground)]" aria-hidden="true" />
+                  <Info
+                    className="size-4 shrink-0 text-[var(--color-foreground)]"
+                    aria-hidden="true"
+                  />
                   {t("chat.permission.keyboardHint")}
                 </span>
               </p>

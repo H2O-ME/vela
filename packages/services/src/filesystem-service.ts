@@ -5,6 +5,7 @@ import {
   FILE_MEDIA_READ_LIMITS,
   FILE_TEXT_READ_LIMITS,
   WORKSPACE_FILE_LIST_LIMITS,
+  WORKSPACE_FILE_SEARCH_DISPLAY_CAP,
   getMediaPreviewFormat,
   inferImageMediaType,
   type FileEntry,
@@ -13,6 +14,7 @@ import {
   type FileMediaPreview,
   type FileTextSlice,
   type WorkspaceFileList,
+  type WorkspaceFileSearchResult,
 } from "@vela/shared";
 
 /**
@@ -29,6 +31,22 @@ import {
  */
 
 export class FileSystemService {
+  /**
+   * `@` 文件搜索的索引缓存（按 workspace 根）。
+   *
+   * `listWorkspaceFiles` 每次调用都重扫一遍；搜索面板每次键入都用它会反复
+   * 遍历整个仓库。ZCode 用 `ensureWorkspaceFileIndex` 缓存、文件变化时才
+   * refresh；这里同样按 root 缓存，`refresh: true` 强制重建。
+   */
+  private readonly workspaceFileIndex = new Map<
+    string,
+    { files: string[]; truncated: boolean }
+  >();
+  private readonly workspaceFileIndexInflight = new Map<
+    string,
+    Promise<{ files: string[]; truncated: boolean }>
+  >();
+
   async readdir(input: {
     rootPath: string;
     relativePath: string;
@@ -114,6 +132,140 @@ export class FileSystemService {
       }
     }
 
+    files.sort((left, right) => left.localeCompare(right));
+    return { files, truncated };
+  }
+
+  /**
+   * workspace 文件搜索（composer `@` 引用的真正数据源）。
+   *
+   * 与 `listWorkspaceFiles` 的区别（这是修复 `@` 找不到文件的关键）：
+   * - 索引按 rootPath 缓存，**遍历到 `maxFiles` 才停**，不再受默认 4000 条限制；
+   * - 查询在服务端按 ZCode `getWorkspaceFileSearchCandidateScore` 的同级规则打分
+   *   （文件名前缀 > 文件名子串 > 相对路径 > 逐字符子序列），
+   *   客户端只渲染结果，不在"缺少文件的子集"上做模糊过滤。
+   *
+   * 缓存只按 rootPath 建一次；文件系统变化后由调用方传 `refresh: true`
+   * （ZCode `ensureWorkspaceFileIndex` 的 refresh 同语义）。
+   */
+  async searchWorkspaceFiles(input: {
+    rootPath: string;
+    query: string;
+    limit?: number;
+    refresh?: boolean;
+  }): Promise<WorkspaceFileSearchResult> {
+    const root = normalize(resolve(input.rootPath));
+    const index = await this.ensureWorkspaceFileIndex(
+      root,
+      input.refresh === true,
+    );
+    const requested = Number.isFinite(input.limit)
+      ? Math.trunc(input.limit ?? WORKSPACE_FILE_SEARCH_DISPLAY_CAP)
+      : WORKSPACE_FILE_SEARCH_DISPLAY_CAP;
+    const limit = Math.min(
+      WORKSPACE_FILE_SEARCH_DISPLAY_CAP,
+      Math.max(0, requested),
+    );
+    if (limit === 0) return { files: [], truncated: index.truncated };
+
+    const query = input.query.trim().toLowerCase();
+    if (query.length === 0) {
+      // 空 query 给"字母序前 limit 条"：打开 @ 面板时的预览列表。
+      return {
+        files: index.files.slice(0, limit),
+        truncated: index.truncated,
+      };
+    }
+
+    // top-K 插入，避免对上万条路径全排序。
+    const best: Array<{ path: string; score: number; order: number }> = [];
+    for (const [order, path] of index.files.entries()) {
+      const score = scoreWorkspaceFilePath(path, query);
+      if (score === null) continue;
+      const worst = best[best.length - 1];
+      if (
+        worst !== undefined &&
+        best.length >= limit &&
+        (score > worst.score || (score === worst.score && order >= worst.order))
+      ) {
+        continue;
+      }
+      let low = 0;
+      let high = best.length;
+      while (low < high) {
+        const mid = (low + high) >>> 1;
+        const item = best[mid]!;
+        if (
+          score < item.score ||
+          (score === item.score && order < item.order)
+        ) {
+          high = mid;
+        } else {
+          low = mid + 1;
+        }
+      }
+      best.splice(low, 0, { path, score, order });
+      if (best.length > limit) best.pop();
+    }
+    return { files: best.map((item) => item.path), truncated: index.truncated };
+  }
+
+  /** 按 rootPath 缓存文件索引；并发请求合并成一次遍历。 */
+  private async ensureWorkspaceFileIndex(
+    root: string,
+    refresh: boolean,
+  ): Promise<{ files: string[]; truncated: boolean }> {
+    if (!refresh) {
+      const cached = this.workspaceFileIndex.get(root);
+      if (cached) return cached;
+      const pending = this.workspaceFileIndexInflight.get(root);
+      if (pending) return pending;
+    }
+    const request = this.buildWorkspaceFileIndex(root).finally(() => {
+      this.workspaceFileIndexInflight.delete(root);
+    });
+    this.workspaceFileIndexInflight.set(root, request);
+    const index = await request;
+    this.workspaceFileIndex.set(root, index);
+    return index;
+  }
+
+  /** 全量遍历（上限 `maxFiles`），供搜索使用。 */
+  private async buildWorkspaceFileIndex(
+    root: string,
+  ): Promise<{ files: string[]; truncated: boolean }> {
+    const limit = WORKSPACE_FILE_LIST_LIMITS.maxFiles;
+    const files: string[] = [];
+    const stack: string[] = [""];
+    let truncated = false;
+
+    while (stack.length > 0) {
+      const relativeDirectory = stack.pop() ?? "";
+      const absoluteDirectory = this.resolveInside(root, relativeDirectory);
+      let entries;
+      try {
+        entries = await readdir(absoluteDirectory, { withFileTypes: true });
+      } catch {
+        continue;
+      }
+      for (const entry of entries) {
+        if (entry.isSymbolicLink()) continue;
+        const relativePath = joinRelative(relativeDirectory, entry.name);
+        if (entry.isDirectory()) {
+          if (!WORKSPACE_FILE_LIST_IGNORED_DIRECTORIES.has(entry.name)) {
+            stack.push(relativePath);
+          }
+          continue;
+        }
+        if (!entry.isFile()) continue;
+        files.push(relativePath);
+        if (files.length >= limit) {
+          truncated = true;
+          stack.length = 0;
+          break;
+        }
+      }
+    }
     files.sort((left, right) => left.localeCompare(right));
     return { files, truncated };
   }
@@ -302,6 +454,51 @@ function clampFileListLimit(limit?: number): number {
     Math.max(Math.trunc(limit ?? WORKSPACE_FILE_LIST_LIMITS.defaultFiles), 1),
     WORKSPACE_FILE_LIST_LIMITS.maxFiles,
   );
+}
+
+/**
+ * workspace 文件路径打分。
+ *
+ * 逐条对齐 ZCode `packages/shared/src/workspaceFileSearch.ts` 的
+ * `getWorkspaceFileSearchCandidateScore`：文件名命中优于路径命中，前缀优于子串，
+ * 完全不含 query 时退回"逐字符子序列"（容忍 `abc` 命中 `a/b/c.ts`）。
+ * 返回 null 表示不匹配；数值越小越靠前。
+ *
+ * `path` / `query` 约定已归一化（trim + 小写），避免热路径反复转换。
+ */
+function scoreWorkspaceFilePath(path: string, query: string): number | null {
+  const slashIndex = path.lastIndexOf("/");
+  const name = slashIndex >= 0 ? path.slice(slashIndex + 1) : path;
+
+  const nameScore = scoreNormalizedText(name, query);
+  const pathScore = scoreNormalizedText(path, query);
+
+  // 文件名命中加 0 档、路径命中加 +25 档（ZCode 同权重）：
+  // 同一个 query 优先出"文件名就是它"的结果。
+  const best = Math.min(
+    nameScore ?? Number.POSITIVE_INFINITY,
+    pathScore !== null ? pathScore + 25 : Number.POSITIVE_INFINITY,
+  );
+  return Number.isFinite(best) ? best : null;
+}
+
+function scoreNormalizedText(text: string, query: string): number | null {
+  if (!text) return null;
+  if (text.startsWith(query)) return text.length - query.length;
+
+  const substringIndex = text.indexOf(query);
+  if (substringIndex !== -1) return 100 + substringIndex;
+
+  // 子序列匹配：query 的字符按顺序出现在 text 里即可（`abc` 命中 `a/b/c.ts`）。
+  let score = 200;
+  let searchStart = 0;
+  for (const char of query) {
+    const foundIndex = text.indexOf(char, searchStart);
+    if (foundIndex === -1) return null;
+    score += foundIndex - searchStart;
+    searchStart = foundIndex + 1;
+  }
+  return score + (text.length - query.length);
 }
 
 function clampReadLength(length?: number): number {

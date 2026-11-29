@@ -6,6 +6,7 @@ import {
   type FileTextSlice,
   type FileTreeChange,
   type WorkspaceFileList,
+  type WorkspaceFileSearchResult,
 } from "@vela/shared";
 import type { Event } from "@vela/rpc";
 import { createServiceDescriptor } from "../descriptors.js";
@@ -74,6 +75,26 @@ export interface IFileService {
     rootPath: string;
     limit?: number;
   }): Promise<WorkspaceFileList>;
+
+  /**
+   * 在 workspace 文件索引里搜索（composer `@` 引用的数据源）。
+   *
+   * 与 `listWorkspaceFiles` 的分工（对齐 ZCode
+   * `fileService.searchWorkspaceFiles`）：
+   * - `listWorkspaceFiles` 是"取前 N 条"的快照，给文件树顶部搜索这类只需要
+   *   粗略样本的场景；
+   * - 本方法建的是**全量索引**（上限 `maxFiles`）并在服务端打分，因此大仓库里
+   *   靠后的目录也能被搜到。`@` 面板必须用这个，否则用户会反复踩
+   *   "文件确实存在但搜不到"的坑。
+   *
+   * `refresh: true` 丢弃缓存重建索引（文件系统变化后用）。
+   */
+  searchWorkspaceFiles(input: {
+    rootPath: string;
+    query: string;
+    limit?: number;
+    refresh?: boolean;
+  }): Promise<WorkspaceFileSearchResult>;
 
   /**
    * 文件树变更事件（ZCode `WorkspaceFileTree` 的 watcher）。

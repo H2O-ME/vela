@@ -153,6 +153,26 @@ export const WORKSPACE_FILE_LIST_LIMITS = {
 } as const;
 
 /**
+ * workspace 文件搜索结果（composer `@` 引用的数据源）。
+ *
+ * 为什么需要服务端搜索：`listWorkspaceFiles` 是"取前 N 个文件"的索引快照，
+ * 遍历到上限就停——大仓库里靠后的目录根本不在结果里，客户端再怎么过滤也
+ * 找不到那些文件（实机复现：`@` 输入文件名无结果）。
+ * ZCode 同样在服务端建索引并搜索（`fileService.searchWorkspaceFiles`），
+ * 客户端只负责展示与键盘导航。
+ *
+ * `truncated` 表示索引本身没覆盖全部文件（超过 `maxFiles`），不是"结果被截断"。
+ */
+export interface WorkspaceFileSearchResult {
+  /** 相对 workspace 根，按相关度降序。 */
+  files: string[];
+  truncated: boolean;
+}
+
+/** ZCode `WORKSPACE_FILE_SEARCH_DISPLAY_CAP`：结果集的安全上限。 */
+export const WORKSPACE_FILE_SEARCH_DISPLAY_CAP = 1_000;
+
+/**
  * 文本读取上限，照 ZCode `fileService.ts` 的 `MAX_TEXT_READ_BYTES`。
  *
  * 读取必须走 file handle 的 offset/length：先 `readFile` 再切片会把整文件读进

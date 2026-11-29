@@ -7,6 +7,7 @@ import type {
   FileTextSlice,
   FileTreeChange,
   WorkspaceFileList,
+  WorkspaceFileSearchResult,
 } from "@vela/shared";
 import { Emitter, type Event } from "@vela/rpc";
 import type { IFileService } from "#src/file/contract.js";
@@ -66,6 +67,15 @@ export class FileService implements IFileService {
     limit?: number;
   }): Promise<WorkspaceFileList> {
     return this.files.listWorkspaceFiles(input);
+  }
+
+  searchWorkspaceFiles(input: {
+    rootPath: string;
+    query: string;
+    limit?: number;
+    refresh?: boolean;
+  }): Promise<WorkspaceFileSearchResult> {
+    return this.files.searchWorkspaceFiles(input);
   }
 
   onDynamicFileTreeChanged(params: {

@@ -25,6 +25,7 @@ import {
   sidebarTimelineHeadings,
 } from "../lib/sidebarTimeline.js";
 import { compareSessionListItemsWithRunningFirst } from "../lib/taskListOrdering.js";
+import { useRowArchiveConfirm } from "../lib/useRowArchiveConfirm.js";
 import {
   readProjectExpanded,
   readProjectSidebarView,
@@ -102,6 +103,14 @@ export function ProjectSidebar({
   const [deleteTarget, setDeleteTarget] = useState<DeleteTarget | null>(null);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [busy, setBusy] = useState(false);
+  /**
+   * 行内归档确认（ZCode `TaskList.pendingArchiveTaskId` 同语义）：
+   * 第一次点归档只进入确认态，第二次点才真正归档。取消出口在 hook 内
+   * （Escape / 行外 pointerdown），鼠标移出不取消。
+   */
+  const rowArchive = useRowArchiveConfirm({
+    onSubmit: (sessionId) => patchSession({ sessionId, archived: true }),
+  });
 
   // 两层排序（ZCode `taskListOrdering`）：运行中置顶；非运行层按 updatedAt 降序。
   const sortedSessions = useMemo(
@@ -251,6 +260,7 @@ export function ProjectSidebar({
 
   async function archiveTask(session: Session): Promise<void> {
     closeContextMenu();
+    rowArchive.cancel();
     await patchSession({ sessionId: session.id, archived: true });
   }
 
@@ -306,6 +316,12 @@ export function ProjectSidebar({
                 ? "loading"
                 : "none"
         }
+        archiveConfirming={rowArchive.confirmingId === session.id}
+        archiveDisabledReason={
+          sessionPhase === "running" || sessionPhase === "prewarming"
+            ? t("taskList.archiveBlockedWhileRunning")
+            : undefined
+        }
         onClick={() => void selectSession(session.id)}
         onDoubleClick={() => {
           setRenameTarget({
@@ -316,6 +332,8 @@ export function ProjectSidebar({
           setRenameOpen(true);
         }}
         onContextMenu={(event) => openTaskContext(session, event)}
+        onArchive={() => rowArchive.requestConfirm(session.id)}
+        onCancelArchiveConfirm={rowArchive.cancel}
       />
     );
   }
