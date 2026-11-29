@@ -18,6 +18,8 @@ import type {
 } from "../src/provider.js";
 import type { PermissionBroker } from "../src/permission.js";
 import {
+  OUTPUT_TOKEN_CONTINUE_PROMPT,
+  OutputTokenLimitError,
   AgentStepLimitError,
   TOOL_CANCELLED_CODE,
   runTurn,
@@ -879,4 +881,84 @@ test("refreshTools swaps the tool table before each model request", async () => 
   assert.equal(events.rows.get("call_base")?.status, "success");
   assert.equal(events.rows.get("call_extra")?.status, "success");
   assert.equal(events.rows.get("call_extra")?.output, "extra ran");
+});
+
+test("length finish 续写：保留 partial，追加隐藏提醒后继续", async () => {
+  const root = workspace("output-continuation");
+  const provider = scriptedProvider([
+    // 第 1 轮：输出被截断（finish=length），partial 正文先入历史。
+    [
+      { type: "text.delta", text: "被截断的一" },
+      { type: "finish", reason: "length" },
+    ],
+    // 第 2 轮：模型看到续写提醒后正常收尾。
+    [
+      { type: "text.delta", text: "半段话。" },
+      { type: "finish", reason: "stop" },
+    ],
+  ]);
+
+  const events = createEvents();
+  await runTurn({
+    sessionId: "ses_test",
+    turnId: "turn_cont",
+    rootPath: root,
+    systemPrompt: "test",
+    history: [],
+    userInput: "讲个故事",
+    provider,
+    tools: new ToolRegistry(builtinTools),
+    permissions: allowAll,
+    signal: new AbortController().signal,
+    events,
+  });
+
+  // 第 2 次请求必须带上续写提醒（隐藏用户消息，最后一条）。
+  const lastMessage = provider.calls[1]?.messages.at(-1);
+  assert.equal(lastMessage?.role, "user");
+  assert.equal(lastMessage?.content, OUTPUT_TOKEN_CONTINUE_PROMPT);
+  // partial 正文已在历史里，模型才能从中断处接。
+  const round2Messages = provider.calls[1]?.messages ?? [];
+  const assistant = round2Messages.find(
+    (message) => message.role === "assistant",
+  );
+  assert.ok(assistant, "partial assistant 必须先入历史");
+  // 两次轮次的文本增量都会进 events.text：partial + 续写收尾。
+  assert.equal(events.text, "被截断的一半段话。");
+});
+
+test("length finish 续写 3 次仍截断 → OutputTokenLimitError", async () => {
+  const root = workspace("output-exhausted");
+  const lengthRound: StreamEvent[] = [
+    { type: "text.delta", text: "还是太长" },
+    { type: "finish", reason: "length" },
+  ];
+  const provider = scriptedProvider([
+    lengthRound,
+    lengthRound,
+    lengthRound,
+    lengthRound,
+  ]);
+
+  const events = createEvents();
+  await assert.rejects(
+    runTurn({
+      sessionId: "ses_test",
+      turnId: "turn_exhausted",
+      rootPath: root,
+      systemPrompt: "test",
+      history: [],
+      userInput: "讲个超长故事",
+      provider,
+      tools: new ToolRegistry(builtinTools),
+      permissions: allowAll,
+      signal: new AbortController().signal,
+      events,
+    }),
+    (error: Error) => {
+      assert.ok(error instanceof OutputTokenLimitError);
+      assert.equal(error.name, "OutputTokenLimitError");
+      return true;
+    },
+  );
 });

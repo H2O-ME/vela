@@ -1,17 +1,33 @@
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import { createAnthropic } from "@ai-sdk/anthropic";
-import { streamText, jsonSchema, type LanguageModel, type ModelMessage, type ToolSet } from "ai";
-import type { ModelProvider, StreamChatParams, StreamEvent } from "@vela/agent-core";
+import {
+  streamText,
+  jsonSchema,
+  type LanguageModel,
+  type ModelMessage,
+  type ToolSet,
+} from "ai";
+import type {
+  ModelProvider,
+  StreamChatParams,
+  StreamEvent,
+} from "@vela/agent-core";
 import { toModelMessages } from "./messages.js";
+import {
+  resolveRetryOptions,
+  type ModelRetryOptions,
+  type ResolvedRetryOptions,
+} from "./retry.js";
+import { createRetryableStream } from "./stream-retry.js";
 
 /**
  * 基于 Vercel AI SDK 的 Provider 实现。
  *
  * 选择 AI SDK 的理由与 ZCode 一致：它把各家 API 的差异（工具调用格式、
  * reasoning 字段、usage 统计）收敛成同一套流事件，从而让 Agent loop
- * 完全不需要知道对面是哪一家。ZCode 在 `adapters/src/model` 里对 AI SDK
- * 又叠了一层重试/安全/审计；Vela 目前只需要"正确地把流事件翻译出来"，
- * 这层复杂度等真实运维需求出现再补。
+ * 完全不需要知道对面是哪一家。重试与失败分类照 ZCode `adapters/src/model`
+ * 由本层统一负责（`retry.ts` / `stream-retry.ts`）：AI SDK 内部重试关闭，
+ * 它拿不到 Retry-After，也区分不了"值得重试的瞬态失败"与确定性失败。
  *
  * 凭证生命周期：由调用方在每次执行时传入，Provider 实例不缓存 apiKey，
  * 因此用户在设置里换了密钥后，下一次请求立即生效。
@@ -23,6 +39,8 @@ export interface ProviderCreateInput {
   baseUrl: string | null;
   apiKey: string | null;
   kind: string;
+  /** 重试预算；缺省读 VELA_MODEL_RETRY_* 环境变量，再回落 ZCode 同款默认档。 */
+  retry?: ModelRetryOptions;
 }
 
 const DEFAULT_OPENAI_BASE_URL = "https://api.openai.com/v1";
@@ -42,18 +60,26 @@ function normalizeAnthropicBaseUrl(url: string): string {
 
 export function createModelProvider(input: ProviderCreateInput): ModelProvider {
   const model = resolveLanguageModel(input);
+  // 重试档位在 Provider 构造时解析一次（env 只在 Host 进程读一次）；
+  // ZCode 的 resolveAiSdkModelRetryOptions 同样在请求装配时定型。
+  const retry: ResolvedRetryOptions = resolveRetryOptions(
+    input.retry,
+    process.env,
+  );
 
   return {
     id: input.providerId,
     modelId: input.modelId,
-    streamChat: (params) => streamModel(model, params),
+    streamChat: (params) => streamModel(model, params, retry),
   };
 }
 
 function resolveLanguageModel(input: ProviderCreateInput): LanguageModel {
   if (input.kind === "anthropic") {
     const anthropic = createAnthropic({
-      baseURL: normalizeAnthropicBaseUrl(input.baseUrl ?? DEFAULT_ANTHROPIC_BASE_URL),
+      baseURL: normalizeAnthropicBaseUrl(
+        input.baseUrl ?? DEFAULT_ANTHROPIC_BASE_URL,
+      ),
       apiKey: input.apiKey ?? undefined,
     });
     return anthropic(input.modelId);
@@ -77,13 +103,26 @@ function resolveLanguageModel(input: ProviderCreateInput): LanguageModel {
 async function* streamModel(
   model: LanguageModel,
   params: StreamChatParams,
+  retry: ResolvedRetryOptions,
+): AsyncIterable<StreamEvent> {
+  // attempt 循环在 createRetryableStream：前奏缓冲 + 空补全重试 + 退避。
+  // SDK 的内部重试必须保持 0 —— 它不知道我们的前奏缓冲边界，会在已下发
+  // 增量后悄悄重发请求，造成事件重复。
+  yield* createRetryableStream(() => streamOnce(model, params), {
+    retry,
+    signal: params.signal,
+  });
+}
+
+async function* streamOnce(
+  model: LanguageModel,
+  params: StreamChatParams,
 ): AsyncIterable<StreamEvent> {
   const result = streamText({
     model,
     system: params.systemPrompt,
     messages: toModelMessages(params.messages) as ModelMessage[],
     tools: buildToolSet(params),
-    // 重试由上层决定；这里重试会让工具调用可能被重复执行。
     maxRetries: 0,
     abortSignal: params.signal,
   });
@@ -101,11 +140,19 @@ async function* streamModel(
         break;
 
       case "tool-input-start":
-        yield { type: "toolCall.start", toolCallId: chunk.id, toolName: chunk.toolName };
+        yield {
+          type: "toolCall.start",
+          toolCallId: chunk.id,
+          toolName: chunk.toolName,
+        };
         break;
 
       case "tool-input-delta":
-        yield { type: "toolCall.delta", toolCallId: chunk.id, inputTextDelta: chunk.delta };
+        yield {
+          type: "toolCall.delta",
+          toolCallId: chunk.id,
+          inputTextDelta: chunk.delta,
+        };
         break;
 
       case "tool-input-end":

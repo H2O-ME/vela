@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
+import { OutputTokenLimitError } from "@vela/agent-core";
 
 /**
  * Provider 模型类错误的分类（照 ZCode `runtime/helpers/model-errors.ts` 的
@@ -13,6 +14,7 @@ export interface ClassifiedModelError {
   code:
     | "fault.contextExceeded"
     | "fault.contentFilter"
+    | "fault.outputLimit"
     | "fault.providerRequest";
   recoverable: boolean;
   message: string;
@@ -75,6 +77,16 @@ function matchesAny(
 }
 
 export function classifyModelError(error: unknown): ClassifiedModelError {
+  // 3 次续写仍被输出上限截断的确定终态（ZCode OUTPUT_TOKEN_LIMIT_ERROR_MESSAGE）；
+  // 新一轮对话是正常的重试路径，因此 recoverable=true。
+  if (error instanceof OutputTokenLimitError) {
+    return {
+      code: "fault.outputLimit",
+      recoverable: true,
+      message: error.message,
+    };
+  }
+
   const messages = collectMessages(error);
   const raw =
     error instanceof Error

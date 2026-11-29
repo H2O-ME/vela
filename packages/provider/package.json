@@ -6,6 +6,9 @@
   "exports": {
     ".": "./src/index.ts"
   },
+  "scripts": {
+    "test": "tsx --test test/*.test.ts"
+  },
   "dependencies": {
     "@vela/agent-core": "workspace:*",
     "@vela/shared": "workspace:*",

@@ -1,11 +1,22 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { OutputTokenLimitError } from "@vela/agent-core";
 import { classifyModelError } from "../src/model-error-classify.js";
 
 /**
  * Provider 错误分类（照 ZCode `model-errors.ts` 的标记集）：
- * 窗口超限 / 内容过滤 / 一般请求错误，沿 cause 链查找标记。
+ * 窗口超限 / 内容过滤 / 输出上限 / 一般请求错误，沿 cause 链查找标记。
  */
+
+test("输出上限终态有独立 fault 码且可恢复", () => {
+  const classified = classifyModelError(new OutputTokenLimitError());
+  assert.equal(classified.code, "fault.outputLimit");
+  assert.equal(classified.recoverable, true);
+  assert.equal(
+    classified.message,
+    "The model's response exceeded the output token maximum.",
+  );
+});
 
 test("窗口超限按 cause 链识别", () => {
   const error = new Error("request failed", {

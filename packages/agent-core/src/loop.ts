@@ -171,6 +171,29 @@ export class AgentStepLimitError extends Error {
   }
 }
 
+/**
+ * 输出 token 续写（ZCode `runtime/methods/turn-output-token-continuation.ts`）。
+ *
+ * finish=length 表示模型输出被输出上限截断，不是失败：保留已产出的 partial，
+ * 追加一条隐藏的用户提醒让它"从中断处接着写"，最多 3 次。提示词照 ZCode
+ * 原文 —— 不道歉、不复述、从截断点继续。
+ */
+export const OUTPUT_TOKEN_CONTINUE_PROMPT =
+  "Output token limit hit. Resume directly — no apology, no recap of what you were doing. Pick up mid-thought if that is where the cut happened. Break remaining work into smaller pieces.";
+
+export const OUTPUT_TOKEN_LIMIT_ERROR_MESSAGE =
+  "The model's response exceeded the output token maximum.";
+
+const MAX_OUTPUT_TOKEN_CONTINUATIONS = 3;
+
+/** 3 次续写全部再次截断后按输出上限报错，不再无限探测（ZCode 同上限）。 */
+export class OutputTokenLimitError extends Error {
+  constructor() {
+    super(OUTPUT_TOKEN_LIMIT_ERROR_MESSAGE);
+    this.name = "OutputTokenLimitError";
+  }
+}
+
 export async function runTurn(input: RunTurnInput): Promise<void> {
   const messages: ChatMessage[] = [
     ...input.history,
@@ -191,6 +214,7 @@ export async function runTurn(input: RunTurnInput): Promise<void> {
   // 工具表按模型请求刷新（ZCode tools/list_changed 轮内重建）：MCP 服务器
   // 在轮内通知工具变化或新连上时，下一次模型请求就能看到新表，而不是等下一轮。
   let activeTools = input.tools;
+  let outputTokenContinuations = 0;
   for (let step = 0; ; step += 1) {
     if (input.maxSteps !== undefined && step >= input.maxSteps) {
       throw new AgentStepLimitError(input.maxSteps);
@@ -210,13 +234,26 @@ export async function runTurn(input: RunTurnInput): Promise<void> {
     for (const call of round.toolCalls.values()) parts.push(call);
     if (parts.length > 0) messages.push({ role: "assistant", content: parts });
 
-    // 没有工具调用即为终点。finishReason 只用于诊断，不改变控制流：
-    // 某些 Provider 在带工具调用时仍返回 stop，因此以"是否真的有工具调用"为准。
+    // 没有工具调用即为终点。某些 Provider 在带工具调用时仍返回 stop，
+    // 因此以"是否真的有工具调用"为准。
     //
-    // `length`（输出被截断）不再向文本里注入提示：ZCode 从不改写模型原文，
-    // 那会让历史里出现模型没说过的话。正确做法是 output-token continuation /
-    // compaction，属于尚未实现的能力（见 AGENTS.md 已知偏离）。
-    if (round.toolCalls.size === 0) return;
+    // `length`（输出被截断）照 ZCode output-token continuation 处理：保留
+    // partial（上方已入历史），追加一条隐藏的用户提醒让它从中断处继续，
+    // 不向模型原文里注入提示。3 次续写仍截断则按输出上限报错。
+    if (round.toolCalls.size === 0) {
+      if (round.finishReason === "length") {
+        if (outputTokenContinuations < MAX_OUTPUT_TOKEN_CONTINUATIONS) {
+          outputTokenContinuations += 1;
+          messages.push({
+            role: "user",
+            content: OUTPUT_TOKEN_CONTINUE_PROMPT,
+          });
+          continue;
+        }
+        throw new OutputTokenLimitError();
+      }
+      return;
+    }
 
     // 工具执行顺序：
     // - 连续且 concurrentSafe 的只读工具并行（最多 4 个），提交顺序仍按模型输出；

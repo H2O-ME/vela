@@ -3,6 +3,8 @@ import { createModelProvider } from "./providers.js";
 
 export * from "./providers.js";
 export * from "./messages.js";
+export * from "./retry.js";
+export * from "./stream-retry.js";
 
 /**
  * 内置 Provider 预设。
@@ -16,7 +18,12 @@ export interface ProviderPreset {
   name: string;
   kind: "openai-compatible" | "anthropic";
   baseUrl: string | null;
-  models: Array<{ id: string; name: string; contextWindow: number | null; supportsTools: boolean }>;
+  models: Array<{
+    id: string;
+    name: string;
+    contextWindow: number | null;
+    supportsTools: boolean;
+  }>;
 }
 
 export const providerPresets: readonly ProviderPreset[] = [
@@ -27,7 +34,12 @@ export const providerPresets: readonly ProviderPreset[] = [
     baseUrl: null,
     models: [
       { id: "gpt-5", name: "GPT-5", contextWindow: null, supportsTools: true },
-      { id: "gpt-5-mini", name: "GPT-5 Mini", contextWindow: null, supportsTools: true },
+      {
+        id: "gpt-5-mini",
+        name: "GPT-5 Mini",
+        contextWindow: null,
+        supportsTools: true,
+      },
     ],
   },
   {
@@ -42,7 +54,12 @@ export const providerPresets: readonly ProviderPreset[] = [
         contextWindow: null,
         supportsTools: true,
       },
-      { id: "claude-opus-4-1", name: "Claude Opus 4.1", contextWindow: null, supportsTools: true },
+      {
+        id: "claude-opus-4-1",
+        name: "Claude Opus 4.1",
+        contextWindow: null,
+        supportsTools: true,
+      },
     ],
   },
 ];
