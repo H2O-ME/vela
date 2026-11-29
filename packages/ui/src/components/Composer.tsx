@@ -276,7 +276,9 @@ export function Composer({
       ) : null}
       <div
         className={cn(
-          "relative flex flex-col gap-3 overflow-hidden rounded-2xl border-[0.5px] border-[var(--color-input-border)] bg-[var(--color-input)] p-3",
+          // backdrop-blur 照 ZCode 状态胶囊/composer：时间线内容从 dock 卡片
+          // 后面经过时是虚化的，不再出现"内容被硬切一刀"的观感。
+          "relative flex flex-col gap-3 overflow-hidden rounded-2xl border-[0.5px] border-[var(--color-input-border)] bg-[var(--color-input)] p-3 backdrop-blur-md",
           "shadow-[var(--shadow-composer-soft)] transition-colors",
           "hover:border-[var(--color-input-border-hover)]",
           "focus-within:border-[var(--color-input-border-focused)]! focus-within:bg-[var(--color-input-focused)]",

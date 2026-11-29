@@ -1,12 +1,16 @@
 import {
+  Fragment,
   useEffect,
+  useMemo,
   useState,
   type ReactNode,
   type SyntheticEvent,
 } from "react";
 import {
   AlertCircle,
+  ChevronRight,
   ExternalLink,
+  FileCode2,
   FileWarning,
   LoaderCircle,
 } from "lucide-react";
@@ -95,6 +99,11 @@ export function PreviewPane({
 }) {
   const { fileService } = useVelaServices();
   const [state, setState] = useState<PreviewState>({ status: "loading" });
+  // 面包屑段（ZCode normalizeBreadcrumbPathSegments 同职责）：按 / 拆相对路径。
+  const pathSegments = useMemo(
+    () => relativePath.split("/").filter(Boolean),
+    [relativePath],
+  );
 
   useEffect(() => {
     let disposed = false;
@@ -255,31 +264,58 @@ export function PreviewPane({
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex h-9 flex-none items-center gap-2 border-b border-[var(--color-border)] px-2">
-        <span
-          className="min-w-0 flex-1 truncate text-ui-base text-[var(--color-foreground-subtle)]"
+      {/* header 照 ZCode `PreviewPane.tsx`（1560-1601 行）：h-10、bg-surface/30、
+          面包屑路径（目录段 subtle + ChevronRight 分隔 + 文件名 foreground 带图标）、
+          右侧动作区 pr-1.5。Vela 没有下拉菜单体系，只保留「在编辑器中打开」。 */}
+      <div className="flex h-10 min-w-0 flex-none items-center gap-2 border-b border-[var(--color-border)] bg-[var(--color-surface)]/30">
+        <div
+          className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto px-3 text-ui-base [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
           title={relativePath}
         >
-          {relativePath}
-        </span>
-        {window.vela ? (
-          <button
-            type="button"
-            title={t("chat.changeSummary.openInEditor")}
-            aria-label={t("chat.changeSummary.openInEditor")}
-            onClick={() => {
-              // 只读预览不提供编辑；"在编辑器中打开"交给系统默认程序。
-              const separator = window.vela?.platform === "win32" ? "\\" : "/";
-              const root = rootPath.replace(/[\\/]+$/, "");
-              void window.vela?.openPath(
-                `${root}${separator}${relativePath.split("/").join(separator)}`,
-              );
-            }}
-            className="flex size-7 shrink-0 items-center justify-center rounded-md text-[var(--color-foreground-subtle)] transition-colors hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-foreground)]"
-          >
-            <ExternalLink className="size-3.5" strokeWidth={1.8} />
-          </button>
-        ) : null}
+          {pathSegments.slice(0, -1).map((segment, index) => (
+            <Fragment key={`${index}:${segment}`}>
+              <span className="shrink-0 text-[var(--color-foreground-subtle)]">
+                {segment}
+              </span>
+              <ChevronRight
+                className="size-3.5 shrink-0 text-[var(--color-foreground-subtlest)]"
+                strokeWidth={2}
+                aria-hidden="true"
+              />
+            </Fragment>
+          ))}
+          <span className="inline-flex min-w-0 items-center gap-1 text-[var(--color-foreground)]">
+            <FileCode2
+              className="size-3.5 shrink-0"
+              strokeWidth={1.8}
+              aria-hidden="true"
+            />
+            <span className="truncate">
+              {pathSegments.at(-1) ?? relativePath}
+            </span>
+          </span>
+        </div>
+        <div className="flex shrink-0 items-center gap-2 pr-1.5">
+          {window.vela ? (
+            <button
+              type="button"
+              title={t("chat.changeSummary.openInEditor")}
+              aria-label={t("chat.changeSummary.openInEditor")}
+              onClick={() => {
+                // 只读预览不提供编辑；"在编辑器中打开"交给系统默认程序。
+                const separator =
+                  window.vela?.platform === "win32" ? "\\" : "/";
+                const root = rootPath.replace(/[\\/]+$/, "");
+                void window.vela?.openPath(
+                  `${root}${separator}${relativePath.split("/").join(separator)}`,
+                );
+              }}
+              className="flex size-7 shrink-0 items-center justify-center rounded-md text-[var(--color-foreground-subtle)] transition-colors hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-foreground)]"
+            >
+              <ExternalLink className="size-3.5" strokeWidth={1.8} />
+            </button>
+          ) : null}
+        </div>
       </div>
       {state.status === "image" ? (
         // 照 ZCode `ImagePreviewContent`（非 fitToContainer 分支）：原始尺寸展示，

@@ -34,13 +34,16 @@ export function ConversationPlanCapsule() {
   const Icon = completed ? CheckCircle2 : ListChecks;
 
   return (
+    // 照 ZCode `ConversationStatusPanel` 的 todo StatusCapsule：居中的紧凑
+    // 药丸（h-8 rounded-full、0.5px input 边框、input 底色 + backdrop-blur、
+    // composer 软阴影），不是通栏卡片；图标 + 状态文案 + N/M 计数。
     <div className="mx-auto w-full max-w-6xl px-4 pb-1 @md/conversation:px-6">
-      <div className="overflow-hidden rounded-xl border border-[var(--color-border)] bg-[var(--color-card)]">
+      <div className="flex flex-col items-center">
         <button
           type="button"
           aria-expanded={open}
           onClick={() => setOpen((value) => !value)}
-          className="flex h-8 w-full items-center gap-2 px-2.5 text-left text-ui-base text-[var(--color-foreground)] transition-colors hover:bg-[var(--color-hover)]"
+          className="flex h-8 min-w-min max-w-64 items-center gap-1.5 rounded-full border-[0.5px] border-[var(--color-input-border)] bg-[var(--color-input)] pl-2 pr-2.5 text-ui-base text-[var(--color-foreground)] shadow-[var(--shadow-composer-soft)] backdrop-blur-md transition-colors hover:bg-[var(--color-surface-hover)]"
         >
           <Icon
             className={cn(
@@ -52,10 +55,10 @@ export function ConversationPlanCapsule() {
             strokeWidth={1.8}
             aria-hidden="true"
           />
-          <span className="min-w-0 flex-1 truncate font-medium">
+          <span className="min-w-0 truncate">
             {t(`chat.capsule.todo.${status}`)}
           </span>
-          <span className="shrink-0 font-mono text-ui-sm tabular-nums text-[var(--color-foreground-subtle)]">
+          <span className="shrink-0 text-ui-sm tabular-nums text-[var(--color-foreground-subtle)]">
             {summary.completed}/{summary.total}
           </span>
           <ChevronDown
@@ -68,10 +71,14 @@ export function ConversationPlanCapsule() {
           />
         </button>
         <CollapsiblePanel open={open}>
-          <div className="flex flex-col gap-1 border-t border-[var(--color-border)] px-2.5 py-2">
-            {todos.map((todo, index) => (
-              <TodoRow key={`${index}:${todo.content}`} todo={todo} />
-            ))}
+          {/* 展开清单照 ZCode popover 内容形态：向上浮出的圆角面板同样式，
+              这里用文档流面板表达（无 Radix Popover），宽窄随胶囊容器。 */}
+          <div className="mt-2 w-full rounded-xl border border-[var(--color-border)] bg-[var(--color-panel)] p-2 shadow-[var(--shadow-menu)]">
+            <div className="flex flex-col gap-0.5">
+              {todos.map((todo, index) => (
+                <TodoRow key={`${index}:${todo.content}`} todo={todo} />
+              ))}
+            </div>
           </div>
         </CollapsiblePanel>
       </div>
@@ -79,11 +86,12 @@ export function ConversationPlanCapsule() {
   );
 }
 
+/** 清单项照 ZCode `PlanStatusSection`：行 hover、状态图标 + 文本着色，无优先级徽标。 */
 function TodoRow({ todo }: { todo: TodoItem }) {
   const done = todo.status === "completed";
   const running = todo.status === "in_progress";
   return (
-    <div className="flex min-w-0 items-start gap-2 text-ui-base">
+    <div className="flex min-h-8 items-start gap-2 rounded-lg px-2 py-1.5 text-ui-base hover:bg-[var(--color-hover)]">
       {done ? (
         <CheckCircle2
           className="mt-0.5 size-3.5 shrink-0 text-[var(--color-success)]"
@@ -92,7 +100,7 @@ function TodoRow({ todo }: { todo: TodoItem }) {
         />
       ) : running ? (
         <CircleDashed
-          className="mt-0.5 size-3.5 shrink-0 animate-spin text-[var(--color-accent)]"
+          className="mt-0.5 size-3.5 shrink-0 animate-spin text-[var(--color-foreground)]"
           strokeWidth={2}
           aria-hidden="true"
         />
@@ -105,7 +113,7 @@ function TodoRow({ todo }: { todo: TodoItem }) {
       )}
       <span
         className={cn(
-          "min-w-0 flex-1 break-words",
+          "min-w-0 flex-1 break-words leading-5",
           done
             ? "text-[var(--color-foreground-subtlest)] line-through"
             : running
@@ -115,11 +123,6 @@ function TodoRow({ todo }: { todo: TodoItem }) {
       >
         {todo.content}
       </span>
-      {todo.priority === "high" ? (
-        <span className="shrink-0 rounded-sm bg-[var(--color-warning-surface)] px-1 text-ui-xs text-[var(--color-warning)]">
-          P1
-        </span>
-      ) : null}
     </div>
   );
 }

@@ -1,4 +1,10 @@
-import { useEffect, useState, type Dispatch, type SetStateAction } from "react";
+import {
+  memo,
+  useEffect,
+  useState,
+  type Dispatch,
+  type SetStateAction,
+} from "react";
 import {
   Brain,
   ChevronRight,
@@ -33,7 +39,16 @@ import {
 
 export { AssistantTextActions } from "./ConversationContentRows.js";
 
-export function ConversationRowView({ row }: { row: ConversationRow }) {
+/**
+ * 行分发器（ZCode `ConversationRowView = memo(...)` 同款 memo 边界）。
+ * store 的行对象不可变更新：未被 delta 触及的行保持引用稳定，
+ * memo 后流式帧只重渲被触碰的那一行。
+ */
+export const ConversationRowView = memo(function ConversationRowView({
+  row,
+}: {
+  row: ConversationRow;
+}) {
   switch (row.kind) {
     case "userInput":
       return <UserMessage row={row} />;
@@ -63,7 +78,7 @@ export function ConversationRowView({ row }: { row: ConversationRow }) {
       // 由时间线容器处理；这里返回 null 只是类型兜底。
       return null;
   }
-}
+});
 
 type ToolRow = ConversationRowOf<"toolCall">;
 
@@ -373,82 +388,88 @@ export type ToolGroupRowItem =
   | ConversationRowOf<"toolCall">
   | ConversationRowOf<"reasoning">;
 
-export function ToolGroupRow({ rows }: { rows: ToolGroupRowItem[] }) {
-  const first = rows[0];
-  const [open, setOpen] = usePersistedToolOpen(
-    first ? `group:${first.rowId}` : "group:empty",
-  );
-  const scroll = useBottomFollowingScroll(open, rows);
-  // 组图标 = 组首行的代表图标；纯思考组用 Brain（ZCode reasoning 组同语义）。
-  const Icon = first
-    ? first.kind === "reasoning"
-      ? Brain
-      : toolIcon(first.toolName)
-    : Wrench;
-  const statistics = formatToolGroupStatistics(
-    rows.filter((row): row is ToolRow => row.kind === "toolCall"),
-  );
-  const running = rows.some(
-    (row) => row.kind === "toolCall" && isRunningStatus(row.status),
-  );
+export const ToolGroupRow = memo(
+  function ToolGroupRow({ rows }: { rows: ToolGroupRowItem[] }) {
+    const first = rows[0];
+    const [open, setOpen] = usePersistedToolOpen(
+      first ? `group:${first.rowId}` : "group:empty",
+    );
+    const scroll = useBottomFollowingScroll(open, rows);
+    // 组图标 = 组首行的代表图标；纯思考组用 Brain（ZCode reasoning 组同语义）。
+    const Icon = first
+      ? first.kind === "reasoning"
+        ? Brain
+        : toolIcon(first.toolName)
+      : Wrench;
+    const statistics = formatToolGroupStatistics(
+      rows.filter((row): row is ToolRow => row.kind === "toolCall"),
+    );
+    const running = rows.some(
+      (row) => row.kind === "toolCall" && isRunningStatus(row.status),
+    );
 
-  return (
-    <div className="flex w-full min-w-0 flex-col">
-      <button
-        type="button"
-        aria-expanded={open}
-        onClick={() => setOpen((value) => !value)}
-        className="group/tool-summary flex w-fit max-w-full min-w-0 items-center gap-2 text-left text-ui-base"
-      >
-        <Icon
-          data-tool-icon="true"
-          className="size-4 shrink-0 text-[var(--color-foreground-subtle)] group-hover/tool-summary:text-[var(--color-foreground)]"
-          strokeWidth={1.8}
-          aria-hidden="true"
-        />
-        <span
-          className={cn(
-            "min-w-0 truncate text-[var(--color-foreground-subtle)]",
-            running && "animated-gradient-text",
-          )}
-          title={statistics}
+    return (
+      <div className="flex w-full min-w-0 flex-col">
+        <button
+          type="button"
+          aria-expanded={open}
+          onClick={() => setOpen((value) => !value)}
+          className="group/tool-summary flex w-fit max-w-full min-w-0 items-center gap-2 text-left text-ui-base"
         >
-          {statistics}
-        </span>
-        <ChevronRight
-          className={cn(
-            "size-4 shrink-0 text-[var(--color-foreground-subtlest)] opacity-0 transition-transform duration-200 group-hover/tool-summary:opacity-100",
-            open && "rotate-90 opacity-100",
-          )}
-          strokeWidth={2}
-          aria-hidden="true"
-        />
-      </button>
+          <Icon
+            data-tool-icon="true"
+            className="size-4 shrink-0 text-[var(--color-foreground-subtle)] group-hover/tool-summary:text-[var(--color-foreground)]"
+            strokeWidth={1.8}
+            aria-hidden="true"
+          />
+          <span
+            className={cn(
+              "min-w-0 truncate text-[var(--color-foreground-subtle)]",
+              running && "animated-gradient-text",
+            )}
+            title={statistics}
+          >
+            {statistics}
+          </span>
+          <ChevronRight
+            className={cn(
+              "size-4 shrink-0 text-[var(--color-foreground-subtlest)] opacity-0 transition-transform duration-200 group-hover/tool-summary:opacity-100",
+              open && "rotate-90 opacity-100",
+            )}
+            strokeWidth={2}
+            aria-hidden="true"
+          />
+        </button>
 
-      <CollapsiblePanel open={open}>
-        {/* 分组内容照 ZCode ConsecutiveSummaryGroup：左侧导线 + gap-1，
+        <CollapsiblePanel open={open}>
+          {/* 分组内容照 ZCode ConsecutiveSummaryGroup：左侧导线 + gap-1，
             子项不再重复图标与思考导线。展开上限 16lh + 30 spacing，
             超出后在组内滚动；否则 20 条工具会把整轮撑到无限高。
             贴底跟随与滚动遮罩照 ZCode useBottomFollowingScroll/scrollMask。 */}
-        <div
-          ref={scroll.scrollRef}
-          onScroll={scroll.onScroll}
-          style={scroll.maskStyle}
-          data-scroll-mask={scroll.maskData}
-          className="relative mt-2 ml-2 flex max-h-[calc(16lh+30*var(--spacing))] flex-col gap-1 overflow-y-auto pl-4 before:absolute before:inset-y-0 before:left-0 before:border-l before:border-[var(--color-border)] [&_[data-reasoning-content]]:ml-0 [&_[data-reasoning-content]]:border-l-0 [&_[data-reasoning-content]]:pl-0 [&_[data-tool-icon]]:hidden"
-        >
-          <div ref={scroll.contentRef} className="flex flex-col gap-1">
-            {rows.map((row) =>
-              row.kind === "toolCall" ? (
-                <ToolCallRow key={row.rowId} row={row} />
-              ) : (
-                // 思考行进组后去掉自己的导线与缩进（data-reasoning-content 覆盖已就位）。
-                <ReasoningRowView key={row.rowId} row={row} />
-              ),
-            )}
+          <div
+            ref={scroll.scrollRef}
+            onScroll={scroll.onScroll}
+            style={scroll.maskStyle}
+            data-scroll-mask={scroll.maskData}
+            className="relative mt-2 ml-2 flex max-h-[calc(16lh+30*var(--spacing))] flex-col gap-1 overflow-y-auto pl-4 before:absolute before:inset-y-0 before:left-0 before:border-l before:border-[var(--color-border)] [&_[data-reasoning-content]]:ml-0 [&_[data-reasoning-content]]:border-l-0 [&_[data-reasoning-content]]:pl-0 [&_[data-tool-icon]]:hidden"
+          >
+            <div ref={scroll.contentRef} className="flex flex-col gap-1">
+              {rows.map((row) =>
+                row.kind === "toolCall" ? (
+                  <ToolCallRow key={row.rowId} row={row} />
+                ) : (
+                  // 思考行进组后去掉自己的导线与缩进（data-reasoning-content 覆盖已就位）。
+                  <ReasoningRowView key={row.rowId} row={row} />
+                ),
+              )}
+            </div>
           </div>
-        </div>
-      </CollapsiblePanel>
-    </div>
-  );
-}
+        </CollapsiblePanel>
+      </div>
+    );
+  },
+  (prev, next) =>
+    // 组数组每次分组都是新数组：逐项比对行引用（ZCode memo 边界同语义）。
+    prev.rows.length === next.rows.length &&
+    prev.rows.every((row, index) => row === next.rows[index]),
+);

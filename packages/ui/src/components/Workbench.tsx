@@ -5,7 +5,7 @@ import {
   matchesShortcut,
 } from "../lib/keyboardShortcuts.js";
 import { createSessionErrorKey } from "../lib/sessionErrorKey.js";
-import { LoaderCircle, SquareTerminal, X } from "lucide-react";
+import { LoaderCircle, X } from "lucide-react";
 import { usePanelRef } from "react-resizable-panels";
 import { useVelaStore } from "../store/StoreProvider.js";
 import { ProjectSidebar } from "./ProjectSidebar.js";
@@ -46,6 +46,7 @@ import {
   writeSidebarWidthPx,
 } from "../lib/sidebarPreferences.js";
 import { t } from "../i18n/messages.js";
+import { Button } from "./ui/button.js";
 
 /**
  * 工作台外壳。
@@ -262,6 +263,18 @@ export function Workbench() {
     setPreviewRelativePath(null);
   }, [activeProjectId]);
 
+  // 文件变更卡 → 右侧预览联动（ZCode openCodeViewerSidePane 同职责：
+  // 消息区只抛"打开这个文件"的意图，由面板层展开 side pane 并选中预览）。
+  const openFilePreview = useCallback(
+    (relativePath: string) => {
+      if (!activeProject) return;
+      setSidePaneTab("files");
+      setPreviewRelativePath(relativePath);
+      setSidePaneOpen(true);
+    },
+    [activeProject],
+  );
+
   return (
     <div className="flex h-full w-full overflow-hidden bg-[var(--color-background-win-alt)] animate-in fade-in-0 duration-200 motion-reduce:animate-none">
       {/* 侧栏宽度过渡照 ZCode：普通展开/收起 200ms ease-out；
@@ -425,6 +438,7 @@ export function Workbench() {
                           hasOlder={hasOlder}
                           loadingOlder={loadingOlder}
                           onLoadOlder={() => void loadOlder()}
+                          onOpenFilePreview={openFilePreview}
                           bottomDock={
                             <>
                               <ConversationPlanCapsule />
@@ -482,25 +496,33 @@ export function Workbench() {
                       !terminalOpen && "hidden",
                     )}
                   >
-                    <div className="flex h-10 flex-none items-center gap-2 border-b border-[var(--color-border)] px-3 text-ui-xs text-[var(--color-foreground-subtlest)]">
-                      <SquareTerminal className="size-3.5" strokeWidth={1.8} />
-                      <span className="font-medium text-[var(--color-foreground-subtle)]">
-                        Terminal
-                      </span>
-                      <span className="min-w-0 flex-1 truncate font-mono">
-                        {activeProject.rootPath}
-                      </span>
-                      <button
-                        type="button"
-                        className="rounded-md p-1 transition-colors hover:bg-[var(--color-hover)] hover:text-[var(--color-foreground)]"
-                        title={t("workspace.closeTerminal")}
-                        onClick={() => setTerminalOpen(false)}
-                      >
-                        <X className="size-3.5" strokeWidth={2} />
-                      </button>
-                    </div>
-                    <div className="min-h-0 flex-1 pb-1">
-                      <TerminalPane rootPath={activeProject.rootPath} />
+                    {/* 照 ZCode `Terminal.tsx`：面板内是 p-3 pb-2 的 section，标题行
+                        「Terminal + shell 标签」左对齐、关闭钮 ghost 收尾；没有
+                        header 分隔线，终端区与标题行之间 gap-2。 */}
+                    <div className="flex h-full min-h-0 flex-col gap-2 overflow-hidden p-3 pb-2">
+                      <div className="flex shrink-0 items-center gap-2">
+                        <div className="flex min-w-0 shrink-0 items-center gap-2">
+                          <div className="truncate text-ui-base font-medium text-[var(--color-foreground)]">
+                            Terminal
+                          </div>
+                          <div className="shrink-0 text-ui-base text-[var(--color-foreground-subtle)]">
+                            {activeProject.name}
+                          </div>
+                        </div>
+                        <div className="min-w-0 flex-1" />
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          aria-label={t("workspace.closeTerminal")}
+                          title={t("workspace.closeTerminal")}
+                          onClick={() => setTerminalOpen(false)}
+                        >
+                          <X className="size-4" strokeWidth={2} />
+                        </Button>
+                      </div>
+                      <div className="min-h-0 flex-1 overflow-hidden">
+                        <TerminalPane rootPath={activeProject.rootPath} />
+                      </div>
                     </div>
                   </section>
                 ) : null}

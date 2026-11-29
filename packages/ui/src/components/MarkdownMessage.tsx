@@ -1,4 +1,4 @@
-import { useMemo, type ComponentProps } from "react";
+import { memo, useMemo, type ComponentProps } from "react";
 import { Streamdown } from "streamdown";
 import { cjk } from "@streamdown/cjk";
 import { code } from "@streamdown/code";
@@ -71,7 +71,7 @@ const markdownElementComponents = {
  * 元素级排版（标题、列表、代码块、表格）放在 styles.css 的 `.vela-markdown`
  * 区块：Streamdown 内置类名来自它自己的 Tailwind 扫描，不进本仓构建。
  */
-export function MarkdownMessage({
+export const MarkdownMessage = memo(function MarkdownMessage({
   text,
   streaming,
   className,
@@ -112,4 +112,4 @@ export function MarkdownMessage({
       {normalizeMessageSingleDollarMath(text)}
     </Streamdown>
   );
-}
+});

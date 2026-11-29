@@ -223,15 +223,17 @@
     overflow: hidden;
   }
 
-  /* 细滚动条：默认主题一致，且不抢占内容宽度。 */
+  /* 全局原生滚动条（照 ZCode styles.css 968-998 行）：14px、透明轨道、
+   * 圆角 thumb 用 3px transparent border + background-clip: padding-box
+   * 留出两侧空隙；min 尺寸防止长列表里 thumb 缩成一点。 */
   * {
-    scrollbar-width: thin;
-    scrollbar-color: var(--color-border-strong) transparent;
+    scrollbar-width: auto;
+    scrollbar-color: var(--color-border) transparent;
   }
 
   *::-webkit-scrollbar {
-    width: 10px;
-    height: 10px;
+    width: 14px;
+    height: 14px;
   }
 
   *::-webkit-scrollbar-track {
@@ -239,10 +241,16 @@
   }
 
   *::-webkit-scrollbar-thumb {
-    background-color: var(--color-border-strong);
+    min-height: 32px;
+    min-width: 32px;
     border: 3px solid transparent;
-    background-clip: content-box;
     border-radius: 9999px;
+    background: var(--color-border);
+    background-clip: padding-box;
+  }
+
+  *::-webkit-scrollbar-corner {
+    background: transparent;
   }
 
   :focus-visible {

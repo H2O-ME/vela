@@ -1,4 +1,5 @@
 import {
+  memo,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -74,6 +75,7 @@ export function ConversationTimeline({
   hasOlder = false,
   loadingOlder = false,
   onLoadOlder,
+  onOpenFilePreview,
 }: {
   rows: ConversationRow[];
   /** 仅在 rows 为空时渲染。草稿首页由 Workbench 的 hero 布局接管，可为 null。 */
@@ -98,6 +100,8 @@ export function ConversationTimeline({
   loadingOlder?: boolean;
   /** 请求向上补一页历史（store.loadOlder → Host rows/range）。 */
   onLoadOlder?: () => void;
+  /** 文件变更行点击 → 打开右侧预览面板（ZCode onOpenCodeViewer 同职责）。 */
+  onOpenFilePreview?: (relativePath: string) => void;
 }) {
   const {
     ref: scroller,
@@ -191,7 +195,14 @@ export function ConversationTimeline({
   }
 
   return (
-    <div className="relative flex min-h-0 flex-1 flex-col">
+    // hasBottomDock 时根部 pb-4（ZCode ConversationTimeline 根节点同款）：
+    // composer 卡片与面板下沿之间保留一圈呼吸空间，末尾内容不再贴着输入卡。
+    <div
+      className={cn(
+        "relative flex min-h-0 flex-1 flex-col",
+        hasBottomDock && "pb-4",
+      )}
+    >
       <div
         ref={scroller}
         // 滚动条出现/消失会改变内容列宽度并造成正文横向跳动；ZCode 用
@@ -238,6 +249,7 @@ export function ConversationTimeline({
                 turn={turn}
                 sessionId={sessionId}
                 showWorking={showWorking && index === turns.length - 1}
+                onOpenFilePreview={onOpenFilePreview}
               />
             ))}
           </div>
@@ -300,148 +312,174 @@ function groupIntoTurns(rows: ConversationRow[]): TurnGroup[] {
   return turns;
 }
 
-function TurnSection({
-  turn,
-  sessionId,
-  showWorking,
-}: {
-  turn: TurnGroup;
-  sessionId: string | null;
-  showWorking: boolean;
-}) {
-  const header = turn.header;
-  const userRows = turn.rows.filter(
-    (row): row is ConversationRowOf<"userInput"> => row.kind === "userInput",
-  );
-  const workRows = turn.rows.filter(
-    (row): row is WorkRow =>
-      row.kind !== "userInput" && row.kind !== "turnHeader",
-  );
-  // 压缩标记是轮边界，不随「历史折叠」隐藏：收起历史后仍要能看到
-  // "上下文已压缩"这条事实（ZCode 的分隔线同样独立于折叠区）。
-  const markerRows = workRows.filter(
-    (row): row is ConversationRowOf<"timelineMarker"> =>
-      row.kind === "timelineMarker",
-  );
-  const contentRows = workRows.filter((row) => row.kind !== "timelineMarker");
-  const running = header?.state === "running" || contentRows.some(isRowRunning);
+/**
+ * 轮区块。流式帧只替换被 delta 触及的行对象，其余行保持引用不变；
+ * 逐项比对行引用后整轮 bail out（ZCode ConversationTurnGroup 的 memo
+ * 边界同款），让每帧派生成本与「历史轮数 × 重渲染」解耦——这是流式
+ * 卡顿的主修复。
+ */
+const TurnSection = memo(
+  function TurnSection({
+    turn,
+    sessionId,
+    showWorking,
+    onOpenFilePreview,
+  }: {
+    turn: TurnGroup;
+    sessionId: string | null;
+    showWorking: boolean;
+    onOpenFilePreview?: (relativePath: string) => void;
+  }) {
+    const header = turn.header;
+    const userRows = turn.rows.filter(
+      (row): row is ConversationRowOf<"userInput"> => row.kind === "userInput",
+    );
+    const workRows = turn.rows.filter(
+      (row): row is WorkRow =>
+        row.kind !== "userInput" && row.kind !== "turnHeader",
+    );
+    // 压缩标记是轮边界，不随「历史折叠」隐藏：收起历史后仍要能看到
+    // "上下文已压缩"这条事实（ZCode 的分隔线同样独立于折叠区）。
+    const markerRows = workRows.filter(
+      (row): row is ConversationRowOf<"timelineMarker"> =>
+        row.kind === "timelineMarker",
+    );
+    const contentRows = workRows.filter((row) => row.kind !== "timelineMarker");
+    const running =
+      header?.state === "running" || contentRows.some(isRowRunning);
 
-  // 只有「轮内最后一行就是正文」才把它当作最终正文；最后一行是工具调用时，
-  // ZCode 会把整轮历史默认展开（否则用户看不到任何内容，只剩一条状态行）。
-  const lastWorkRow = contentRows.at(-1);
-  const finalText =
-    !running && lastWorkRow?.kind === "assistantText" ? lastWorkRow : undefined;
-  const historyRows = finalText ? contentRows.slice(0, -1) : contentRows;
-  // ZCode 的 forced-open 轮（无最终正文 / 运行中 / 中断 / 失败）不允许收起：
-  // 这些轮没有折叠区之外的内容，一旦收起整轮就只剩一条状态行，用户会以为内容丢了。
-  // `assistantHistoryDefaultOpen` 在 ZCode 里同样是 OR 进 open 的硬门。
-  const forcedOpen =
-    header === undefined ||
-    running ||
-    header.state === "completedInterrupted" ||
-    header.state === "failed" ||
-    (finalText === undefined && contentRows.length > 0);
-  const defaultOpen = forcedOpen;
+    // 只有「轮内最后一行就是正文」才把它当作最终正文；最后一行是工具调用时，
+    // ZCode 会把整轮历史默认展开（否则用户看不到任何内容，只剩一条状态行）。
+    const lastWorkRow = contentRows.at(-1);
+    const finalText =
+      !running && lastWorkRow?.kind === "assistantText"
+        ? lastWorkRow
+        : undefined;
+    const historyRows = finalText ? contentRows.slice(0, -1) : contentRows;
+    // ZCode 的 forced-open 轮（无最终正文 / 运行中 / 中断 / 失败）不允许收起：
+    // 这些轮没有折叠区之外的内容，一旦收起整轮就只剩一条状态行，用户会以为内容丢了。
+    // `assistantHistoryDefaultOpen` 在 ZCode 里同样是 OR 进 open 的硬门。
+    const forcedOpen =
+      header === undefined ||
+      running ||
+      header.state === "completedInterrupted" ||
+      header.state === "failed" ||
+      (finalText === undefined && contentRows.length > 0);
+    const defaultOpen = forcedOpen;
 
-  const [historyOpen, setHistoryOpen] = useState(defaultOpen);
-  useEffect(() => {
-    setHistoryOpen(defaultOpen);
-  }, [defaultOpen, turn.key]);
+    const [historyOpen, setHistoryOpen] = useState(defaultOpen);
+    useEffect(() => {
+      setHistoryOpen(defaultOpen);
+    }, [defaultOpen, turn.key]);
 
-  // forcedOpen 必须直接进可见性判定，不能只依赖 historyOpen 的初始值：
-  // 用户先收起、轮状态随后变成中断/失败，或 HMR 保活了旧 state 时，
-  // 仅靠 useEffect 复位会让内容永久隐藏且没有可点的入口。
-  const showHistory = running || forcedOpen || historyOpen;
-  // ZCode 的显示条件是 workStatus，而不是"有工作行"：一轮只有耗时、没有
-  // 可渲染行时也应该给"已工作 N"；冷快照缺 header 的情况暂不伪造状态行。
-  const showStatus =
-    !running &&
-    header !== undefined &&
-    (contentRows.length > 0 ||
-      (header.endedAt !== undefined && header.endedAt > header.startedAt));
-  const canToggleHistory = historyRows.length > 0 && !forcedOpen;
-  // 轮尚在运行且没有可见工作行时，也要有进度反馈；否则隐藏 turnHeader 后
-  // 用户第一次看到的是空白（ZCode 在轮尾渲染 ChatLoading）。
-  const showIndicator = showWorking && running;
+    // forcedOpen 必须直接进可见性判定，不能只依赖 historyOpen 的初始值：
+    // 用户先收起、轮状态随后变成中断/失败，或 HMR 保活了旧 state 时，
+    // 仅靠 useEffect 复位会让内容永久隐藏且没有可点的入口。
+    const showHistory = running || forcedOpen || historyOpen;
+    // ZCode 的显示条件是 workStatus，而不是"有工作行"：一轮只有耗时、没有
+    // 可渲染行时也应该给"已工作 N"；冷快照缺 header 的情况暂不伪造状态行。
+    const showStatus =
+      !running &&
+      header !== undefined &&
+      (contentRows.length > 0 ||
+        (header.endedAt !== undefined && header.endedAt > header.startedAt));
+    const canToggleHistory = historyRows.length > 0 && !forcedOpen;
+    // 轮尚在运行且没有可见工作行时，也要有进度反馈；否则隐藏 turnHeader 后
+    // 用户第一次看到的是空白（ZCode 在轮尾渲染 ChatLoading）。
+    const showIndicator = showWorking && running;
 
-  return (
-    <section
-      className={cn(
-        // ZCode ConversationTurnGroup：轮内容自带 px-4 / @md:px-6，宽度由时间线内容列决定。
-        // 没有用户气泡的轮（冷快照从轮中段开始）不再留 pt-14，否则会叠出 56px 空白。
-        "relative mx-auto flex w-full flex-col gap-5 px-4 pb-5 @md/conversation:px-6",
-        userRows.length > 0 ? "pt-14" : "pt-0",
-      )}
-    >
-      {userRows.map((row) => (
-        <ConversationRowView key={row.rowId} row={row} />
-      ))}
+    return (
+      <section
+        className={cn(
+          // ZCode ConversationTurnGroup：轮内容自带 px-4 / @md:px-6，宽度由时间线内容列决定。
+          // 没有用户气泡的轮（冷快照从轮中段开始）不再留 pt-14，否则会叠出 56px 空白。
+          "relative mx-auto flex w-full flex-col gap-5 px-4 pb-5 @md/conversation:px-6",
+          userRows.length > 0 ? "pt-14" : "pt-0",
+        )}
+      >
+        {userRows.map((row) => (
+          <ConversationRowView key={row.rowId} row={row} />
+        ))}
 
-      {markerRows.map((row) => (
-        <ConversationRowView key={row.rowId} row={row} />
-      ))}
+        {markerRows.map((row) => (
+          <ConversationRowView key={row.rowId} row={row} />
+        ))}
 
-      {workRows.length > 0 || header || showIndicator ? (
-        <div className="group/assistant-turn flex w-full flex-col">
-          {showStatus && header ? (
-            <TurnHistoryStatus
-              header={header}
-              open={historyOpen}
-              collapsible={canToggleHistory}
-              onToggle={() => setHistoryOpen((value) => !value)}
-            />
-          ) : null}
+        {workRows.length > 0 || header || showIndicator ? (
+          <div className="group/assistant-turn flex w-full flex-col">
+            {showStatus && header ? (
+              <TurnHistoryStatus
+                header={header}
+                open={historyOpen}
+                collapsible={canToggleHistory}
+                onToggle={() => setHistoryOpen((value) => !value)}
+              />
+            ) : null}
 
-          {historyRows.length > 0 ? (
-            // 间距放进动画层（ZCode 同款）：折叠到 0 后元素仍在，
-            // 若用外层 gap，收起末帧卸载时会再少一个 gap，状态行↔正文跳 20px。
-            <CollapsiblePanel open={showHistory} contentClassName="pt-5">
-              <WorkItems rows={historyRows} />
-            </CollapsiblePanel>
-          ) : null}
-          {finalText ? (
-            <div
-              className={cn(
-                "group/text-actions flex flex-col",
-                (showStatus || historyRows.length > 0) && "mt-5",
-              )}
-            >
-              <ConversationRowView row={finalText} />
-              {/* 操作行只挂完成轮的最终正文（ZCode state=complete 才渲染、挂轮尾）；
+            {historyRows.length > 0 ? (
+              // 间距放进动画层（ZCode 同款）：折叠到 0 后元素仍在，
+              // 若用外层 gap，收起末帧卸载时会再少一个 gap，状态行↔正文跳 20px。
+              <CollapsiblePanel open={showHistory} contentClassName="pt-5">
+                <WorkItems rows={historyRows} />
+              </CollapsiblePanel>
+            ) : null}
+            {finalText ? (
+              <div
+                className={cn(
+                  "group/text-actions flex flex-col",
+                  (showStatus || historyRows.length > 0) && "mt-5",
+                )}
+              >
+                <ConversationRowView row={finalText} />
+                {/* 操作行只挂完成轮的最终正文（ZCode state=complete 才渲染、挂轮尾）；
                   流式中的正文不显示，避免复制到半截内容。 */}
-              {!running && finalText.state !== "streaming" ? (
-                <div className="mt-1">
-                  <AssistantTextActions row={finalText} />
-                </div>
-              ) : null}
-            </div>
-          ) : null}
-          {/* 轮尾文件变更卡（ZCode ConversationFileSummaryPanel 挂载位置：
+                {!running && finalText.state !== "streaming" ? (
+                  <div className="mt-1">
+                    <AssistantTextActions row={finalText} />
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
+            {/* 轮尾文件变更卡（ZCode ConversationFileSummaryPanel 挂载位置：
               轮内容之后、工作指示之前）。运行中 header 还没有汇总值，
               这里只在终态出现。 */}
-          {!running && header?.fileChanges && sessionId ? (
-            <div className="mt-5">
-              <ConversationFileSummary sessionId={sessionId} header={header} />
-            </div>
-          ) : null}
-          {showIndicator ? (
-            <div
-              className={cn(
-                "flex",
-                (showStatus ||
-                  historyRows.length > 0 ||
-                  finalText !== undefined) &&
-                  "mt-3",
-              )}
-            >
-              <WorkingIndicator startedAt={header?.startedAt ?? null} />
-            </div>
-          ) : null}
-        </div>
-      ) : null}
-    </section>
-  );
-}
+            {!running && header?.fileChanges && sessionId ? (
+              <div className="mt-5">
+                <ConversationFileSummary
+                  sessionId={sessionId}
+                  header={header}
+                  onOpenFilePreview={onOpenFilePreview}
+                />
+              </div>
+            ) : null}
+            {showIndicator ? (
+              <div
+                className={cn(
+                  "flex",
+                  (showStatus ||
+                    historyRows.length > 0 ||
+                    finalText !== undefined) &&
+                    "mt-3",
+                )}
+              >
+                <WorkingIndicator startedAt={header?.startedAt ?? null} />
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+      </section>
+    );
+  },
+  // memo 比较器：行对象由 store 不可变更新（delta 只换被触的行），
+  // 引用逐项相等即整轮未变。header/回调/运行态任一变化都要重渲。
+  (prev, next) =>
+    prev.sessionId === next.sessionId &&
+    prev.showWorking === next.showWorking &&
+    prev.onOpenFilePreview === next.onOpenFilePreview &&
+    prev.turn.header === next.turn.header &&
+    prev.turn.rows.length === next.turn.rows.length &&
+    prev.turn.rows.every((row, index) => row === next.turn.rows[index]),
+);
 
 function isRowRunning(row: WorkRow): boolean {
   switch (row.kind) {

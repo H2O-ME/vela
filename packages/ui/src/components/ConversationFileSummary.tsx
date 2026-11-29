@@ -19,15 +19,19 @@ import { Button } from "./ui/button.js";
  * - 逐文件明细与撤销预检按需查询，展开或点撤销时才走服务，避免长会话的
  *   历史明细全部塞进帧。
  *
- * 差异：ZCode 的文件行可打开 CodeViewer 看 patch；Vela 还没有代码查看器，
- * 行只展示路径与增删行数，不伪造一个点不开的「审查」按钮。
+ * 差异：ZCode 的文件行打开 CodeViewer 看 patch diff；Vela 没有逐行 diff 视图，
+ * 点击文件行走右侧面板的只读预览（onOpenFilePreview，ZCode
+ * openCodeViewerSidePane 的宿主化等价物）。
  */
 export function ConversationFileSummary({
   sessionId,
   header,
+  onOpenFilePreview,
 }: {
   sessionId: string;
   header: TurnHeaderRow;
+  /** 文件行点击 → 打开右侧预览面板（ZCode openDiff 的宿主化等价物）。 */
+  onOpenFilePreview?: (relativePath: string) => void;
 }) {
   const services = useVelaServices();
   const summary = header.fileChanges;
@@ -205,10 +209,27 @@ export function ConversationFileSummary({
               </div>
             ) : (
               items.map((item) => (
+                // 照 ZCode ConversationFileSummaryPanel 的文件行：可点击打开预览
+                // （ZCode 打开 CodeViewer diff，Vela 打开右侧只读预览面板），
+                // hover 反馈与角色语义同款。
                 <div
                   key={item.relativePath}
-                  className="flex w-full items-center gap-2 bg-[var(--color-background)]/50 px-2 py-2"
+                  role={onOpenFilePreview ? "button" : undefined}
+                  tabIndex={onOpenFilePreview ? 0 : undefined}
+                  aria-disabled={!onOpenFilePreview}
+                  className={cn(
+                    "flex w-full items-center gap-2 bg-[var(--color-background)]/50 px-2 py-2 transition-colors",
+                    onOpenFilePreview &&
+                      "cursor-pointer hover:bg-[var(--color-hover)]/30",
+                  )}
                   title={item.relativePath}
+                  onClick={() => onOpenFilePreview?.(item.relativePath)}
+                  onKeyDown={(event) => {
+                    if (!onOpenFilePreview) return;
+                    if (event.key !== "Enter" && event.key !== " ") return;
+                    event.preventDefault();
+                    onOpenFilePreview(item.relativePath);
+                  }}
                 >
                   <FileCode2
                     className="size-3.5 shrink-0 text-[var(--color-foreground-subtlest)]"
