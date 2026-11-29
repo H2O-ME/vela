@@ -2,12 +2,15 @@ import { open, readdir, stat } from "node:fs/promises";
 import { join, normalize, resolve, sep } from "node:path";
 import {
   FILE_IMAGE_READ_LIMITS,
+  FILE_MEDIA_READ_LIMITS,
   FILE_TEXT_READ_LIMITS,
   WORKSPACE_FILE_LIST_LIMITS,
+  getMediaPreviewFormat,
   inferImageMediaType,
   type FileEntry,
   type FileEntryType,
   type FileImageSlice,
+  type FileMediaPreview,
   type FileTextSlice,
   type WorkspaceFileList,
 } from "@vela/shared";
@@ -201,6 +204,44 @@ export class FileSystemService {
     }
   }
 
+  async readMediaPreview(input: {
+    rootPath: string;
+    relativePath: string;
+    maxBytes?: number;
+  }): Promise<FileMediaPreview> {
+    const root = normalize(resolve(input.rootPath));
+    const target = this.resolveInside(root, input.relativePath);
+    const fileStat = await stat(target);
+    if (!fileStat.isFile()) throw new Error("fs.not-a-file");
+    const format = getMediaPreviewFormat(input.relativePath);
+
+    // 与 readImagePreview 同理：音频/视频必须整体进内存才能编码 base64。
+    if (fileStat.size > clampMediaPreviewBytes(input.maxBytes)) {
+      return {
+        relativePath: input.relativePath,
+        mediaType: format?.mediaType ?? "application/octet-stream",
+        dataBase64: "",
+        totalBytes: fileStat.size,
+        truncated: true,
+      };
+    }
+
+    const handle = await open(target, "r");
+    try {
+      const buffer = Buffer.allocUnsafe(fileStat.size);
+      const { bytesRead } = await handle.read(buffer, 0, fileStat.size, 0);
+      return {
+        relativePath: input.relativePath,
+        mediaType: format?.mediaType ?? "application/octet-stream",
+        dataBase64: buffer.subarray(0, bytesRead).toString("base64"),
+        totalBytes: fileStat.size,
+        truncated: false,
+      };
+    } finally {
+      await handle.close();
+    }
+  }
+
   /**
    * 软链接目录本身也要能进树；`Dirent.isDirectory()` 对链接返回 false，
    * 必须 stat 目标才知道该显示目录还是文件。链接失效时按文件处理，避免整目录读取失败。
@@ -268,6 +309,14 @@ function clampReadLength(length?: number): number {
     ? Math.trunc(length ?? FILE_TEXT_READ_LIMITS.defaultBytes)
     : FILE_TEXT_READ_LIMITS.defaultBytes;
   return Math.min(Math.max(safeLength, 1), FILE_TEXT_READ_LIMITS.maxBytes);
+}
+
+/** 媒体预览字节数夹取（照 ZCode `clampMediaPreviewBytes`）。 */
+function clampMediaPreviewBytes(length?: number): number {
+  const safeLength = Number.isFinite(length)
+    ? Math.trunc(length ?? FILE_MEDIA_READ_LIMITS.defaultBytes)
+    : FILE_MEDIA_READ_LIMITS.defaultBytes;
+  return Math.min(Math.max(safeLength, 1), FILE_MEDIA_READ_LIMITS.maxBytes);
 }
 
 /**

@@ -1,4 +1,9 @@
-import { useEffect, useState, type ReactNode } from "react";
+import {
+  useEffect,
+  useState,
+  type ReactNode,
+  type SyntheticEvent,
+} from "react";
 import {
   AlertCircle,
   ExternalLink,
@@ -7,8 +12,11 @@ import {
 } from "lucide-react";
 import {
   FILE_IMAGE_READ_LIMITS,
+  FILE_MEDIA_READ_LIMITS,
   FILE_TEXT_READ_LIMITS,
+  getMediaPreviewFormat,
   inferImageMediaType,
+  type MediaPreviewKind,
 } from "@vela/shared";
 import { useVelaServices } from "../store/StoreProvider.js";
 import { t } from "../i18n/messages.js";
@@ -31,6 +39,7 @@ type PreviewState =
   | { status: "loading" }
   | { status: "ready"; content: string }
   | { status: "image"; dataUrl: string }
+  | { status: "media"; url: string; kind: MediaPreviewKind }
   | { status: "binary" }
   | { status: "too-large"; totalBytes: number }
   | { status: "error"; message: string };
@@ -46,6 +55,25 @@ const IMAGE_PREVIEW_CHECKERBOARD_CLASS =
 function resolvePreviewImageMediaType(relativePath: string): string | null {
   const mediaType = inferImageMediaType(relativePath);
   return mediaType && mediaType !== "image/svg+xml" ? mediaType : null;
+}
+
+/** 过大提示的上限按文件类型取对应读取上限。 */
+function resolvePreviewLimitBytes(relativePath: string): number {
+  if (resolvePreviewImageMediaType(relativePath))
+    return FILE_IMAGE_READ_LIMITS.maxBytes;
+  if (getMediaPreviewFormat(relativePath))
+    return FILE_MEDIA_READ_LIMITS.maxBytes;
+  return FILE_TEXT_READ_LIMITS.maxBytes;
+}
+
+/** base64 → 字节（照 ZCode `officeFilePreview.ts` 的 decodeBase64ToArrayBuffer）。 */
+function decodeBase64ToUint8Array(dataBase64: string): Uint8Array<ArrayBuffer> {
+  const binary = atob(dataBase64);
+  const bytes = new Uint8Array(new ArrayBuffer(binary.length));
+  for (let index = 0; index < binary.length; index += 1) {
+    bytes[index] = binary.charCodeAt(index);
+  }
+  return bytes;
 }
 
 export function PreviewPane({
@@ -90,6 +118,40 @@ export function PreviewPane({
       };
     }
 
+    const mediaFormat = getMediaPreviewFormat(relativePath);
+    if (mediaFormat) {
+      let objectUrl: string | null = null;
+      void fileService
+        .readMediaPreview({ rootPath, relativePath })
+        .then((result) => {
+          if (disposed) return;
+          if (result.truncated || !result.dataBase64) {
+            setState({ status: "too-large", totalBytes: result.totalBytes });
+            return;
+          }
+          // ZCode mediaPreviewService 的 base64 回退路径同款：Blob + object URL，
+          // 不引自定义协议就能让 <audio>/<video> 以 mediaType 正确解码。
+          objectUrl = URL.createObjectURL(
+            new Blob([decodeBase64ToUint8Array(result.dataBase64)], {
+              type: result.mediaType,
+            }),
+          );
+          setState({ status: "media", url: objectUrl, kind: mediaFormat.kind });
+        })
+        .catch((error: unknown) => {
+          if (disposed) return;
+          setState({
+            status: "error",
+            message: error instanceof Error ? error.message : String(error),
+          });
+        });
+
+      return () => {
+        disposed = true;
+        if (objectUrl) URL.revokeObjectURL(objectUrl);
+      };
+    }
+
     void fileService
       .readTextFile({
         rootPath,
@@ -122,6 +184,18 @@ export function PreviewPane({
     };
   }, [fileService, rootPath, relativePath]);
 
+  /** 照 ZCode `resolveMediaPlaybackErrorMessageId`：解码失败/格式不支持 vs 加载失败。 */
+  const handleMediaError = (event: SyntheticEvent<HTMLMediaElement>) => {
+    const code = event.currentTarget.error?.code;
+    setState({
+      status: "error",
+      message:
+        code === 3 || code === 4
+          ? t("codeViewer.mediaUnsupported")
+          : t("codeViewer.mediaLoadFailed"),
+    });
+  };
+
   if (state.status === "loading") {
     return (
       <PreviewNotice
@@ -129,7 +203,9 @@ export function PreviewPane({
         title={
           resolvePreviewImageMediaType(relativePath)
             ? t("codeViewer.loadingImage")
-            : t("codeViewer.loadingFile")
+            : getMediaPreviewFormat(relativePath)
+              ? t("codeViewer.loadingMedia")
+              : t("codeViewer.loadingFile")
         }
       />
     );
@@ -151,11 +227,7 @@ export function PreviewPane({
         title={t("codeViewer.fileTooLarge")}
         description={t("vela.preview.tooLargeDescription", {
           size: formatBytes(state.totalBytes),
-          limit: formatBytes(
-            resolvePreviewImageMediaType(relativePath)
-              ? FILE_IMAGE_READ_LIMITS.maxBytes
-              : FILE_TEXT_READ_LIMITS.maxBytes,
-          ),
+          limit: formatBytes(resolvePreviewLimitBytes(relativePath)),
         })}
       />
     );
@@ -210,6 +282,33 @@ export function PreviewPane({
             className="h-auto max-h-full w-auto max-w-full object-contain"
             src={state.dataUrl}
           />
+        </div>
+      ) : state.status === "media" ? (
+        // 照 ZCode `PreviewPaneMediaContent`：video 限高限宽 + 圆角，audio 全宽
+        // 上限 2xl；播放失败按 MediaError code 区分"格式不支持"与"加载失败"。
+        <div className="flex min-h-0 flex-1 items-center justify-center overflow-auto bg-[var(--color-background)] p-6">
+          {state.kind === "video" ? (
+            <video
+              controls
+              playsInline
+              className="max-h-full max-w-full rounded-lg"
+              preload="metadata"
+              src={state.url}
+              onError={handleMediaError}
+            >
+              {t("codeViewer.mediaUnsupported")}
+            </video>
+          ) : (
+            <audio
+              controls
+              className="w-full max-w-2xl"
+              preload="metadata"
+              src={state.url}
+              onError={handleMediaError}
+            >
+              {t("codeViewer.mediaUnsupported")}
+            </audio>
+          )}
         </div>
       ) : (
         <div className="min-h-0 flex-1 overflow-auto">

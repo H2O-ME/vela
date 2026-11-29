@@ -72,6 +72,55 @@ export interface FileImageSlice {
   truncated: boolean;
 }
 
+/** 媒体预览（音频/视频）的格式条目（照 ZCode `media-preview.ts`）。 */
+export type MediaPreviewKind = "audio" | "video";
+
+export interface MediaPreviewFormat {
+  extension: string;
+  kind: MediaPreviewKind;
+  mediaType: string;
+}
+
+/** 与 ZCode 完全一致的 11 种可预览媒体扩展。 */
+export const MEDIA_PREVIEW_FORMATS: readonly MediaPreviewFormat[] = [
+  { extension: ".mp4", kind: "video", mediaType: "video/mp4" },
+  { extension: ".mov", kind: "video", mediaType: "video/quicktime" },
+  { extension: ".webm", kind: "video", mediaType: "video/webm" },
+  { extension: ".m4v", kind: "video", mediaType: "video/x-m4v" },
+  { extension: ".mp3", kind: "audio", mediaType: "audio/mpeg" },
+  { extension: ".wav", kind: "audio", mediaType: "audio/wav" },
+  { extension: ".m4a", kind: "audio", mediaType: "audio/mp4" },
+  { extension: ".ogg", kind: "audio", mediaType: "audio/ogg" },
+  { extension: ".opus", kind: "audio", mediaType: "audio/opus" },
+  { extension: ".flac", kind: "audio", mediaType: "audio/flac" },
+  { extension: ".weba", kind: "audio", mediaType: "audio/webm" },
+];
+
+/** 按扩展名匹配媒体预览格式；不匹配返回 null。 */
+export function getMediaPreviewFormat(path: string): MediaPreviewFormat | null {
+  const normalizedPath = path.replace(/\\/g, "/").toLowerCase();
+  return (
+    MEDIA_PREVIEW_FORMATS.find(({ extension }) =>
+      normalizedPath.endsWith(extension),
+    ) ?? null
+  );
+}
+
+/** 媒体预览的读取上限（ZCode `clampMediaPreviewBytes` 同值）。 */
+export const FILE_MEDIA_READ_LIMITS = {
+  defaultBytes: 4 * 1024 * 1024,
+  maxBytes: 8 * 1024 * 1024,
+} as const;
+
+/** 媒体预览切片：`dataBase64` 在超过上限时为空串，`truncated` 表达过大。 */
+export interface FileMediaPreview {
+  relativePath: string;
+  mediaType: string;
+  dataBase64: string;
+  totalBytes: number;
+  truncated: boolean;
+}
+
 /**
  * 文件树变更通知（ZCode `WorkspaceFileTree` 的 fs watcher 对应物）。
  *

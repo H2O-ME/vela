@@ -28,6 +28,8 @@ writeFileSync(join(root, ".env"), "SECRET=1");
 writeFileSync(join(root, "src", "main.ts"), "export const x = 1;\n");
 writeFileSync(join(root, "binary.bin"), Buffer.from([0x00, 0x01, 0x02, 0x03]));
 writeFileSync(join(root, "large.txt"), "x".repeat(300 * 1024));
+writeFileSync(join(root, "logo.png"), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+writeFileSync(join(root, "beep.MP3"), Buffer.from([0xff, 0xfb, 0x90, 0x00]));
 
 test("readdir：目录在前、同类型按名称排序，relativePath 相对 workspace 根", async () => {
   const entries = await files.readdir({
@@ -42,8 +44,10 @@ test("readdir：目录在前、同类型按名称排序，relativePath 相对 wo
       "directory:zdir",
       "file:.env",
       "file:a.txt",
+      "file:beep.MP3",
       "file:binary.bin",
       "file:large.txt",
+      "file:logo.png",
     ],
   );
 });
@@ -141,6 +145,73 @@ test("readTextFile：目录与非 workspace 路径都拒绝", async () => {
   await assert.rejects(
     () =>
       files.readTextFile({ rootPath: root, relativePath: "../outside.txt" }),
+    /path\.outside-workspace/,
+  );
+});
+
+test("readImagePreview：按扩展名推断 mediaType 并返回 base64", async () => {
+  const slice = await files.readImagePreview({
+    rootPath: root,
+    relativePath: "logo.png",
+  });
+  assert.equal(slice.mediaType, "image/png");
+  assert.equal(
+    Buffer.from(slice.dataBase64, "base64").subarray(0, 4).toString("hex"),
+    "89504e47",
+  );
+  assert.equal(slice.totalBytes, 4);
+  assert.equal(slice.truncated, false);
+});
+
+test("readImagePreview：服务端不拦截 svg，排除发生在 UI 层", async () => {
+  writeFileSync(
+    join(root, "icon.svg"),
+    "<svg xmlns='http://www.w3.org/2000/svg'/>",
+  );
+  const slice = await files.readImagePreview({
+    rootPath: root,
+    relativePath: "icon.svg",
+  });
+  assert.equal(slice.mediaType, "image/svg+xml");
+});
+
+test("readMediaPreview：扩展名大小写不敏感，mediaType 照 ZCode 媒体表", async () => {
+  const slice = await files.readMediaPreview({
+    rootPath: root,
+    relativePath: "beep.MP3",
+  });
+  assert.equal(slice.mediaType, "audio/mpeg");
+  assert.equal(slice.truncated, false);
+  assert.equal(
+    Buffer.from(slice.dataBase64, "base64").subarray(0, 2).toString("hex"),
+    "fffb",
+  );
+});
+
+test("readMediaPreview：超过 maxBytes 降级为 truncated，不抛错", async () => {
+  const slice = await files.readMediaPreview({
+    rootPath: root,
+    relativePath: "beep.MP3",
+    maxBytes: 1,
+  });
+  assert.equal(slice.dataBase64, "");
+  assert.equal(slice.totalBytes, 4);
+  assert.equal(slice.truncated, true);
+});
+
+test("readMediaPreview：非媒体扩展返回 application/octet-stream", async () => {
+  writeFileSync(join(root, "mystery.dat"), Buffer.from([1, 2, 3]));
+  const slice = await files.readMediaPreview({
+    rootPath: root,
+    relativePath: "mystery.dat",
+  });
+  assert.equal(slice.mediaType, "application/octet-stream");
+  await assert.rejects(
+    () =>
+      files.readMediaPreview({
+        rootPath: root,
+        relativePath: "../outside.mp3",
+      }),
     /path\.outside-workspace/,
   );
 });

@@ -2,6 +2,7 @@ import {
   ServiceChannels,
   type FileEntry,
   type FileImageSlice,
+  type FileMediaPreview,
   type FileTextSlice,
   type FileTreeChange,
   type WorkspaceFileList,
@@ -48,6 +49,19 @@ export interface IFileService {
     rootPath: string;
     relativePath: string;
   }): Promise<FileImageSlice>;
+
+  /**
+   * 读取媒体预览（音频 / 视频的 base64，见 `FILE_MEDIA_READ_LIMITS`）。
+   *
+   * ZCode 同名方法在超限时直接抛错；Vela 与本契约其它读取方法保持一致，
+   * 用结果字段降级（`truncated = true` 且 `dataBase64` 为空串），调用方不必
+   * 区分"文件太大"与"读取失败"两种错误路径。
+   */
+  readMediaPreview(input: {
+    rootPath: string;
+    relativePath: string;
+    maxBytes?: number;
+  }): Promise<FileMediaPreview>;
 
   /**
    * 递归列出 workspace 内的全部文件（相对路径，供 composer 的 @ 文件引用）。

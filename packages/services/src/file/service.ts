@@ -3,6 +3,7 @@ import { sep } from "node:path";
 import type {
   FileEntry,
   FileImageSlice,
+  FileMediaPreview,
   FileTextSlice,
   FileTreeChange,
   WorkspaceFileList,
@@ -50,6 +51,14 @@ export class FileService implements IFileService {
     relativePath: string;
   }): Promise<FileImageSlice> {
     return this.files.readImagePreview(input);
+  }
+
+  readMediaPreview(input: {
+    rootPath: string;
+    relativePath: string;
+    maxBytes?: number;
+  }): Promise<FileMediaPreview> {
+    return this.files.readMediaPreview(input);
   }
 
   listWorkspaceFiles(input: {
