@@ -16,6 +16,11 @@ export { FileService } from "#src/file/service.js";
 export { GitServiceImpl } from "#src/git/service.js";
 export { TerminalServiceImpl } from "#src/terminal/service.js";
 export { AppServiceImpl } from "#src/app/service.js";
+export { WorkflowService } from "#src/workflow/service.js";
+export {
+  NodeWorkflowStore,
+  NodeWorkflowDefinitionStore,
+} from "#src/workflow/store.js";
 
 // 领域服务与仓储
 export { ProjectRepository } from "#src/project-repository.js";

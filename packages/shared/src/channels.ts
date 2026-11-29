@@ -20,6 +20,7 @@ export const ServiceChannels = {
   Terminal: "terminal",
   App: "app",
   Mcp: "mcp",
+  Workflow: "workflow",
 } as const;
 
 export type ServiceChannelName =

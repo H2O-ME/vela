@@ -13,6 +13,12 @@ export interface WorkflowAgentRunInput {
   onChildSessionStarted?: (
     event: WorkflowChildSessionStartedEvent,
   ) => void | Promise<void>;
+  /**
+   * 触发这次 run 的父会话（子 turn 在它所属项目/模型上执行）。
+   * 偏离 ZCode：facade 用闭包持有唯一 sessionId，Vela 的 run 可来自
+   * 任意会话，parentSessionId 必须随输入传递。
+   */
+  parentSessionId?: string;
   phase: string;
   prompt: string;
   runId: string;
@@ -86,14 +92,9 @@ export interface WorkflowEventsOptions {
   runId: string;
 }
 
-export interface WorkflowCommandResult {
-  reportPath?: string;
-  response: string;
-  runId?: string;
-  snapshot?: WorkflowRunSnapshot;
-  status?: WorkflowRunStatus;
-  traceId?: string;
-}
+// WorkflowCommandResult 定义在 @vela/shared（IWorkflowService 的 RPC 契约
+// 只能引用 shared；这里 re-export 保持 ./types.js 内部导入不变）。
+export type { WorkflowCommandResult } from "@vela/shared";
 
 export interface WorkflowPhaseRunResult {
   response: string;

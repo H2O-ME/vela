@@ -97,6 +97,7 @@ export async function runPhase(
           },
         );
       },
+      parentSessionId: options.sessionId,
       phase: definition.phase,
       prompt: buildPhasePrompt(runningSnapshot, definition),
       runId: active.runId,

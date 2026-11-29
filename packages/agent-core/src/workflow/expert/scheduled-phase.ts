@@ -97,6 +97,7 @@ export async function runScheduledPhase(
       active.graph,
       definition.phase,
     ),
+    parentSessionId: options.sessionId,
     phase: definition.phase,
     snapshot: active,
   });

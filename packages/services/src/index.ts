@@ -34,3 +34,9 @@ export { IGitService } from "#src/git/contract.js";
 export { ITerminalService } from "#src/terminal/contract.js";
 export { IAppService } from "#src/app/contract.js";
 export { IMcpService } from "#src/mcp/service.js";
+export { IWorkflowService } from "#src/workflow/contract.js";
+export { WorkflowService } from "#src/workflow/service.js";
+export {
+  NodeWorkflowStore,
+  NodeWorkflowDefinitionStore,
+} from "#src/workflow/store.js";

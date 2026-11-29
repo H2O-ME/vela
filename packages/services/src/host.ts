@@ -41,11 +41,15 @@ import { ISessionService } from "#src/session/contract.js";
 import { SessionService } from "#src/session/service.js";
 import { ITerminalService } from "#src/terminal/contract.js";
 import { TerminalServiceImpl } from "#src/terminal/service.js";
+import { IWorkflowService } from "#src/workflow/contract.js";
+import { WorkflowService } from "#src/workflow/service.js";
+import { NodeWorkflowStore } from "#src/workflow/store.js";
 import { ServiceCollection } from "#src/collection.js";
 import type { IServiceAccessor } from "#src/accessor.js";
 import { ProjectRepository } from "#src/project-repository.js";
 import { SessionRepository } from "#src/session-repository.js";
 import { SessionRuntime } from "#src/session-runtime.js";
+import { runWorkflowChildTurn } from "#src/session-workflow-child.js";
 import { ProviderRepository, SecretBox } from "#src/provider-repository.js";
 import { FileSystemService } from "#src/filesystem-service.js";
 import { GitService } from "#src/git-service.js";
@@ -87,7 +91,10 @@ export interface VelaHost {
    * ChannelServer 并复用同一个集合暴露（ZCode `AttachServicePort` 同语义）。
    * 旧连接的订阅在 peer 关闭时由 ChannelServer 自动释放，不需要在这里手动解绑。
    */
-  attachTransport(transport: Transport): { peer: RpcPeer; channelServer: ChannelServer };
+  attachTransport(transport: Transport): {
+    peer: RpcPeer;
+    channelServer: ChannelServer;
+  };
   dispose(): void;
 }
 
@@ -216,6 +223,15 @@ const schemas = {
     })
     .strict(),
   terminalId: z.object({ terminalId: id }).strict(),
+
+  workflowStart: z.object({ sessionId: id, task: z.string().min(1) }).strict(),
+  workflowRunId: z.object({ runId: id.optional() }).strict(),
+  workflowList: z
+    .object({ limit: z.number().int().positive().optional() })
+    .strict(),
+  workflowEvents: z
+    .object({ runId: id, limit: z.number().int().nonnegative().optional() })
+    .strict(),
 } as const;
 
 export const hostSchemas = { okResult } as const;
@@ -246,7 +262,8 @@ export async function createHost(
 
   // 一条 RPC 连接 = 一个 RpcPeer + 一个 ChannelServer；服务集合可被多条连接
   // 复用（renderer reload 时旧连接关闭、新连接 attach，运行中的会话不丢）。
-  const rpcAttachments: Array<{ peer: RpcPeer; channelServer: ChannelServer }> = [];
+  const rpcAttachments: Array<{ peer: RpcPeer; channelServer: ChannelServer }> =
+    [];
   const attachTransport = (nextTransport: Transport) => {
     const peer = new RpcPeer(nextTransport, {
       onError: (error, context) => {
@@ -307,6 +324,43 @@ export async function createHost(
       null,
     attachmentReader: attachments,
     mcp,
+  });
+
+  // workflow 服务在集合外持引用：dispose 只在服务实例上（accessor 的
+  // IWorkflowService 形状不含 dispose，与 IAgentService 同惯例）。
+  const workflowService = new WorkflowService({
+    // ZCode workflowAgentRunner 同职责：一个节点 = 父会话当前模型上的
+    // 一个子会话 turn（session-workflow-child.ts 宿主化）。
+    agentRunner: {
+      run: async (request) => {
+        if (!request.parentSessionId) {
+          throw new Error("workflow.parent-session-missing");
+        }
+        return await runWorkflowChildTurn(
+          {
+            activityId: request.activityId,
+            onChildSessionStarted: (event) => {
+              void request.onChildSessionStarted?.(event);
+            },
+            parentSessionId: request.parentSessionId,
+            prompt: request.prompt,
+            signal: request.abortSignal,
+          },
+          {
+            cancel: (sessionId) => runtime.cancel(sessionId),
+            sessions: sessionsRepo,
+            startTurn: (sessionId, text) => runtime.startTurn(sessionId, text),
+          },
+        );
+      },
+    },
+    resolveParentCwd: (sessionId) => {
+      const session = sessionsRepo.findById(sessionId);
+      if (!session) return null;
+      const project = projectsRepo.findById(session.projectId);
+      return project?.rootPath ?? null;
+    },
+    store: new NodeWorkflowStore({ rootDir: paths.workflowsDir }),
   });
 
   const collection = new ServiceCollection()
@@ -379,6 +433,14 @@ export async function createHost(
       resize: { params: schemas.terminalResize, result: okResult },
       dispose: { params: schemas.terminalId, result: okResult },
     })
+    .register(IWorkflowService, workflowService, {
+      start: { params: schemas.workflowStart },
+      status: { params: schemas.workflowRunId },
+      retry: { params: schemas.workflowRunId },
+      cancel: { params: schemas.workflowRunId },
+      list: { params: schemas.workflowList },
+      readEvents: { params: schemas.workflowEvents },
+    })
     .register(
       IAppService,
       new AppServiceImpl(options.version, options.platform, paths.userDataDir),
@@ -402,6 +464,7 @@ export async function createHost(
     terminalService: collection.get(ITerminalService),
     appService: collection.get(IAppService),
     mcpService: collection.get(IMcpService),
+    workflowService: collection.get(IWorkflowService),
   };
 
   // 频道集合与 accessor 必须一一对应：漏接一个服务会在启动时就暴露，
@@ -418,6 +481,7 @@ export async function createHost(
       runtime.dispose();
       terminal.disposeAll();
       void mcp.close();
+      workflowService.dispose();
       for (const attachment of rpcAttachments) {
         attachment.channelServer.dispose();
         attachment.peer.dispose();
