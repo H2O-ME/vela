@@ -402,6 +402,20 @@ export function Composer({
               event.target.selectionStart,
             );
           }}
+          onPaste={(event) => {
+            // 粘贴文件/图片即附件（照 ZCode prompt-input-textarea.handlePaste）：
+            // 剪贴板里有 File 项时接管事件，否则保留默认的文本粘贴。
+            const files: File[] = [];
+            for (const item of event.clipboardData?.items ?? []) {
+              if (item.kind !== "file") continue;
+              const file = item.getAsFile();
+              if (file) files.push(file);
+            }
+            if (files.length > 0) {
+              event.preventDefault();
+              attachments.acceptFiles(files);
+            }
+          }}
           onKeyDown={(event) => {
             // 建议面板打开时优先消费键盘（上下循环、Enter/Tab 确认、Esc 关闭）。
             if (assist.handleKeyDown(event)) return;
@@ -414,6 +428,7 @@ export function Composer({
               // 修饰键反转投递（ZCode modifiedEnterReversesDelivery 的默认开语义）。
               void submit({ startNow: event.ctrlKey || event.metaKey });
             }
+
             // 上/下键召回已发送输入（ZCode promptHistory）：光标在行首/行尾才接管，
             // 多行文本中的方向移动不受影响。
             if (
