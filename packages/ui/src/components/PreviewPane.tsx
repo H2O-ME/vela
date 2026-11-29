@@ -367,13 +367,17 @@ export function PreviewPane({
               <MermaidBlock code={state.content} />
             </div>
           ) : state.content.length <= CODE_HIGHLIGHT_MAX_CHARS ? (
-            // 与正文代码块同一 shiki 管线；chromeless 容器让预览占满内容区。
-            <CodeBlock
-              code={state.content}
-              language={inferPreviewLanguage(relativePath, state.content)}
-              lineNumbers
-              className="[&>div]:my-0 [&>div]:rounded-none [&>div]:border-0 [&>div]:bg-transparent"
-            />
+            // 与正文代码块同一 shiki 管线；预览是 chromeless 容器：
+            // vela-code-preview 去掉 Streamdown 的语言徽标头/边框（ZCode
+            // previewPaneCodeContent 的 CodeViewer 就是无头 + 行号形态）。
+            <div className="vela-code-preview">
+              <CodeBlock
+                code={state.content}
+                language={inferPreviewLanguage(relativePath, state.content)}
+                lineNumbers
+                className="[&>div]:my-0 [&>div]:rounded-none [&>div]:border-0 [&>div]:bg-transparent"
+              />
+            </div>
           ) : (
             <pre className="w-max min-w-full px-3 py-3 font-mono text-ui-sm leading-relaxed whitespace-pre text-[var(--color-foreground)] select-text">
               {state.content}

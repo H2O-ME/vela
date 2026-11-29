@@ -197,7 +197,10 @@ export function ConversationTimeline({
   return (
     // hasBottomDock 时根部 pb-4（ZCode ConversationTimeline 根节点同款）：
     // composer 卡片与面板下沿之间保留一圈呼吸空间，末尾内容不再贴着输入卡。
+    // data-workspace-conversation-frame 是滚动条自动显隐的作用域声明
+    // （ZCode 同名属性）：本面板内的滚动条默认透明，滚动/悬停才显色。
     <div
+      data-workspace-conversation-frame=""
       className={cn(
         "relative flex min-h-0 flex-1 flex-col",
         hasBottomDock && "pb-4",

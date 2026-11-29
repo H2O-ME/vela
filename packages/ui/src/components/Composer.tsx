@@ -276,9 +276,9 @@ export function Composer({
       ) : null}
       <div
         className={cn(
-          // backdrop-blur 照 ZCode 状态胶囊/composer：时间线内容从 dock 卡片
-          // 后面经过时是虚化的，不再出现"内容被硬切一刀"的观感。
-          "relative flex flex-col gap-3 overflow-hidden rounded-2xl border-[0.5px] border-[var(--color-input-border)] bg-[var(--color-input)] p-3 backdrop-blur-md",
+          // 外壳类与 ZCode ChatPromptEditor 逐字对齐（无 backdrop-blur：
+          // bg-input 是不透明面，内容从 dock 卡片后经过时直接被遮住）。
+          "relative flex flex-col gap-3 overflow-hidden rounded-2xl border-[0.5px] border-[var(--color-input-border)] bg-[var(--color-input)] p-3",
           "shadow-[var(--shadow-composer-soft)] transition-colors",
           "hover:border-[var(--color-input-border-hover)]",
           "focus-within:border-[var(--color-input-border-focused)]! focus-within:bg-[var(--color-input-focused)]",
@@ -520,7 +520,7 @@ export function Composer({
                 className="rounded-full"
                 onClick={() => void cancelRun()}
               >
-                <Square className="size-3 fill-current" strokeWidth={0} />
+                <Square className="size-4 fill-current" strokeWidth={0} />
               </Button>
             ) : (
               <Button
@@ -560,8 +560,11 @@ export function Composer({
   );
 
   return (
+    // ZCode ConversationComposer 外壳没有垂直 padding：dock 内输入卡下沿
+    // 就是滚动视口底边，卡片与面板下沿的间距由时间线根部的 pb-4 承担。
+    // 之前 dock 模式带 pb-5，卡片下方多出一条透明带，滚动时内容从那里透出。
     <div
-      className={cn("w-full flex-none", !draftHeader && "pb-5 pt-2", className)}
+      className={cn("w-full flex-none", className)}
       data-composer-shell=""
       aria-hidden={blockedByInteraction || undefined}
       style={blockedByInteraction ? { display: "none" } : undefined}

@@ -5,7 +5,7 @@ import {
   matchesShortcut,
 } from "../lib/keyboardShortcuts.js";
 import { createSessionErrorKey } from "../lib/sessionErrorKey.js";
-import { LoaderCircle, X } from "lucide-react";
+import { LoaderCircle } from "lucide-react";
 import { usePanelRef } from "react-resizable-panels";
 import { useVelaStore } from "../store/StoreProvider.js";
 import { ProjectSidebar } from "./ProjectSidebar.js";
@@ -17,7 +17,7 @@ import { ConversationQueuePanel } from "./ConversationQueuePanel.js";
 import { ScopedErrorBoundary } from "./ErrorBoundary.js";
 import { SessionErrorBanner } from "./SessionErrorBanner.js";
 import { SettingsPage } from "./settings/SettingsPage.js";
-import { TerminalPane } from "./TerminalPane.js";
+import { WorkspaceTerminalPanel } from "./WorkspaceTerminalPanel.js";
 import { DraftGreeting } from "./DraftGreeting.js";
 import {
   WorkspaceSidePane,
@@ -35,6 +35,7 @@ import {
   WorkspaceResizeHandle,
 } from "./ui/resizable.js";
 import { usePresence } from "../lib/usePresence.js";
+import { useScrollbarReveal } from "../lib/useScrollbarReveal.js";
 import { hasOlderRows } from "../store/projection.js";
 import {
   MAX_SIDEBAR_WIDTH_RATIO,
@@ -275,11 +276,20 @@ export function Workbench() {
     [activeProject],
   );
 
+  // 滚动条自动显隐（ZCode WorkspaceShellLayout 的 reveal effect 同职责）：
+  // 侧栏 / 对话框 / 右侧面板内的滚动条默认透明，滚动/悬停才显色。
+  const shellRef = useRef<HTMLDivElement>(null);
+  useScrollbarReveal(shellRef);
+
   return (
-    <div className="flex h-full w-full overflow-hidden bg-[var(--color-background-win-alt)] animate-in fade-in-0 duration-200 motion-reduce:animate-none">
+    <div
+      ref={shellRef}
+      className="flex h-full w-full overflow-hidden bg-[var(--color-background-win-alt)] animate-in fade-in-0 duration-200 motion-reduce:animate-none"
+    >
       {/* 侧栏宽度过渡照 ZCode：普通展开/收起 200ms ease-out；
           拖动期间关闭过渡，宽度直接跟手。折叠时保持挂载，避免回来时重新拉数据。 */}
       <div
+        data-project-sidebar-panel=""
         className={cn(
           "relative flex flex-none overflow-hidden opacity-100 transition-[width,opacity] duration-200 ease-out motion-reduce:transition-none",
           sidebarCollapsed && "pointer-events-none opacity-0",
@@ -489,42 +499,12 @@ export function Workbench() {
                 }}
               >
                 {(terminalRendered || terminalOpen) && activeProject ? (
-                  <section
-                    className={cn(
-                      "flex h-full min-h-0 flex-col overflow-hidden rounded-[var(--workspace-panel-radius)] border-[0.5px] border-[var(--color-border)] bg-[var(--color-background)] shadow-xs animate-in fade-in-0 slide-in-from-bottom-1 duration-150 motion-reduce:animate-none",
-                      // 收起只是隐藏，不卸载：PTY 与滚动缓冲都保留。
-                      !terminalOpen && "hidden",
-                    )}
-                  >
-                    {/* 照 ZCode `Terminal.tsx`：面板内是 p-3 pb-2 的 section，标题行
-                        「Terminal + shell 标签」左对齐、关闭钮 ghost 收尾；没有
-                        header 分隔线，终端区与标题行之间 gap-2。 */}
-                    <div className="flex h-full min-h-0 flex-col gap-2 overflow-hidden p-3 pb-2">
-                      <div className="flex shrink-0 items-center gap-2">
-                        <div className="flex min-w-0 shrink-0 items-center gap-2">
-                          <div className="truncate text-ui-base font-medium text-[var(--color-foreground)]">
-                            Terminal
-                          </div>
-                          <div className="shrink-0 text-ui-base text-[var(--color-foreground-subtle)]">
-                            {activeProject.name}
-                          </div>
-                        </div>
-                        <div className="min-w-0 flex-1" />
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          aria-label={t("workspace.closeTerminal")}
-                          title={t("workspace.closeTerminal")}
-                          onClick={() => setTerminalOpen(false)}
-                        >
-                          <X className="size-4" strokeWidth={2} />
-                        </Button>
-                      </div>
-                      <div className="min-h-0 flex-1 overflow-hidden">
-                        <TerminalPane rootPath={activeProject.rootPath} />
-                      </div>
-                    </div>
-                  </section>
+                  <WorkspaceTerminalPanel
+                    projectRootPath={activeProject.rootPath}
+                    projectName={activeProject.name}
+                    open={terminalOpen}
+                    onClose={() => setTerminalOpen(false)}
+                  />
                 ) : null}
               </ResizablePanel>
             </ResizablePanelGroup>
@@ -555,6 +535,7 @@ export function Workbench() {
           >
             {activeProject ? (
               <section
+                data-workspace-side-frame=""
                 className={cn(
                   "h-full min-h-0 overflow-hidden rounded-[var(--workspace-panel-radius)] border-[0.5px] border-[var(--color-border)] bg-[var(--color-background)] shadow-xs animate-in fade-in-0 duration-150 motion-reduce:animate-none",
                   // 面板折叠由 React 状态唯一决定：持久化布局偶尔会把 panel

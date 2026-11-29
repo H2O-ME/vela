@@ -37,7 +37,9 @@ export function ConversationPlanCapsule() {
     // 照 ZCode `ConversationStatusPanel` 的 todo StatusCapsule：居中的紧凑
     // 药丸（h-8 rounded-full、0.5px input 边框、input 底色 + backdrop-blur、
     // composer 软阴影），不是通栏卡片；图标 + 状态文案 + N/M 计数。
-    <div className="mx-auto w-full max-w-6xl px-4 pb-1 @md/conversation:px-6">
+    // 胶囊行下方 pb-4（ZCode ComposerStatusRow 同款）：与输入卡之间留
+    // 状态行的标准间距，不做顶部 padding。
+    <div className="mx-auto w-full max-w-6xl px-4 pb-4 @md/conversation:px-6">
       <div className="flex flex-col items-center">
         <button
           type="button"
