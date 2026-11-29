@@ -1,0 +1,51 @@
+import type { McpPort, ModelSelection, SkillPort } from "@vela/shared";
+import type { MicrocompactPolicyConfig, ModelProvider } from "@vela/agent-core";
+import type { SessionRepository } from "./session-repository.js";
+import type { ProjectRepository } from "./project-repository.js";
+import type { AttachmentContentReader } from "./attachment-store.js";
+import type { SkillsListingAnnouncerFactory } from "./skills/announcement.js";
+
+/**
+ * SessionRuntime 的外部依赖（装配层注入）。
+ *
+ * 从 `session-runtime.ts` 拆出（行数上限）：这里只有契约，没有状态机；
+ * 单独成文件后 runtime 只保留编排，装配层也能单独引用这个形状。
+ */
+export interface SessionRuntimeDeps {
+  sessions: SessionRepository;
+  projects: ProjectRepository;
+  createProvider(input: {
+    providerId: string;
+    modelId: string;
+    baseUrl: string | null;
+    apiKey: string | null;
+    kind: string;
+  }): ModelProvider;
+  resolveProviderConfig(providerId: string): {
+    baseUrl: string | null;
+    apiKey: string | null;
+    kind: string;
+  } | null;
+  /** 模型声明的上下文窗口；缺省时压缩策略用 200k 兜底。 */
+  resolveContextWindow?: (model: ModelSelection) => number | null;
+  /**
+   * MCP 端口（可选）。
+   *
+   * runtime 只认得 `McpPort` 契约，不认识 SDK 与适配器 —— 装配层负责注入。
+   * 每轮开始重新读取工具清单：服务器可能在运行期间增减工具
+   * （`notifications/tools/list_changed`），缓存跨轮会让模型一直看不到新工具。
+   */
+  mcp?: McpPort;
+  /** 技能：端口注册 `Skill` 工具；公告工厂决定清单如何写进历史。 */
+  skills?: {
+    port?: SkillPort;
+    announcerFactory?: SkillsListingAnnouncerFactory;
+  };
+  /**
+   * 附件内容读取（图片 → base64、文本 → 字符串）。Host 注入 AttachmentStore；
+   * 缺省时附件只保留在行里、不进模型输入（历史仍可读）。
+   */
+  attachmentReader?: AttachmentContentReader;
+  /** 轮内 microcompact 策略；enabled !== true 即关闭（ZCode config.microcompact 同职责）。 */
+  microcompactPolicy?: MicrocompactPolicyConfig;
+}

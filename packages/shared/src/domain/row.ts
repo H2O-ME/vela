@@ -28,6 +28,7 @@ export const rowKindSchema = z.enum([
   "reasoning",
   "toolCall",
   "timelineMarker",
+  "systemReminder",
 ]);
 
 export type RowKind = z.infer<typeof rowKindSchema>;
@@ -239,6 +240,51 @@ export const timelineMarkerRowSchema = rowBaseSchema.extend({
 export type TimelineMarkerRow = z.infer<typeof timelineMarkerRowSchema>;
 
 /**
+ * 系统提醒（ZCode `RuntimeAttachmentEntry` 的隐藏公告）。
+ *
+ * 对齐依据：ZCode 把这类内容持久化成 `synthetic: true` / `uiVisibility: hidden`
+ * / `providerVisibility: visible` 的 **user 消息**，part 里存未包装的原文，
+ * provider 请求时统一包成 `<system-reminder>`（`provider-request-messages.ts:320-337`
+ * + `source.ts:270-279`）。Vela 的行模型没有隐藏消息，因此新增这种行承载它：
+ *
+ * - **UI 不渲染**（`source` 是闭集，UI 侧直接返回 null）；
+ * - **进模型历史**，水合时包 `<system-reminder>`，`role: "user"`；
+ * - `source` 用闭集而不是自由字符串：ZCode 的注释记录了原因——
+ *   旧版 App 按封闭列表校验该字段，未知值会让它**拒绝整个会话**。
+ *   Vela 这里同样只放已实现的来源，新增来源必须同步改 schema。
+ */
+export const systemReminderSourceSchema = z.enum(["skills_listing"]);
+
+export type SystemReminderSource = z.infer<typeof systemReminderSourceSchema>;
+
+/**
+ * 技能清单公告增量（ZCode `SkillsListingDelta`，逐字）。
+ *
+ * 持久化"这条公告列了哪些技能（显示名）与整行指纹"，两个数组等长。
+ * 恢复只信结构化数据，**不从正文推断已公告的行**——正文可能因预算降级
+ * 变成"名称 + 路径"形式，按正文反推会漏判。
+ */
+export const skillsListingDeltaSchema = z.object({
+  names: z.array(z.string()),
+  fingerprints: z.array(z.string()),
+});
+
+export type SkillsListingDeltaPayload = z.infer<
+  typeof skillsListingDeltaSchema
+>;
+
+export const systemReminderRowSchema = rowBaseSchema.extend({
+  kind: z.literal("systemReminder"),
+  source: systemReminderSourceSchema,
+  /** 未包装的原文（不含 `<system-reminder>` 标签；水合时再加）。 */
+  text: z.string(),
+  /** 增量公告的指纹；非增量来源可缺省。 */
+  skillsListingDelta: skillsListingDeltaSchema.optional(),
+});
+
+export type SystemReminderRow = z.infer<typeof systemReminderRowSchema>;
+
+/**
  * wire 上的行。deltas（`row.appended` / `row.upserted`）用它，
  * 解析失败必须拒帧——丢一条行变更会让客户端投影与权威发散。
  */
@@ -249,6 +295,7 @@ export const conversationRowSchema = z.discriminatedUnion("kind", [
   reasoningRowSchema,
   toolCallRowSchema,
   timelineMarkerRowSchema,
+  systemReminderRowSchema,
 ]);
 
 export type WireConversationRow = z.infer<typeof conversationRowSchema>;

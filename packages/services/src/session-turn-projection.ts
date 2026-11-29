@@ -55,6 +55,12 @@ export type NewRowPartial =
       status: ConversationRowOf<"toolCall">["status"];
       inputText: string;
       input?: unknown;
+    }
+  | {
+      kind: "systemReminder";
+      source: ConversationRowOf<"systemReminder">["source"];
+      text: string;
+      skillsListingDelta?: ConversationRowOf<"systemReminder">["skillsListingDelta"];
     };
 
 export interface TurnProjectionWriter {

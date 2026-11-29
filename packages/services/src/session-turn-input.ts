@@ -76,6 +76,22 @@ export async function toChatHistory(
       continue;
     }
 
+    // 系统提醒（技能清单等）：不进 UI，但要进模型历史。
+    //
+    // 照 ZCode `provider-request-messages.ts:320-337`：持久化的是**未包装**原文，
+    // provider 请求时才包成 `<system-reminder>` 且 role 为 `user`。
+    // 先 flush 保证它与相邻的 assistant / tool 段各自独立成条——
+    // 提醒夹在工具结果中间时若并入同一段，模型会以为提醒是工具输出的一部分。
+    if (row.kind === "systemReminder") {
+      if (row.text.trim().length === 0) continue;
+      flush();
+      history.push({
+        role: "user",
+        content: `<system-reminder>\n${row.text}\n</system-reminder>`,
+      });
+      continue;
+    }
+
     if (row.kind === "assistantText") {
       if (row.text.trim().length === 0) continue;
       // 工具结果之后又出现的正文属于新的 assistant 消息。

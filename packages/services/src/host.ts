@@ -17,9 +17,11 @@ import {
   sessionListQuerySchema,
   sessionPatchInputSchema,
   sessionSchema,
+  skillsListResultSchema,
   ServiceChannels,
 } from "@vela/shared";
 import { z } from "zod";
+import { homedir } from "node:os";
 import { IAgentService } from "#src/agent/contract.js";
 import { AgentService } from "#src/agent/agent.js";
 import { IAppService } from "#src/app/contract.js";
@@ -39,6 +41,9 @@ import { IProviderService } from "#src/provider/contract.js";
 import { ProviderService } from "#src/provider/service.js";
 import { ISessionService } from "#src/session/contract.js";
 import { SessionService } from "#src/session/service.js";
+import { ISkillsService } from "#src/skills/contract.js";
+import { createSkillsService } from "#src/skills/service.js";
+import { createRuntimeSkillsAnnouncer } from "#src/skills/announcement.js";
 import { ITerminalService } from "#src/terminal/contract.js";
 import { TerminalServiceImpl } from "#src/terminal/service.js";
 import { IWorkflowService } from "#src/workflow/contract.js";
@@ -77,6 +82,13 @@ export interface HostOptions {
   userDataDir: string;
   version: string;
   platform: string;
+  /**
+   * 用户主目录（技能发现要扫 `~/.zcode/skills` 与 `~/.agents/skills`）。
+   *
+   * 不直接用 `os.homedir()`：Host 由 Electron 主进程装配，测试要能把它指到
+   * 临时目录；写在 options 里也避免服务层自己读环境（`domain` 不许有 IO）。
+   */
+  homeDirectory?: string;
 }
 
 export interface VelaHost {
@@ -232,6 +244,11 @@ const schemas = {
   workflowEvents: z
     .object({ runId: id, limit: z.number().int().nonnegative().optional() })
     .strict(),
+
+  skillsList: z.object({ workspacePath: id }).strict(),
+  skillsSetEnabled: z
+    .object({ workspacePath: id, skillId: id, enabled: z.boolean() })
+    .strict(),
 } as const;
 
 export const hostSchemas = { okResult } as const;
@@ -313,6 +330,32 @@ export async function createHost(
   });
   await mcp.connectConfiguredServers(mcpConfig.servers);
 
+  // 技能服务与 `SkillPort` 一起构造（端口依赖服务的发现逻辑，
+  // 分开构造会让设置页与 Skill 工具看到不同技能集）。
+  const skills = createSkillsService({
+    homeDirectory: options.homeDirectory ?? homedir(),
+    stateFilePath: paths.skillsStateFile,
+  });
+
+  // 技能清单公告：装配期只决定"公告什么"，落行能力由 runtime 在构造时注入。
+  const skillsListingAnnouncer = createRuntimeSkillsAnnouncer({
+    skillPortEnabled: true,
+    listSkills: async (rootPath) =>
+      (await skills.service.list({ workspacePath: rootPath })).skills
+        .filter((skill) => skill.enabled)
+        .map((skill) => ({
+          name: skill.name,
+          description: skill.description,
+          path: skill.path,
+        })),
+    logger: createServiceLogger("vela-skills"),
+    resolveRootPath: (sessionId) => {
+      const session = sessionsRepo.findById(sessionId);
+      if (!session) return null;
+      return projectsRepo.findById(session.projectId)?.rootPath ?? null;
+    },
+  });
+
   const runtime = new SessionRuntime({
     sessions: sessionsRepo,
     projects: projectsRepo,
@@ -324,6 +367,10 @@ export async function createHost(
       null,
     attachmentReader: attachments,
     mcp,
+    skills: {
+      port: skills.skillPort,
+      announcerFactory: skillsListingAnnouncer,
+    },
   });
 
   // workflow 服务在集合外持引用：dispose 只在服务实例上（accessor 的
@@ -364,6 +411,10 @@ export async function createHost(
   });
 
   const collection = new ServiceCollection()
+    .register(ISkillsService, skills.service, {
+      list: { params: schemas.skillsList, result: skillsListResultSchema },
+      setEnabled: { params: schemas.skillsSetEnabled, result: okResult },
+    })
     .register(IProjectService, new ProjectService(projectsRepo), {
       list: { result: z.array(projectSchema) },
       add: { params: schemas.projectAdd, result: projectSchema },
@@ -466,6 +517,7 @@ export async function createHost(
     appService: collection.get(IAppService),
     mcpService: collection.get(IMcpService),
     workflowService: collection.get(IWorkflowService),
+    skillsService: collection.get(ISkillsService),
   };
 
   // 频道集合与 accessor 必须一一对应：漏接一个服务会在启动时就暴露，

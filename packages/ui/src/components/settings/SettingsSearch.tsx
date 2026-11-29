@@ -10,6 +10,7 @@ export type SettingsSectionId =
   | "appearance"
   | "modelProvider"
   | "mcp"
+  | "skills"
   | "archives";
 
 interface SearchEntry {
@@ -111,6 +112,13 @@ export function SettingsSearch({
         section: "mcp",
         label: t("mcpSettings.headers"),
         keywords: "http headers 请求头 header mcp",
+      },
+      {
+        id: "skills",
+        section: "skills",
+        label: t("settings.skillsTitle"),
+        keywords: "skills skill 技能 SKILL.md $ slash 命令 agent",
+        isSection: true,
       },
       {
         id: "archives",

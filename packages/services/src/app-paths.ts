@@ -15,6 +15,7 @@ import { join } from "node:path";
  *   vela.db        会话 / 项目 / Provider 配置
  *   secret.key     加密 Provider 密钥的本地材料
  *   mcp.json       MCP 服务器配置（mcpServers 形状，可手工编辑）
+ *   skills-state.json  技能的显式关闭记录（开启是默认值，不落盘）
  *   attachments/   composer 附件的文件本体（行里只存引用元数据）
  *   workflows/     workflow 运行持久化（ZCode expert 线文件 JSONL 同布局）
  *
@@ -27,6 +28,7 @@ export interface AppPaths {
   databaseFile: string;
   secretFile: string;
   mcpFile: string;
+  skillsStateFile: string;
   attachmentsDir: string;
   workflowsDir: string;
 }
@@ -37,6 +39,11 @@ export function resolveAppPaths(userDataDir: string): AppPaths {
     databaseFile: join(userDataDir, "vela.db"),
     secretFile: join(userDataDir, "secret.key"),
     mcpFile: join(userDataDir, "mcp.json"),
+    // **已确认偏离**：ZCode 把技能启停写进 `~/.zcode/cli/config.json`（与 MCP、
+    // 插件共享一份 CLI 配置）。Vela 没有 CLI 配置体系，单独一个文件；
+    // 写入仍走 updateJsonObjectFile（写前重读 + 原子替换），
+    // 文件不含别的字段也不会退化成"整份覆盖"。
+    skillsStateFile: join(userDataDir, "skills-state.json"),
     attachmentsDir: join(userDataDir, "attachments"),
     workflowsDir: join(userDataDir, "workflows"),
   };

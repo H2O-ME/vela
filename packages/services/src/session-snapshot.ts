@@ -11,6 +11,7 @@ import type {
   TodoItem,
   WireConversationRow,
 } from "@vela/shared";
+import type { ReadFileStateMap } from "@vela/agent-core";
 import {
   PROTOCOL_LIMITS,
   PROTOCOL_VERSION,
@@ -46,6 +47,52 @@ export function projectControl(input: {
   };
 }
 
+/**
+ * 输入路由（ZCode `inputRouting`）：运行中提交只能入队；空闲立即开始。
+ * Vela 没有 steer/命令拦截，不会下发 guide / reject / choice。
+ */
+export function projectInputRouting(isRunning: boolean): InputRouting {
+  return isRunning ? { mode: "enqueue" } : { mode: "startNow" };
+}
+
+/**
+ * 按会话取（或创建）已读文件状态。
+ *
+ * 从 runtime 拆出：这是 map 的 lazy 初始化，与运行时编排无关；
+ * 放在纯投影旁边让 runtime 只保留"谁在什么时候调用"。
+ */
+export function ensureReadState(
+  states: Map<string, ReadFileStateMap>,
+  sessionId: string,
+): ReadFileStateMap {
+  const existing = states.get(sessionId);
+  if (existing) return existing;
+  const state: ReadFileStateMap = new Map();
+  states.set(sessionId, state);
+  return state;
+}
+
+/**
+ * 系统提醒行（技能清单公告）的载荷投影。
+ *
+ * 纯函数：把公告结果映射成待写入的行，runtime 不需要知道字段集合。
+ */
+export function projectSystemReminderRow(row: {
+  text: string;
+  skillsListingDelta: { names: string[]; fingerprints: string[] };
+}): {
+  kind: "systemReminder";
+  source: "skills_listing";
+  text: string;
+  skillsListingDelta: { names: string[]; fingerprints: string[] };
+} {
+  return {
+    kind: "systemReminder",
+    source: "skills_listing",
+    text: row.text,
+    skillsListingDelta: row.skillsListingDelta,
+  };
+}
 /**
  * 行日志代际。
  *

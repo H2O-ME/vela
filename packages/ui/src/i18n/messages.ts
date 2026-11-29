@@ -273,7 +273,53 @@ const coreMessages = {
   "settings.appearanceTitle": "外观",
   "settings.modelProviderTitle": "模型设置",
   "settings.mcpTitle": "MCP",
+  "settings.skillsTitle": "技能",
   "settings.archivesTitle": "归档管理",
+  // ---- 技能设置（照 ZCode `settings.skills.*`，zh-CN 文案逐字）----
+  "skillsSettings.description":
+    "管理项目级与用户级技能。启用后可在聊天里通过 $skill-name 使用。",
+  "skillsSettings.loading": "加载中...",
+  "skillsSettings.refresh": "刷新",
+  "skillsSettings.noWorkspace": "请先打开工作区以管理技能。",
+  "skillsSettings.noDescription": "暂无描述",
+  "skillsSettings.emptyTitle": "没有可用技能",
+  "skillsSettings.emptyDescription":
+    "在项目的 .zcode/skills 或 .agents/skills 下放置 SKILL.md 即可被发现。",
+  "skillsSettings.userScopeDesktopOnly": "当前阶段用户级技能仅支持桌面端。",
+  "skillsSettings.scope.personal": "个人",
+  "skillsSettings.scope.plugin": "插件",
+  "skillsSettings.scope.workspaceFallback": "项目",
+  "skillsSettings.detail.scope": "范围",
+  "skillsSettings.detail.status": "状态",
+  "skillsSettings.detail.path": "文件路径",
+  "skillsSettings.detail.version": "版本",
+  "skillsSettings.detail.slug": "Slug",
+  "skillsSettings.detail.enabled": "已启用",
+  "skillsSettings.detail.disabled": "已停用",
+  "skillsSettings.diagnostics.summary":
+    "技能加载诊断：{errorCount} 个错误，{warningCount} 个警告",
+  "skillsSettings.diagnostics.expand": "展开诊断",
+  "skillsSettings.diagnostics.collapse": "收起诊断",
+  "skillsSettings.diagnostics.code.skill_root_not_found": "技能根目录不存在",
+  "skillsSettings.diagnostics.code.skill_scan_failed": "扫描技能目录失败",
+  "skillsSettings.diagnostics.code.skill_read_failed": "读取 SKILL.md 失败",
+  "skillsSettings.diagnostics.code.skill_missing_frontmatter":
+    "缺少 YAML frontmatter",
+  "skillsSettings.diagnostics.code.skill_invalid_frontmatter":
+    "frontmatter 格式不合法",
+  "skillsSettings.diagnostics.code.skill_missing_name":
+    "frontmatter 缺少 name 字段",
+  "skillsSettings.diagnostics.code.skill_invalid_name":
+    "name 字段不符合命名规范 (小写字母/数字/连字符)",
+  "skillsSettings.diagnostics.code.skill_missing_description":
+    "frontmatter 缺少 description 字段",
+  "skillsSettings.diagnostics.code.skill_description_too_long":
+    "description 超过 1024 字符",
+  "skillsSettings.diagnostics.code.skill_unknown_frontmatter":
+    "存在未识别的 frontmatter 字段",
+  "skillsSettings.diagnostics.code.skill_duplicate_name": "同名技能已被忽略",
+  "skillsSettings.diagnostics.code.skill_too_large": "SKILL.md 体积过大已截断",
+  "skillsSettings.diagnostics.code.skill_not_found": "技能未找到",
   // ---- MCP 设置（ZCode mcpsettings.*；Vela 首版用整表单 + JSON 编辑）----
   "mcpSettings.add": "添加服务器",
   "mcpSettings.empty": "还没有配置 MCP 服务器",

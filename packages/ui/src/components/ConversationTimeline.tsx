@@ -50,7 +50,11 @@ import {
 
 type WorkRow = Exclude<
   ConversationRow,
-  ConversationRowOf<"turnHeader"> | ConversationRowOf<"userInput">
+  | ConversationRowOf<"turnHeader">
+  | ConversationRowOf<"userInput">
+  // 系统提醒只在模型历史里可见（ZCode `uiVisibility: hidden` 同语义），
+  // 不进工作项分组：它会被当成一条"工作行"撑出间距。
+  | ConversationRowOf<"systemReminder">
 >;
 
 interface TurnGroup {

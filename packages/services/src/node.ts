@@ -16,6 +16,13 @@ export { FileService } from "#src/file/service.js";
 export { GitServiceImpl } from "#src/git/service.js";
 export { TerminalServiceImpl } from "#src/terminal/service.js";
 export { AppServiceImpl } from "#src/app/service.js";
+export { createSkillsService } from "#src/skills/service.js";
+export {
+  walkSkillMarkdownPaths,
+  scanSkillFilesUnderRoot,
+} from "#src/skills/discovery.js";
+export { readSkillFrontmatter } from "#src/skills/frontmatter.js";
+export { resolveSkillRoots } from "#src/skills/roots.js";
 export { WorkflowService } from "#src/workflow/service.js";
 export {
   NodeWorkflowStore,

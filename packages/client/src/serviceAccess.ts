@@ -9,6 +9,7 @@ import {
   IProjectService,
   IProviderService,
   ISessionService,
+  ISkillsService,
   ITerminalService,
   IWorkflowService,
   type IServiceAccessor,
@@ -35,6 +36,7 @@ export class ServiceAccess implements IServiceAccessor, IDisposable {
   readonly appService: IAppService;
   readonly mcpService: IMcpService;
   readonly workflowService: IWorkflowService;
+  readonly skillsService: ISkillsService;
 
   constructor(channelClient: ChannelClient) {
     this.projectService = ProxyChannel.toService<IProjectService>(
@@ -69,6 +71,9 @@ export class ServiceAccess implements IServiceAccessor, IDisposable {
     );
     this.workflowService = ProxyChannel.toService<IWorkflowService>(
       channelClient.getChannel(IWorkflowService.channelName),
+    );
+    this.skillsService = ProxyChannel.toService<ISkillsService>(
+      channelClient.getChannel(ISkillsService.channelName),
     );
   }
 

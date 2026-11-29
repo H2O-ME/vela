@@ -21,6 +21,7 @@ export const ServiceChannels = {
   App: "app",
   Mcp: "mcp",
   Workflow: "workflow",
+  Skills: "skills",
 } as const;
 
 export type ServiceChannelName =

@@ -7,6 +7,7 @@ import {
   Plug,
   Search,
   SlidersHorizontal,
+  WandSparkles,
   type LucideIcon,
 } from "lucide-react";
 import { cn } from "../../lib/cn.js";
@@ -25,6 +26,7 @@ import { AppearanceSettingsSection } from "./AppearanceSettingsSection.js";
 import { ArchivesSettingsSection } from "./ArchivesSettingsSection.js";
 import { ModelSettingsSection } from "./ModelSettingsSection.js";
 import { McpSettingsSection } from "./McpSettingsSection.js";
+import { SkillsSettingsSection } from "./SkillsSettingsSection.js";
 
 const SECTIONS: Array<{
   id: SettingsSectionId;
@@ -35,6 +37,8 @@ const SECTIONS: Array<{
   { id: "appearance", labelId: "settings.appearanceTitle", icon: Palette },
   { id: "modelProvider", labelId: "settings.modelProviderTitle", icon: Boxes },
   { id: "mcp", labelId: "settings.mcpTitle", icon: Plug },
+  // 位置照 ZCode `settingsPageConfig.ts:121-126`：MCP 之后、归档之前。
+  { id: "skills", labelId: "settings.skillsTitle", icon: WandSparkles },
   { id: "archives", labelId: "settings.archivesTitle", icon: Archive },
 ];
 
@@ -254,6 +258,7 @@ export function SettingsPage({ onBack }: { onBack(): void }) {
                   <ModelSettingsSection onDirtyChange={setSectionDirty} />
                 ) : null}
                 {activeSection === "mcp" ? <McpSettingsSection /> : null}
+                {activeSection === "skills" ? <SkillsSettingsSection /> : null}
                 {activeSection === "archives" ? (
                   <ArchivesSettingsSection />
                 ) : null}

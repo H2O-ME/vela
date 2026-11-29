@@ -3,7 +3,6 @@ import type {
   ConversationFrame,
   ConversationRowOf,
   InputRouting,
-  ModelSelection,
   PermissionDecision,
   PermissionUpdate,
   RequestedDelivery,
@@ -12,19 +11,20 @@ import type {
   SessionMetaState,
   TodoItem,
 } from "@vela/shared";
-import { createId, nowMs, type McpPort } from "@vela/shared";
+import { createId, nowMs, type WireConversationRow } from "@vela/shared";
+import { SessionSkillsAnnouncer } from "./session-skills-announcer.js";
 import {
   PolicyPermissionBroker,
   runTurn,
-  type MicrocompactPolicyConfig,
-  type ModelProvider,
   type ReadFileStateMap,
 } from "@vela/agent-core";
 import type { Event } from "@vela/rpc";
-import type { SessionRepository } from "./session-repository.js";
-import type { ProjectRepository } from "./project-repository.js";
 import { SessionStateStore } from "./session-state.js";
-import { projectControl } from "./session-snapshot.js";
+import {
+  ensureReadState,
+  projectControl,
+  projectInputRouting,
+} from "./session-snapshot.js";
 import { SessionFramePublisher } from "./session-frame-publisher.js";
 import { SessionInputQueue } from "./session-input-queue.js";
 import { SessionPermissionCoordinator } from "./session-permission-coordinator.js";
@@ -47,7 +47,7 @@ import {
   buildToolRegistry,
   createToolTableRefresher,
 } from "./session-tool-table.js";
-import type { AttachmentContentReader } from "./attachment-store.js";
+import type { SessionRuntimeDeps as SessionRuntimeDepsContract } from "./session-runtime-deps.js";
 
 /**
  * 会话运行时：把"Agent 执行"翻译成"可订阅的行增量 + 会话状态"。
@@ -75,39 +75,7 @@ interface ActiveTurn {
   permissionWaitStartedAt: number | null;
 }
 
-export interface SessionRuntimeDeps {
-  sessions: SessionRepository;
-  projects: ProjectRepository;
-  createProvider(input: {
-    providerId: string;
-    modelId: string;
-    baseUrl: string | null;
-    apiKey: string | null;
-    kind: string;
-  }): ModelProvider;
-  resolveProviderConfig(providerId: string): {
-    baseUrl: string | null;
-    apiKey: string | null;
-    kind: string;
-  } | null;
-  /** 模型声明的上下文窗口；缺省时压缩策略用 200k 兜底。 */
-  resolveContextWindow?: (model: ModelSelection) => number | null;
-  /**
-   * MCP 端口（可选）。
-   *
-   * runtime 只认得 `McpPort` 契约，不认识 SDK 与适配器 —— 装配层负责注入。
-   * 每轮开始重新读取工具清单：服务器可能在运行期间增减工具
-   * （`notifications/tools/list_changed`），缓存跨轮会让模型一直看不到新工具。
-   */
-  mcp?: McpPort;
-  /**
-   * 附件内容读取（图片 → base64、文本 → 字符串）。Host 注入 AttachmentStore；
-   * 缺省时附件只保留在行里、不进模型输入（历史仍可读）。
-   */
-  attachmentReader?: AttachmentContentReader;
-  /** 轮内 microcompact 策略；enabled !== true 即关闭（ZCode config.microcompact 同职责）。 */
-  microcompactPolicy?: MicrocompactPolicyConfig;
-}
+export interface SessionRuntimeDeps extends SessionRuntimeDepsContract {}
 
 export class SessionRuntime {
   /**
@@ -139,32 +107,20 @@ export class SessionRuntime {
   private readonly fileChangeService: SessionFileChangeService;
   /** 自动上下文压缩（拆分原因见 session-compactor.ts 文件头）。 */
   private readonly compactor: SessionCompactor;
+  /** 技能清单公告（拆分原因见 session-skills-announcer.ts 文件头）。 */
+  private readonly skillsAnnouncer: SessionSkillsAnnouncer;
 
   constructor(private readonly deps: SessionRuntimeDeps) {
     this.queue = new SessionInputQueue({
       isRunning: (sessionId) => this.activeTurns.has(sessionId),
       cancel: (sessionId) => this.cancel(sessionId),
-      startTurn: (sessionId, text, attachments) => {
-        if (this.activeTurns.has(sessionId) || !this.hasSession(sessionId))
-          return;
-        void this.startTurn(sessionId, text, attachments).catch(
-          (error: unknown) => {
-            // 只有前置校验会在这里抛出（落行之后的失败由 startTurn 内部收尾）；
-            // 把文本放回队首，用户的输入意图不能因为一次配置错误消失。
-            this.logger.error("queued turn failed", {
-              sessionId,
-              message: error instanceof Error ? error.message : String(error),
-            });
-            this.queue.restore(sessionId, text, attachments);
-          },
-        );
-      },
+      startTurn: (sessionId, text, attachments) =>
+        this.startQueuedTurn(sessionId, text, attachments),
       // 队列变化立刻广播（ZCode onChange 同语义）：面板增删/重排不能等下一帧。
-      onChange: (sessionId) => {
+      onChange: (sessionId) =>
         this.frames.broadcastState(sessionId, {
           queue: this.queue.stateFor(sessionId),
-        });
-      },
+        }),
     });
     this.frames = new SessionFramePublisher({
       sessions: deps.sessions,
@@ -172,11 +128,16 @@ export class SessionRuntime {
         control: this.controlFor(sessionId),
         usage: this.state.usageFor(sessionId),
         pendingInteractions: this.state.pendingInteractionsFor(sessionId),
-        inputRouting: this.inputRoutingFor(sessionId),
+        inputRouting: projectInputRouting(this.activeTurns.has(sessionId)),
         queue: this.queue.stateFor(sessionId),
         todos: this.todosBySession.get(sessionId) ?? [],
       }),
     });
+    // 公告钩子依赖 frames（落行），必须排在它之后构造。
+    this.skillsAnnouncer = new SessionSkillsAnnouncer(
+      deps.skills?.announcerFactory,
+      this.frames,
+    );
     this.permissions = new SessionPermissionCoordinator({
       state: this.state,
       frames: this.frames,
@@ -225,10 +186,9 @@ export class SessionRuntime {
   }
 
   /**
-   * 发送用户输入并启动一轮执行。立即写入用户行并返回，不等模型结束（否则慢模型下
-   * "点了发送没反应"）；前置校验在 assertCanSend（session-send-guard.ts），
-   * startTurn 内再查一次是防校验与调用之间被并发插入（TOCTOU）。
-   * 方法名不用 `send`：不与 RPC/Transport 的发送入口同名混淆。
+   * 启动一轮执行：立即写用户行并返回，不等模型结束（慢模型下"点了发送没反应"）。
+   * 前置校验在 assertCanSend（session-send-guard.ts），startTurn 内再查一次防
+   * 校验与调用之间的并发插入（TOCTOU）。方法名不用 `send`：避免与 RPC 发送入口混淆。
    */
   async startTurn(
     sessionId: string,
@@ -296,17 +256,21 @@ export class SessionRuntime {
       this.frames.broadcastState(sessionId, {
         control: this.controlFor(sessionId),
         meta,
-        inputRouting: this.inputRoutingFor(sessionId),
+        inputRouting: projectInputRouting(this.activeTurns.has(sessionId)),
       });
 
-      // 历史必须在写入本轮 userInput **之前**截取，否则同一条消息出现两次。
-      const history = await toChatHistory(
-        this.deps.sessions.readRows(sessionId),
-        this.deps.attachmentReader,
+      // 历史必须在写入本轮 userInput 之前截取，否则同一条消息出现两次；
+      // 技能清单公告在这个间隙落库，下一轮截取历史时自然进入 provider 输入。
+      const rowsBeforeTurn = this.deps.sessions.readRows(sessionId);
+      await this.skillsAnnouncer.afterHistoryCaptured(
+        sessionId,
+        turnId,
+        rowsBeforeTurn,
       );
-
-      // 自动压缩在写本轮 userInput 之前：marker 落在上一轮末尾，保留段从它之后开始。
-      const compactedHistory = await this.compactor.compactIfNeeded({
+      const reader = this.deps.attachmentReader;
+      const history = await toChatHistory(rowsBeforeTurn, reader);
+      // 自动压缩必须在写本轮 userInput 之前：marker 落在上一轮末尾。
+      const compacted = await this.compactor.compactIfNeeded({
         sessionId,
         turnId,
         provider,
@@ -314,13 +278,12 @@ export class SessionRuntime {
         history,
         signal: abort.signal,
       });
-      const effectiveHistory = compactedHistory ?? history;
-
+      const effectiveHistory = compacted ?? history;
       // 本轮输入同上：图片附件进视觉输入，文本附件内联进 prompt 文本。
       const userContent = await buildUserMessageContent(
         text,
         attachments,
-        this.deps.attachmentReader,
+        reader,
       );
 
       // 2) 用户输入行：先落库再广播，保证"看到的"与"存下的"一致。
@@ -342,7 +305,8 @@ export class SessionRuntime {
 
       // 工具表在本轮按模型请求刷新：MCP tools/list_changed 轮内生效
       // （组装与刷新逻辑在 session-tool-table.ts，不含 IO）。
-      const toolTable = createToolTableRefresher(this.deps.mcp);
+      const skillPort = this.deps.skills?.port;
+      const toolTable = createToolTableRefresher(this.deps.mcp, skillPort);
 
       await runTurn({
         sessionId,
@@ -353,7 +317,9 @@ export class SessionRuntime {
         userInput: text,
         ...(typeof userContent === "string" ? {} : { userContent }),
         provider,
-        tools: toolTable ? toolTable.tools : buildToolRegistry(this.deps.mcp),
+        tools: toolTable
+          ? toolTable.tools
+          : buildToolRegistry(this.deps.mcp, skillPort),
         ...(toolTable ? { refreshTools: toolTable.refreshTools } : {}),
         permissions: this.permissionBroker,
         readFileState: this.readStateFor(sessionId),
@@ -449,7 +415,7 @@ export class SessionRuntime {
         control: this.controlFor(sessionId),
         meta,
         usage: this.state.usageFor(sessionId),
-        inputRouting: this.inputRoutingFor(sessionId),
+        inputRouting: projectInputRouting(this.activeTurns.has(sessionId)),
       });
       // 队列续跑必须放在所有收尾之后：activeTurns 已清空、phase 已落库，
       // 下一轮 send 的 assertCanSend 看到的是干净的会话状态。
@@ -566,32 +532,36 @@ export class SessionRuntime {
   }
 
   private readStateFor(sessionId: string): ReadFileStateMap {
-    const existing = this.readFileStates.get(sessionId);
-    if (existing) return existing;
-    const state: ReadFileStateMap = new Map();
-    this.readFileStates.set(sessionId, state);
-    return state;
+    return ensureReadState(this.readFileStates, sessionId);
   }
 
   /**
-   * 输入路由（ZCode `inputRouting`）：运行中提交只能入队；空闲立即开始。
-   * Vela 没有 steer/命令拦截，不会下发 guide / reject / choice。
+   * 队列续跑入口（SessionInputQueue 的 startTurn 钩子）。
+   *
+   * 只有前置校验会在这里抛出（落行之后的失败由 startTurn 内部收尾）；失败把
+   * 文本放回队首——用户的输入意图不能因为一次配置错误消失。
    */
-  private inputRoutingFor(sessionId: string): InputRouting {
-    return this.activeTurns.has(sessionId)
-      ? { mode: "enqueue" }
-      : { mode: "startNow" };
+  private startQueuedTurn(
+    sessionId: string,
+    text: string,
+    attachments?: readonly ChatAttachmentRef[],
+  ): void {
+    if (this.activeTurns.has(sessionId) || !this.hasSession(sessionId)) return;
+    void this.startTurn(sessionId, text, attachments).catch(
+      (error: unknown) => {
+        this.logger.error("queued turn failed", {
+          sessionId,
+          message: error instanceof Error ? error.message : String(error),
+        });
+        this.queue.restore(sessionId, text, attachments);
+      },
+    );
   }
 
-  /**
-   * 控制面快照：`phase` 来自持久化状态；`canStop` / `stopState` 来自运行中的
-   * turn；`lastError` 每次从库里读（持久事实，Host 重启后仍要能解释上个错误）。
-   */
   private controlFor(sessionId: string): SessionControl {
-    const session = this.deps.sessions.findById(sessionId);
     const active = this.activeTurns.get(sessionId);
     return projectControl({
-      session,
+      session: this.deps.sessions.findById(sessionId),
       active: active === undefined ? undefined : { stopping: active.stopping },
       lastError: this.deps.sessions.readLastError(sessionId),
     });

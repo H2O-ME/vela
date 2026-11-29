@@ -135,3 +135,40 @@ test("reasoning 与空正文不进历史", async () => {
   ]);
   assert.deepEqual(history, [{ role: "user", content: "think" }]);
 });
+
+test("systemReminder 进模型历史并包 <system-reminder>，且独立成条", async () => {
+  const history = await toChatHistory([
+    user("开始"),
+    assistant("好的"),
+    row({
+      kind: "systemReminder",
+      source: "skills_listing",
+      text: "The following skills are available for use with the Skill tool:\n\n- a: A (file: /s/a/SKILL.md)",
+      skillsListingDelta: { names: ["a"], fingerprints: ["f1"] },
+    }),
+    user("继续"),
+  ]);
+  // 提醒必须是独立 user 消息：夹在 assistant 之后时不能并进同一条 assistant。
+  assert.deepEqual(
+    history.map((message) => message.role),
+    ["user", "assistant", "user", "user"],
+  );
+  assert.equal(
+    history[2]!.content,
+    [
+      "<system-reminder>",
+      "The following skills are available for use with the Skill tool:",
+      "",
+      "- a: A (file: /s/a/SKILL.md)",
+      "</system-reminder>",
+    ].join("\n"),
+  );
+});
+
+test("空白 systemReminder 不进历史", async () => {
+  const history = await toChatHistory([
+    user("x"),
+    row({ kind: "systemReminder", source: "skills_listing", text: "   " }),
+  ]);
+  assert.deepEqual(history, [{ role: "user", content: "x" }]);
+});

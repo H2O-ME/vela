@@ -8,6 +8,7 @@ import type { IGitService } from "#src/git/contract.js";
 import type { ITerminalService } from "#src/terminal/contract.js";
 import type { IAppService } from "#src/app/contract.js";
 import type { IMcpService } from "#src/mcp/service.js";
+import type { ISkillsService } from "#src/skills/contract.js";
 import type { IWorkflowService } from "#src/workflow/contract.js";
 
 /**
@@ -32,4 +33,5 @@ export interface IServiceAccessor {
   readonly appService: IAppService;
   readonly mcpService: IMcpService;
   readonly workflowService: IWorkflowService;
+  readonly skillsService: ISkillsService;
 }

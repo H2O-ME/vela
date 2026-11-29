@@ -15,8 +15,20 @@ export {
 } from "./files.js";
 export { todoReadTool, todoWriteTool } from "./todo.js";
 export { webFetchTool, clearWebFetchCacheForTests } from "./webfetch.js";
+export {
+  createSkillTool,
+  expandSkillContextVariables,
+  type SkillToolInput,
+} from "./skill.js";
+export { levenshteinDistance } from "./levenshtein.js";
 
-/** 默认工具集：文件读写 + 搜索 + 命令执行 + 会话任务清单 + 网页抓取。 */
+/**
+ * 默认工具集：文件读写 + 搜索 + 命令执行 + 会话任务清单 + 网页抓取。
+ *
+ * `Skill` **不在这里**：它需要 `SkillPort` 实例（Host 注入），而默认集是
+ * 纯常量。需要技能的调用方用 `createSkillTool(port)` 追加，与 MCP 工具
+ * 的注入方式一致（`registerMcpTools`）。
+ */
 export const defaultTools: AgentTool[] = [
   ...builtinTools,
   bashTool,

@@ -5,4 +5,9 @@ export * from "./protocol/index.js";
 // MCP 契约（配置类型、端口、工具命名）必须与频道名一样对所有层可见：
 // contracts / adapters / core 三层都要用，且 shared 无运行时依赖，放这里最合适。
 export * from "./mcp.js";
+// 技能契约与扫描策略必须与频道名一样对所有层可见：桌面端服务与 agent 端
+// 适配器要用同一份"该进入哪些目录"的规则（ZCode 同一布局）。
+export * from "./skills-types.js";
+export * from "./skills-listing.js";
+export * from "./skills-port.js";
 export * from "./process-env.js";
