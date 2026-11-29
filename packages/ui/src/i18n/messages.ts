@@ -431,10 +431,18 @@ export const messages = {
   "settings.discard.title": "丢弃未保存的更改？",
   "settings.discard.description": "你对当前设置的更改将会丢失。",
   "settings.discard.confirm": "丢弃",
-  // Mermaid 图表（文案照 ZCode zh-CN 的 codeBlock.mermaid.*；预览弹窗未移植，
-  // 只用到加载与 aria 两个 key）
+  // Mermaid 图表（文案照 ZCode zh-CN 的 codeBlock.mermaid.*）。
   "codeBlock.mermaid.loading": "正在渲染图表...",
   "codeBlock.mermaid.ariaLabel": "Mermaid 图表",
+  "codeBlock.mermaid.openPreview": "放大查看",
+  "codeBlock.mermaid.previewDescription": "可缩放和平移的 Mermaid 图表预览。",
+  "codeBlock.mermaid.zoomIn": "放大",
+  "codeBlock.mermaid.zoomOut": "缩小",
+  "codeBlock.mermaid.zoomLevel": "缩放比例",
+  "codeBlock.mermaid.zoomToPercent": "缩放到 {percent}%",
+  "codeBlock.mermaid.zoomToFit": "适应窗口",
+  "codeBlock.mermaid.resetZoom": "重置缩放",
+  "codeBlock.mermaid.close": "关闭预览",
   // 代码块控件（文案照 ZCode codeBlock.wrapLines / copyCode；下载与全屏是本仓补充）。
   "codeBlock.wrapLines": "自动换行",
   "codeBlock.copyCode": "复制代码",

@@ -1,8 +1,16 @@
 import { createMermaidPlugin, type MermaidConfig } from "@streamdown/mermaid";
-import { LoaderCircle } from "lucide-react";
-import { useEffect, useId, useMemo, useState, type HTMLAttributes } from "react";
+import { LoaderCircle, Maximize2 } from "lucide-react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useState,
+  type HTMLAttributes,
+} from "react";
 import { cn } from "../lib/cn.js";
 import { t } from "../i18n/messages.js";
+import { DiagramPreviewDialog } from "./DiagramPreviewDialog.js";
 
 type MermaidRenderState =
   | {
@@ -28,7 +36,8 @@ const MERMAID_COLOR_CANVAS_SENTINEL = "#010203";
 // 先让浏览器解析主题 token，再通过 canvas 采样成传统 rgb/rgba，避免把现代 CSS
 // 颜色直接传给 Mermaid。颜色归一化是增强能力，无 DOM 时直接回退原值。
 const canCreateDomElements =
-  typeof document !== "undefined" && typeof document.createElement === "function";
+  typeof document !== "undefined" &&
+  typeof document.createElement === "function";
 const mermaidColorResolverEl: HTMLSpanElement | null = canCreateDomElements
   ? document.createElement("span")
   : null;
@@ -67,7 +76,12 @@ function hashMermaidCode(code: string): string {
 }
 
 function normalizeCssColorForMermaid(raw: string, fallback: string): string {
-  if (!raw || !mermaidColorResolverEl || !mermaidColorNormalizeCtx || !document.body) {
+  if (
+    !raw ||
+    !mermaidColorResolverEl ||
+    !mermaidColorNormalizeCtx ||
+    !document.body
+  ) {
     return raw || fallback;
   }
 
@@ -90,9 +104,12 @@ function normalizeCssColorForMermaid(raw: string, fallback: string): string {
     }
 
     mermaidColorNormalizeCtx.fillRect(0, 0, 1, 1);
-    const [r = 0, g = 0, b = 0, a = 255] = mermaidColorNormalizeCtx.getImageData(0, 0, 1, 1).data;
+    const [r = 0, g = 0, b = 0, a = 255] =
+      mermaidColorNormalizeCtx.getImageData(0, 0, 1, 1).data;
     const roundedAlpha = +(a / 255).toFixed(3);
-    return roundedAlpha >= 1 ? `rgb(${r}, ${g}, ${b})` : `rgba(${r}, ${g}, ${b}, ${roundedAlpha})`;
+    return roundedAlpha >= 1
+      ? `rgb(${r}, ${g}, ${b})`
+      : `rgba(${r}, ${g}, ${b}, ${roundedAlpha})`;
   } catch {
     return fallback;
   } finally {
@@ -143,11 +160,14 @@ function createMermaidConfig(resolvedTheme: "light" | "dark"): MermaidConfig {
     resolvedTheme === "dark" ? "#3f3f46" : "#d4d4d8",
   );
   const rootStyle =
-    typeof document === "undefined" ? null : getComputedStyle(document.documentElement);
+    typeof document === "undefined"
+      ? null
+      : getComputedStyle(document.documentElement);
 
   return {
     fontFamily:
-      rootStyle?.getPropertyValue("--font-sans").trim() || "ui-sans-serif, system-ui, sans-serif",
+      rootStyle?.getPropertyValue("--font-sans").trim() ||
+      "ui-sans-serif, system-ui, sans-serif",
     htmlLabels: false,
     securityLevel: "strict",
     startOnLoad: false,
@@ -243,6 +263,12 @@ export function MermaidBlock({ code, className, ...props }: MermaidBlockProps) {
   const [renderState, setRenderState] = useState<MermaidRenderState>({
     status: "loading",
   });
+  // 预览弹窗（ZCode CodeBlock 持有 preview 状态，Vela 的 mermaid 块是
+  // chromeless 的，状态就近放这里）：双击图表或点 hover 按钮打开。
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const openPreview = useCallback(() => {
+    if (renderState.status === "ready") setPreviewOpen(true);
+  }, [renderState.status]);
 
   useEffect(() => {
     let cancelled = false;
@@ -298,14 +324,37 @@ export function MermaidBlock({ code, className, ...props }: MermaidBlockProps) {
           </pre>
         ) : null}
         {renderState.status === "ready" ? (
-          <div
-            aria-label={t("codeBlock.mermaid.ariaLabel")}
-            className="flex min-h-28 min-w-0 select-text items-center justify-center [&_svg]:h-auto [&_svg]:max-w-full"
-            dangerouslySetInnerHTML={{ __html: renderState.svg }}
-            role="img"
-          />
+          <>
+            {/* 放大预览入口（ZCode CodeBlockMermaidPreviewButton 的 chromeless 等价：
+                hover 显现的角落按钮 + 双击图表，两个入口都开同一弹窗）。 */}
+            <button
+              type="button"
+              aria-label={t("codeBlock.mermaid.openPreview")}
+              title={t("codeBlock.mermaid.openPreview")}
+              onClick={openPreview}
+              className="absolute top-2 right-2 z-10 flex size-7 items-center justify-center rounded-lg border-[0.5px] border-[var(--color-border)] bg-[var(--color-panel)] text-[var(--color-foreground-subtle)] opacity-0 transition-opacity duration-150 outline-none hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-foreground)] focus-visible:opacity-100 group-hover/mermaid:opacity-100 motion-reduce:transition-none"
+            >
+              <Maximize2 className="size-3.5" strokeWidth={1.8} />
+            </button>
+            <div
+              aria-label={t("codeBlock.mermaid.ariaLabel")}
+              className="flex min-h-28 min-w-0 select-text items-center justify-center [&_svg]:h-auto [&_svg]:max-w-full"
+              dangerouslySetInnerHTML={{ __html: renderState.svg }}
+              role="img"
+              onDoubleClick={openPreview}
+            />
+          </>
         ) : null}
       </div>
+
+      {renderState.status === "ready" ? (
+        <DiagramPreviewDialog
+          open={previewOpen}
+          onOpenChange={setPreviewOpen}
+          svg={renderState.svg}
+          title={t("codeBlock.mermaid.ariaLabel")}
+        />
+      ) : null}
     </div>
   );
 }
