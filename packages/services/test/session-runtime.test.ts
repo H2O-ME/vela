@@ -469,7 +469,7 @@ test("send: a setup failure after the header lands settles as failed", async () 
     assert.equal(header.state, "failed");
     assert.equal(snapshot.control.phase, "error");
     assert.equal(snapshot.control.canStop, false);
-    assert.equal(snapshot.control.lastError?.code, "fault.turnFailed");
+    assert.equal(snapshot.control.lastError?.code, "fault.providerRequest");
   } finally {
     harness.dispose();
   }
@@ -817,7 +817,7 @@ test("文件变更：Write 产生 checkpoint，撤销回写 before 并标记 hea
       state: "active",
     });
 
-    const items = harness.runtime.fileChanges.fileChangesFor(
+    const items = harness.runtime.fileChangesFor(
       harness.sessionId,
       header.turnId,
     );
@@ -825,13 +825,13 @@ test("文件变更：Write 产生 checkpoint，撤销回写 before 并标记 hea
       { relativePath: "notes/added.txt", additions: 2, deletions: 0 },
     ]);
 
-    const preview = await harness.runtime.fileChanges.previewFileRewind(
+    const preview = await harness.runtime.previewFileRewind(
       harness.sessionId,
       header.turnId,
     );
     assert.equal(preview.canApply, true);
 
-    const result = await harness.runtime.fileChanges.rewindFiles(
+    const result = await harness.runtime.rewindFiles(
       harness.sessionId,
       header.turnId,
     );
@@ -849,10 +849,7 @@ test("文件变更：Write 产生 checkpoint，撤销回写 before 并标记 hea
       );
     assert.equal(reverted?.fileChanges?.state, "reverted");
     assert.deepEqual(
-      harness.runtime.fileChanges.fileChangesFor(
-        harness.sessionId,
-        header.turnId,
-      ),
+      harness.runtime.fileChangesFor(harness.sessionId, header.turnId),
       [],
     );
   } finally {
@@ -927,7 +924,7 @@ test("文件变更：覆盖已有文件后可撤销回原内容", async () => {
       "new content\n",
     );
 
-    const result = await harness.runtime.fileChanges.rewindFiles(
+    const result = await harness.runtime.rewindFiles(
       harness.sessionId,
       header.turnId,
     );

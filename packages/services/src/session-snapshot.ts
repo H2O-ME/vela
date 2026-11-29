@@ -65,6 +65,11 @@ export function logEpochOf(session: Session): string {
 export function buildSnapshotFrame(input: {
   session: Session;
   rows: readonly WireConversationRow[];
+  /**
+   * 全量行数。rows 只带尾部窗口时必须单独传——
+   * `rows.length` 是窗口大小，不是会话总行数，错值会让客户端误判 hasMore。
+   */
+  totalCount?: number;
   seq: number;
   control: SessionControl;
   usage: SessionUsageState;
@@ -99,7 +104,7 @@ export function buildSnapshotFrame(input: {
       todos: input.todos,
       rows: {
         window,
-        totalCount: input.rows.length,
+        totalCount: input.totalCount ?? input.rows.length,
         firstRowId: input.rows[0]?.rowId ?? null,
       },
     },

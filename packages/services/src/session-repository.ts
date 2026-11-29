@@ -17,7 +17,7 @@ import {
   type WireConversationRow,
 } from "@vela/shared";
 import { Emitter, type Event } from "@vela/rpc";
-import { readRow, readRows } from "./sqlite-util.js";
+import { readRow, readRows, transaction } from "./sqlite-util.js";
 import { TurnFileCheckpointRepository } from "./turn-file-checkpoint-repository.js";
 
 /**
@@ -303,25 +303,29 @@ export class SessionRepository {
       "SELECT COALESCE(MAX(row_id), 0) AS max_row FROM rows WHERE session_id = ?",
       sessionId,
     );
-    const nextRowId = (row?.max_row ?? 0) + 1;
-    this.bumpSeq(sessionId);
-    return nextRowId;
+    return (row?.max_row ?? 0) + 1;
   }
 
   appendRow(sessionId: string, row: WireConversationRow): number {
-    this.sqlite
-      .prepare(
-        "INSERT INTO rows (session_id, row_id, turn_id, kind, payload, created_at) VALUES (?,?,?,?,?,?)",
-      )
-      .run(
-        sessionId,
-        row.rowId,
-        row.turnId,
-        row.kind,
-        JSON.stringify(row),
-        row.createdAt,
-      );
-    return this.currentSeq(sessionId);
+    // allocate + insert + bump 必须原子（ZCode 写路径统一在 transaction 内）：
+    // 分离执行时两个并发 append 可能拿到同一 rowId，或 bump 与读取之间被
+    // 其它写插入，产生 seq 空洞 → 客户端永远 resync。
+    return transaction(this.sqlite, () => {
+      this.sqlite
+        .prepare(
+          "INSERT INTO rows (session_id, row_id, turn_id, kind, payload, created_at) VALUES (?,?,?,?,?,?)",
+        )
+        .run(
+          sessionId,
+          row.rowId,
+          row.turnId,
+          row.kind,
+          JSON.stringify(row),
+          row.createdAt,
+        );
+      this.bumpSeq(sessionId);
+      return this.currentSeq(sessionId);
+    });
   }
 
   /**
@@ -332,13 +336,15 @@ export class SessionRepository {
    * 也就不可能出现"只更新了一半"的中间态。
    */
   replaceRow(sessionId: string, row: WireConversationRow): number {
-    this.sqlite
-      .prepare(
-        "UPDATE rows SET payload = ?, created_at = ? WHERE session_id = ? AND row_id = ?",
-      )
-      .run(JSON.stringify(row), row.createdAt, sessionId, row.rowId);
-    this.bumpSeq(sessionId);
-    return this.currentSeq(sessionId);
+    return transaction(this.sqlite, () => {
+      this.sqlite
+        .prepare(
+          "UPDATE rows SET payload = ?, created_at = ? WHERE session_id = ? AND row_id = ?",
+        )
+        .run(JSON.stringify(row), row.createdAt, sessionId, row.rowId);
+      this.bumpSeq(sessionId);
+      return this.currentSeq(sessionId);
+    });
   }
 
   /**
@@ -355,6 +361,35 @@ export class SessionRepository {
       sessionId,
     );
     return rows.map((row) => JSON.parse(row.payload) as WireConversationRow);
+  }
+
+  /**
+   * 只读尾部窗口（快照专用）。
+   *
+   * 快照只带尾部 60 行，但 `readRows` 会把整段历史 JSON.parse 一遍——
+   * 长会话每次订阅/resync 都重复这个成本。倒序 LIMIT 后反转，
+   * SQLite 只需扫描窗口内的行。
+   */
+  readTailRows(sessionId: string, limit: number): WireConversationRow[] {
+    const rows = readRows<{ payload: string }>(
+      this.sqlite,
+      "SELECT payload FROM rows WHERE session_id = ? ORDER BY row_id DESC LIMIT ?",
+      sessionId,
+      Math.max(1, Math.trunc(limit)),
+    );
+    return rows
+      .map((row) => JSON.parse(row.payload) as WireConversationRow)
+      .reverse();
+  }
+
+  /** 行总数（快照 totalCount 用；COUNT 不解析 payload，成本与行数无关）。 */
+  countRows(sessionId: string): number {
+    const row = readRow<{ total: number }>(
+      this.sqlite,
+      "SELECT COUNT(*) AS total FROM rows WHERE session_id = ?",
+      sessionId,
+    );
+    return row?.total ?? 0;
   }
 
   /**

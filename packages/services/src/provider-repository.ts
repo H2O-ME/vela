@@ -13,7 +13,7 @@ import {
   type ProviderModel,
   type ProviderView,
 } from "@vela/shared";
-import { readRow, readRows } from "./sqlite-util.js";
+import { readRow, readRows, transaction } from "./sqlite-util.js";
 
 /**
  * Provider 配置仓储 + 密钥加密。
@@ -247,32 +247,36 @@ export class ProviderRepository {
     }[],
   ): void {
     if (!this.isEmpty()) return;
-    let position = 0;
-    for (const preset of presets) {
-      // 预置清单不必写 `enabled`；落盘时补齐为 true，读取侧 schema 仍能兼容旧数据。
-      const models = preset.models.map((model) => ({
-        ...model,
-        enabled: model.enabled ?? true,
-      }));
-      this.sqlite
-        .prepare(
-          "INSERT INTO providers (id, name, kind, base_url, api_key_cipher, models, enabled, is_builtin, position, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-        )
-        .run(
-          preset.id,
-          preset.name,
-          preset.kind,
-          preset.baseUrl,
-          null, // 预置项不带密钥：未配置前 hasApiKey=false，UI 会提示用户填写。
-          JSON.stringify(models),
-          1,
-          1,
-          position,
-          nowMs(),
-          nowMs(),
-        );
-      position += 1;
-    }
+    // 单事务包裹（ZCode `transaction()` 同语义）：中途失败整体回滚，
+    // 不留下"只注册了一半预置 Provider"的半初始化状态。
+    transaction(this.sqlite, () => {
+      let position = 0;
+      for (const preset of presets) {
+        // 预置清单不必写 `enabled`；落盘时补齐为 true，读取侧 schema 仍能兼容旧数据。
+        const models = preset.models.map((model) => ({
+          ...model,
+          enabled: model.enabled ?? true,
+        }));
+        this.sqlite
+          .prepare(
+            "INSERT INTO providers (id, name, kind, base_url, api_key_cipher, models, enabled, is_builtin, position, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+          )
+          .run(
+            preset.id,
+            preset.name,
+            preset.kind,
+            preset.baseUrl,
+            null, // 预置项不带密钥：未配置前 hasApiKey=false，UI 会提示用户填写。
+            JSON.stringify(models),
+            1,
+            1,
+            position,
+            nowMs(),
+            nowMs(),
+          );
+        position += 1;
+      }
+    });
   }
 
   private nextPosition(): number {

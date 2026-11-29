@@ -33,8 +33,10 @@ import { SessionInputQueue } from "./session-input-queue.js";
 import { SessionPermissionCoordinator } from "./session-permission-coordinator.js";
 import { assertCanSend } from "./session-send-guard.js";
 import { TurnFileChangeTracker } from "./session-file-changes.js";
-import { SessionFileChangeService } from "./session-file-change-service.js";
 import { SessionCompactor } from "./session-compactor.js";
+import { SessionFileChangeService } from "./session-file-change-service.js";
+import { classifyModelError } from "./model-error-classify.js";
+import { createServiceLogger } from "./service-logger.js";
 import {
   buildSystemPrompt,
   buildUserMessageContent,
@@ -126,13 +128,15 @@ export class SessionRuntime {
   private readonly readFileStates = new Map<string, ReadFileStateMap>();
   /** 会话任务清单（TodoWrite 整体替换；Host 内存态，随快照下发）。 */
   private readonly todosBySession = new Map<string, TodoItem[]>();
+  /** 统一 logger（AGENTS.md「日志」节；不再直接 console.*）。 */
+  private readonly logger = createServiceLogger("vela-session");
   /** 输入队列（Host 内存权威，不落库）；AgentService 直接调用，runtime 不再逐个转发。 */
   readonly queue: SessionInputQueue;
   private readonly permissionBroker: PolicyPermissionBroker;
   /** 挂起审批状态机（拆分原因见 session-permission-coordinator.ts 文件头）。 */
   private readonly permissions: SessionPermissionCoordinator;
-  /** 文件变更明细 / 撤销（拆分原因见 session-file-change-service.ts 文件头）。 */
-  readonly fileChanges: SessionFileChangeService;
+  /** 文件变更明细 / 撤销（实现见 session-file-change-service.ts）。 */
+  private readonly fileChangeService: SessionFileChangeService;
   /** 自动上下文压缩（拆分原因见 session-compactor.ts 文件头）。 */
   private readonly compactor: SessionCompactor;
 
@@ -147,11 +151,15 @@ export class SessionRuntime {
           (error: unknown) => {
             // 只有前置校验会在这里抛出（落行之后的失败由 startTurn 内部收尾）；
             // 把文本放回队首，用户的输入意图不能因为一次配置错误消失。
-            console.error("[vela-host] queued turn failed", error);
+            this.logger.error("queued turn failed", {
+              sessionId,
+              message: error instanceof Error ? error.message : String(error),
+            });
             this.queue.restore(sessionId, text, attachments);
           },
         );
       },
+      // 队列变化立刻广播（ZCode onChange 同语义）：面板增删/重排不能等下一帧。
       onChange: (sessionId) => {
         this.frames.broadcastState(sessionId, {
           queue: this.queue.stateFor(sessionId),
@@ -176,7 +184,7 @@ export class SessionRuntime {
       applySessionRules: (sessionId, rules) =>
         this.permissionBroker.applySessionRules(sessionId, rules),
     });
-    this.fileChanges = new SessionFileChangeService(
+    this.fileChangeService = new SessionFileChangeService(
       this.deps.sessions,
       this.deps.projects,
       this.frames,
@@ -215,25 +223,18 @@ export class SessionRuntime {
     return this.deps.sessions.findById(sessionId) !== null;
   }
 
-  /** 发送前置校验（完整实现与原因见 session-send-guard.ts）。 */
-  assertCanSend(sessionId: string) {
-    return assertCanSend(this.deps, this.activeTurns, sessionId);
-  }
-
   /**
    * 发送用户输入并启动一轮执行。立即写入用户行并返回，不等模型结束（否则慢模型下
-   * "点了发送没反应"）；进展全部走订阅推送。前置校验在 assertCanSend，这里重复
-   * 检查一次是防校验与调用之间被并发插入（TOCTOU）。
-   *
-   * 方法名不用 `send`：这个类不负责传输，`send` 会与 RPC/Transport 的发送入口
-   * 同名混淆；它的职责是"开启一轮 turn"，`startTurn` 与调用链语义一致。
+   * "点了发送没反应"）；前置校验在 assertCanSend（session-send-guard.ts），
+   * startTurn 内再查一次是防校验与调用之间被并发插入（TOCTOU）。
+   * 方法名不用 `send`：不与 RPC/Transport 的发送入口同名混淆。
    */
   async startTurn(
     sessionId: string,
     text: string,
     attachments?: readonly ChatAttachmentRef[],
   ): Promise<void> {
-    const prepared = this.assertCanSend(sessionId);
+    const prepared = assertCanSend(this.deps, this.activeTurns, sessionId);
     const { session, project, model, providerConfig } = prepared;
 
     const turnId = createId("evt");
@@ -295,15 +296,13 @@ export class SessionRuntime {
         inputRouting: this.inputRoutingFor(sessionId),
       });
 
-      // 历史必须在写入本轮 userInput **之前**截取：`runTurn` 会自己追加
-      // 当前输入，先写行再读历史会让同一条用户消息出现两次。
+      // 历史必须在写入本轮 userInput **之前**截取，否则同一条消息出现两次。
       const history = await toChatHistory(
         this.deps.sessions.readRows(sessionId),
         this.deps.attachmentReader,
       );
 
-      // 自动压缩必须在写本轮 userInput 之前：marker 落在上一轮末尾，
-      // 保留段从 marker 之后开始，历史水合才能按同一顺序重建。
+      // 自动压缩在写本轮 userInput 之前：marker 落在上一轮末尾，保留段从它之后开始。
       const compactedHistory = await this.compactor.compactIfNeeded({
         sessionId,
         turnId,
@@ -332,7 +331,6 @@ export class SessionRuntime {
       });
 
       // 3) 自动标题（照 ZCode titleSource）：只覆盖 default，生成后置 generated。
-      //    纯附件消息没有文本可提炼，保留默认标题。
       if (session.titleSource === "default" && text.trim().length > 0) {
         const nextTitle = deriveTitle(text);
         this.deps.sessions.setAutoTitle(sessionId, nextTitle);
@@ -372,12 +370,16 @@ export class SessionRuntime {
         projection.settle("interrupted");
       } else {
         outcome = "failed";
+        // Provider 错误分类（ZCode `normalizeStreamError` 的宿主化）：窗口超限 /
+        // 内容过滤 / 一般请求错误给不同的 code 与 recoverable，UI 才能决定
+        // 是否给重试入口，而不是一律"轮失败了"。
+        const classified = classifyModelError(error);
         lastError = {
-          code: "fault.turnFailed",
-          message: error instanceof Error ? error.message : String(error),
-          recoverable: true,
+          code: classified.code,
+          message: classified.message,
+          recoverable: classified.recoverable,
           at: nowMs(),
-          source: "runtime",
+          source: "provider",
         };
         // 错误进控制面（control.lastError），不再往时间线塞一条自造的 notice 行。
         projection.settle("failed");
@@ -430,24 +432,22 @@ export class SessionRuntime {
         outcome === "failed" ? "error" : outcome,
         lastError,
       );
+      // 自动标题可能在准备阶段已写入：失败收尾也要带 meta，否则侧栏标题会滞后。
       this.frames.broadcastState(sessionId, {
         control: this.controlFor(sessionId),
-        // 自动标题可能在准备阶段已写入：失败收尾也要带 meta，否则侧栏标题会滞后。
         meta,
         usage: this.state.usageFor(sessionId),
         inputRouting: this.inputRoutingFor(sessionId),
       });
-      // 队列续跑必须放在所有收尾之后：此时 activeTurns 已清空、phase 已落库，
+      // 队列续跑必须放在所有收尾之后：activeTurns 已清空、phase 已落库，
       // 下一轮 send 的 assertCanSend 看到的是干净的会话状态。
       this.queue.afterTurn(sessionId, outcome);
     }
   }
 
-  /**
-   * 提交一条用户输入，按权威路由处理（ZCode `inputRouting`）：运行中入队
-   * （不写行、不报 session.busy），空闲立即开始；前置校验只在 startNow 同步抛出。
-   * `requestedDelivery` 是显式覆盖（修饰键发送只作用本次）：startNow 抢占、queue 强制入队。
-   */
+  /** 提交一条用户输入，按权威路由处理（ZCode `inputRouting`）：
+   * 运行中入队（不写行、不报 session.busy），空闲立即开始；前置校验只在
+   * startNow 同步抛出；requestedDelivery 是显式覆盖（startNow 抢占 / queue 强制入队）。 */
   submit(
     sessionId: string,
     text: string,
@@ -456,7 +456,8 @@ export class SessionRuntime {
   ): InputRouting["mode"] {
     if (requestedDelivery === "startNow") {
       // 运行中抢占不做前置校验（会话忙对抢占无意义）；空闲路径照常校验。
-      if (!this.activeTurns.has(sessionId)) this.assertCanSend(sessionId);
+      if (!this.activeTurns.has(sessionId))
+        assertCanSend(this.deps, this.activeTurns, sessionId);
       this.queue.preemptWith(sessionId, text, attachments);
       return "startNow";
     }
@@ -469,21 +470,21 @@ export class SessionRuntime {
       this.queue.enqueue(sessionId, text, attachments);
       return "enqueue";
     }
-    this.assertCanSend(sessionId);
+    assertCanSend(this.deps, this.activeTurns, sessionId);
     void this.startTurn(sessionId, text, attachments).catch(
       (error: unknown) => {
-        console.error("[vela-host] turn failed", error);
+        this.logger.error("turn failed", {
+          sessionId,
+          message: error instanceof Error ? error.message : String(error),
+        });
       },
     );
     return "startNow";
   }
 
-  // 自动压缩实现见 session-compactor.ts。
-
-  /** 手动 `/compact`：跳过阈值判断，仍要求会话空闲。 */
-  async compactNow(sessionId: string): Promise<{ compacted: boolean }> {
+  compactNow(sessionId: string): Promise<{ compacted: boolean }> {
     if (this.activeTurns.has(sessionId)) throw new Error("session.busy");
-    const prepared = this.assertCanSend(sessionId);
+    const prepared = assertCanSend(this.deps, this.activeTurns, sessionId);
     return this.compactor.compactNow({
       sessionId,
       model: prepared.model,
@@ -491,14 +492,23 @@ export class SessionRuntime {
     });
   }
 
+  fileChangesFor(sessionId: string, turnId: string) {
+    return this.fileChangeService.fileChangesFor(sessionId, turnId);
+  }
+  previewFileRewind(sessionId: string, turnId: string) {
+    return this.fileChangeService.previewFileRewind(sessionId, turnId);
+  }
+  rewindFiles(sessionId: string, turnId: string) {
+    if (this.activeTurns.has(sessionId)) throw new Error("session.busy");
+    return this.fileChangeService.rewindFiles(sessionId, turnId);
+  }
   cancel(sessionId: string): void {
     const active = this.activeTurns.get(sessionId);
     if (!active || active.stopping) {
       active?.abort.abort();
       return;
     }
-    // 先进入 stopping 再 abort：UI 需要立刻看到"正在停止"，
-    // 而不是等整轮收口后直接跳到终态。
+    // 先进入 stopping 再 abort：UI 需要立刻看到"正在停止"，而不是等整轮收口后跳终态。
     active.stopping = true;
     this.frames.broadcastState(sessionId, {
       control: this.controlFor(sessionId),
@@ -528,17 +538,9 @@ export class SessionRuntime {
 
   /** 回应用户裁决（会话校验与"始终允许"规则的处理在协调器里）。 */
   respondPermission(
-    sessionId: string,
-    interactionId: string,
-    decision: PermissionDecision,
-    sessionPermissionUpdates: readonly PermissionUpdate[] = [],
+    ...args: Parameters<SessionPermissionCoordinator["respond"]>
   ): void {
-    this.permissions.respond(
-      sessionId,
-      interactionId,
-      decision,
-      sessionPermissionUpdates,
-    );
+    this.permissions.respond(...args);
   }
 
   dispose(): void {
@@ -552,8 +554,7 @@ export class SessionRuntime {
     this.state.clear();
   }
 
-  /** 组装本轮工具表：内置 + MCP。MCP 重名注册期抛错（配置错误应显式失败）；单个
-   *  服务器断开时其工具自然消失——"配置是权威来源"的表现。 */
+  /** 组装本轮工具表：内置 + MCP；重名注册期抛错（配置错误应显式失败）。 */
   private buildToolRegistry(): ToolRegistry {
     const registry = new ToolRegistry(defaultTools);
     if (this.deps.mcp) {

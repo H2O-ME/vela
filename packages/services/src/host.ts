@@ -51,6 +51,7 @@ import { FileSystemService } from "#src/filesystem-service.js";
 import { GitService } from "#src/git-service.js";
 import { TerminalService } from "#src/terminal-service.js";
 import { loadOrCreateSecret, resolveAppPaths } from "#src/app-paths.js";
+import { createServiceLogger } from "#src/service-logger.js";
 import { McpAdapter } from "#src/mcp-adapter.js";
 import { loadMcpConfig } from "#src/mcp-config.js";
 
@@ -233,15 +234,15 @@ export async function createHost(
   // 不在这里收口，UI 会显示一个永远不会结束的会话。
   sessionsRepo.resetInterruptedStatuses();
 
+  const hostLogger = createServiceLogger("vela-host");
   const peer = new RpcPeer(transport, {
     onError: (error, context) => {
       // Host 侧错误只出现在主进程日志里；不把堆栈经 RPC 回传 renderer，
       // 避免泄漏本地路径等内部信息。
-      console.error(
-        "[vela-host] rpc error",
-        context.method ?? "(unknown)",
-        error,
-      );
+      hostLogger.error("rpc error", {
+        method: context.method ?? "(unknown)",
+        message: error instanceof Error ? error.message : String(error),
+      });
     },
   });
 
@@ -255,15 +256,16 @@ export async function createHost(
   // 单个服务器失败不会拖垮 Host —— 适配器把它记成 failed 状态，其余服务器照常工作。
   const mcpConfig = loadMcpConfig(paths.mcpFile);
   if (mcpConfig.error) {
-    console.warn("[vela-host] mcp config invalid", mcpConfig.error);
+    hostLogger.warn("mcp config invalid", { error: mcpConfig.error });
   }
+  const mcpLogger = createServiceLogger("vela-mcp");
   const mcp = new McpAdapter({
     // 适配器内部按白名单过滤，Host 只交出自己的环境；不把整个 process.env
     // 直接塞进子进程（与 bash 工具同一套边界）。
     env: process.env,
     logger: {
-      info: (message, data) => console.info("[vela-mcp]", message, data ?? ""),
-      warn: (message, data) => console.warn("[vela-mcp]", message, data ?? ""),
+      info: (message, data) => mcpLogger.info(message, data),
+      warn: (message, data) => mcpLogger.warn(message, data),
     },
   });
   await mcp.connectConfiguredServers(mcpConfig.servers);

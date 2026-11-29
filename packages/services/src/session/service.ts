@@ -24,17 +24,15 @@ import { logEpochOf } from "#src/session-snapshot.js";
 export interface SessionRuntimeControl {
   isRunning(sessionId: string): boolean;
   forgetSession(sessionId: string): void;
-  fileChanges: {
-    fileChangesFor(sessionId: string, turnId: string): TurnFileChangeItem[];
-    previewFileRewind(
-      sessionId: string,
-      turnId: string,
-    ): Promise<TurnFileRewindPreview>;
-    rewindFiles(
-      sessionId: string,
-      turnId: string,
-    ): Promise<TurnFileRewindPreview & { applied: boolean }>;
-  };
+  fileChangesFor(sessionId: string, turnId: string): TurnFileChangeItem[];
+  previewFileRewind(
+    sessionId: string,
+    turnId: string,
+  ): Promise<TurnFileRewindPreview>;
+  rewindFiles(
+    sessionId: string,
+    turnId: string,
+  ): Promise<TurnFileRewindPreview & { applied: boolean }>;
 }
 
 export class SessionService implements ISessionService {
@@ -121,10 +119,7 @@ export class SessionService implements ISessionService {
     turnId: string;
   }): Promise<TurnFileChangeItem[]> {
     if (!this.runtime) throw new Error("fileChanges.unsupported");
-    return this.runtime.fileChanges.fileChangesFor(
-      input.sessionId,
-      input.turnId,
-    );
+    return this.runtime.fileChangesFor(input.sessionId, input.turnId);
   }
 
   async previewFileRewind(input: {
@@ -132,10 +127,7 @@ export class SessionService implements ISessionService {
     turnId: string;
   }): Promise<TurnFileRewindPreview> {
     if (!this.runtime) throw new Error("fileChanges.unsupported");
-    return this.runtime.fileChanges.previewFileRewind(
-      input.sessionId,
-      input.turnId,
-    );
+    return this.runtime.previewFileRewind(input.sessionId, input.turnId);
   }
 
   async rewindFiles(input: {
@@ -147,7 +139,7 @@ export class SessionService implements ISessionService {
     // 否则回写会与正在执行的 Write/Edit 互相覆盖。
     if (this.runtime.isRunning(input.sessionId))
       throw new Error("session.busy");
-    return this.runtime.fileChanges.rewindFiles(input.sessionId, input.turnId);
+    return this.runtime.rewindFiles(input.sessionId, input.turnId);
   }
 
   onDynamicSessionChanged(params: {

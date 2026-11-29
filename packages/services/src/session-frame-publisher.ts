@@ -129,9 +129,17 @@ export class SessionFramePublisher {
     const session = this.deps.sessions.findById(sessionId);
     if (!session) return null;
     const input = this.deps.snapshotInput(sessionId);
+    // 快照只带尾部窗口：只读窗口行数即可，不再 JSON.parse 整段历史。
+    // totalCount 用轻量 COUNT（窗口长度 ≠ 会话总行数，错值会让客户端误判 hasMore）。
+    const rows = this.deps.sessions.readTailRows(
+      sessionId,
+      PROTOCOL_LIMITS.snapshotTailWindowRows,
+    );
+    const total = this.deps.sessions.countRows(sessionId);
     return buildSnapshotFrame({
       session,
-      rows: this.deps.sessions.readRows(sessionId),
+      rows,
+      totalCount: total,
       seq: this.deps.sessions.currentSeq(sessionId),
       control: input.control,
       usage: input.usage,
