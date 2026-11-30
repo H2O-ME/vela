@@ -11,8 +11,11 @@ import type {
   SessionMetaState,
   TodoItem,
 } from "@vela/shared";
-import { createId, nowMs, type WireConversationRow } from "@vela/shared";
-import { SessionSkillsAnnouncer } from "./session-skills-announcer.js";
+import { createId, isAuxiliarySessionKind, nowMs, type WireConversationRow } from "@vela/shared";
+import {
+  SessionAgentListingAnnouncer,
+  SessionSkillsAnnouncer,
+} from "./session-skills-announcer.js";
 import {
   PolicyPermissionBroker,
   runTurn,
@@ -118,6 +121,8 @@ export class SessionRuntime {
   private readonly compactor: SessionCompactor;
   /** 技能清单公告（拆分原因见 session-skills-announcer.ts 文件头）。 */
   private readonly skillsAnnouncer: SessionSkillsAnnouncer;
+  /** Agent 类型清单公告（ZCode `subagent/listing.ts` 的调用侧）。 */
+  private readonly agentListingAnnouncer: SessionAgentListingAnnouncer;
   /** 后台任务通知队列（排队/投递规则见 session-background-notifications.ts）。 */
   private readonly backgroundNotifications = new SessionBackgroundNotifications(
     (sessionId, text) =>
@@ -152,6 +157,11 @@ export class SessionRuntime {
     // 公告钩子依赖 frames（落行），必须排在它之后构造。
     this.skillsAnnouncer = new SessionSkillsAnnouncer(
       deps.skills?.announcerFactory,
+      this.frames,
+    );
+    this.agentListingAnnouncer = new SessionAgentListingAnnouncer(
+      deps.subagent?.announcerFactory,
+      this.logger,
       this.frames,
     );
     this.permissions = new SessionPermissionCoordinator({
@@ -277,12 +287,21 @@ export class SessionRuntime {
       });
 
       // 历史必须在写入本轮 userInput 之前截取，否则同一条消息出现两次；
-      // 技能清单公告在这个间隙落库，下一轮截取历史时自然进入 provider 输入。
+      // 清单公告（技能 + Agent 类型）在这个间隙落库，下一轮截取历史时自然
+      // 进入 provider 输入（ZCode 的 attachment 收集同位置）。
       const rowsBeforeTurn = this.deps.sessions.readRows(sessionId);
       await this.skillsAnnouncer.afterHistoryCaptured(
         sessionId,
         turnId,
         rowsBeforeTurn,
+      );
+      this.agentListingAnnouncer.afterHistoryCaptured(
+        sessionId,
+        turnId,
+        rowsBeforeTurn,
+        // ZCode 判据：工具表里有 Agent 才公告类型清单。
+        this.deps.subagentPort !== undefined &&
+          !isAuxiliarySessionKind(session.sessionKind),
       );
       const reader = this.deps.attachmentReader;
       const history = await toChatHistory(rowsBeforeTurn, reader);

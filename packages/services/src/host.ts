@@ -44,6 +44,8 @@ import { SessionService } from "#src/session/service.js";
 import { ISkillsService } from "#src/skills/contract.js";
 import { createSkillsService } from "#src/skills/service.js";
 import { createRuntimeSkillsAnnouncer } from "#src/skills/announcement.js";
+import { createRuntimeAgentListingAnnouncer } from "#src/subagent/listing.js";
+import { listAgentProfiles } from "#src/subagent/profiles.js";
 import { SubagentService } from "#src/subagent/service.js";
 import { ITerminalService } from "#src/terminal/contract.js";
 import { TerminalServiceImpl } from "#src/terminal/service.js";
@@ -352,6 +354,13 @@ export async function createHost(
     sessions: sessionsRepo,
     agentsDir: paths.agentsDir,
   });
+  // Agent 类型清单公告（ZCode subagent/listing.ts 的装配侧）：
+  // profile 清单是内建常量，公告本身是每轮一次的纯比对。
+  const agentListingAnnouncer = createRuntimeAgentListingAnnouncer({
+    subagentEnabled: true,
+    listProfiles: listAgentProfiles,
+    logger: createServiceLogger("vela-subagent"),
+  });
   const runtime = new SessionRuntime({
     sessions: sessionsRepo,
     projects: projectsRepo,
@@ -368,6 +377,7 @@ export async function createHost(
       announcerFactory: skillsListingAnnouncer,
     },
     subagentPort: subagentService,
+    subagent: { announcerFactory: agentListingAnnouncer },
   });
   subagentService.bindRuntime(runtime);
   // 完成通知注入父会话（ZCode `enqueueParentTaskNotification` → runtime command

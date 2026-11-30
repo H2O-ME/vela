@@ -13,4 +13,6 @@ export * from "./skills-port.js";
 // 子代理（Agent 工具）契约：agent-core 声明端口，services 注入实现。
 export * from "./subagent-port.js";
 export * from "./agent-tool-contract.js";
+// Agent 类型清单公告（ZCode subagent/listing.ts）：纯函数，services 每轮调用。
+export * from "./agent-listing.js";
 export * from "./process-env.js";

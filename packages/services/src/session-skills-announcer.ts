@@ -6,6 +6,12 @@ import {
   type SkillsListingAnnouncer,
   type SkillsListingAnnouncerFactory,
 } from "./skills/announcement.js";
+import {
+  createRuntimeAgentListingAnnouncer,
+  type AgentListingAnnouncer,
+  type AgentListingAnnouncerFactory,
+} from "./subagent/listing.js";
+import type { ServiceLogger } from "./service-logger.js";
 
 /**
  * 技能清单公告的运行时所有者。
@@ -42,5 +48,37 @@ export class SessionSkillsAnnouncer {
     rows: readonly WireConversationRow[],
   ): Promise<void> {
     await this.announcer?.(sessionId, turnId, rows);
+  }
+}
+
+/**
+ * Agent 类型清单公告的运行时所有者（ZCode `subagent/listing.ts` 的调用侧）。
+ *
+ * 与技能公告同一时机、同一落行形状（`systemReminder` 行），但**同步**：
+ * profile 清单是内存常量，没有 IO（ZCode 的 `collectAgentListingAttachment`
+ * 同样在请求收集阶段同步跑）。
+ */
+export class SessionAgentListingAnnouncer {
+  private readonly announcer: AgentListingAnnouncer | undefined;
+
+  constructor(
+    factory: AgentListingAnnouncerFactory | undefined,
+    logger: ServiceLogger,
+    frames: SessionFramePublisher,
+  ) {
+    this.announcer = factory?.((sessionId, turnId, announcement) =>
+      frames.appendRow(sessionId, turnId, projectSystemReminderRow(announcement)),
+    );
+    // logger 只用于构造侧装配；announcer 内部已自带失败容忍。
+    void logger;
+  }
+
+  afterHistoryCaptured(
+    sessionId: string,
+    turnId: string,
+    rows: readonly WireConversationRow[],
+    hasAgentTool: boolean,
+  ): void {
+    this.announcer?.(sessionId, turnId, rows, hasAgentTool);
   }
 }

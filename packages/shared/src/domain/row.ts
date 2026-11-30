@@ -253,7 +253,12 @@ export type TimelineMarkerRow = z.infer<typeof timelineMarkerRowSchema>;
  *   旧版 App 按封闭列表校验该字段，未知值会让它**拒绝整个会话**。
  *   Vela 这里同样只放已实现的来源，新增来源必须同步改 schema。
  */
-export const systemReminderSourceSchema = z.enum(["skills_listing"]);
+export const systemReminderSourceSchema = z.enum([
+  "skills_listing",
+  // Agent 类型清单公告（ZCode `subagent/listing.ts` 的
+  // `agent_listing_delta`，同一套"只公告新增、删除不通知"语义）。
+  "agent_listing",
+]);
 
 export type SystemReminderSource = z.infer<typeof systemReminderSourceSchema>;
 
@@ -273,6 +278,23 @@ export type SkillsListingDeltaPayload = z.infer<
   typeof skillsListingDeltaSchema
 >;
 
+/**
+ * Agent 类型清单公告增量（ZCode `AgentListingDelta`，逐字）。
+ *
+ * ZCode 的校验规则（`parseAgentListingDelta`）一并搬过来：
+ * `addedTypes` 与 `addedLines` 等长且各自无重复、`removedTypes` 无重复、
+ * 且同一类型不能同时出现在增删两侧。恢复只信这份结构化数据。
+ */
+export const agentListingDeltaSchema = z.object({
+  addedTypes: z.array(z.string()),
+  addedLines: z.array(z.string()),
+  removedTypes: z.array(z.string()),
+  isInitial: z.boolean(),
+  showConcurrencyNote: z.boolean(),
+});
+
+export type AgentListingDeltaPayload = z.infer<typeof agentListingDeltaSchema>;
+
 export const systemReminderRowSchema = rowBaseSchema.extend({
   kind: z.literal("systemReminder"),
   source: systemReminderSourceSchema,
@@ -280,6 +302,8 @@ export const systemReminderRowSchema = rowBaseSchema.extend({
   text: z.string(),
   /** 增量公告的指纹；非增量来源可缺省。 */
   skillsListingDelta: skillsListingDeltaSchema.optional(),
+  /** Agent 类型清单增量（同 ZCode `metadata.agentListingDelta`）。 */
+  agentListingDelta: agentListingDeltaSchema.optional(),
 });
 
 export type SystemReminderRow = z.infer<typeof systemReminderRowSchema>;

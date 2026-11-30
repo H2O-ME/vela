@@ -138,6 +138,12 @@ export function profileToolAllowlist(
   return profile.tools.includes("*") ? null : profile.tools;
 }
 
+/** 全部内建 profile（供 Agent 类型清单公告使用，ZCode
+ * `AgentDefinitionsSnapshot.activeAgents` 同职责）。 */
+export function listAgentProfiles(): AgentProfile[] {
+  return [...PROFILES.values()];
+}
+
 /** 给模型看的可用类型清单（ZCode `formatAgentProfilesForPrompt` 同职责，
  * 含 `(Tools: ...)` 后缀）。 */
 export function formatAgentProfilesForPrompt(): string {

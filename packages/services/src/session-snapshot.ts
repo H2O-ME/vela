@@ -1,4 +1,5 @@
 import type {
+  AgentListingDeltaPayload,
   ConversationFrame,
   ConversationRow,
   InputRouting,
@@ -98,13 +99,35 @@ export function ensureReadState(
  */
 export function projectSystemReminderRow(row: {
   text: string;
-  skillsListingDelta: { names: string[]; fingerprints: string[] };
-}): {
-  kind: "systemReminder";
-  source: "skills_listing";
-  text: string;
-  skillsListingDelta: { names: string[]; fingerprints: string[] };
-} {
+  skillsListingDelta?: { names: string[]; fingerprints: string[] };
+  agentListingDelta?: AgentListingDeltaPayload;
+}):
+  | {
+      kind: "systemReminder";
+      source: "skills_listing";
+      text: string;
+      skillsListingDelta: { names: string[]; fingerprints: string[] };
+    }
+  | {
+      kind: "systemReminder";
+      source: "agent_listing";
+      text: string;
+      agentListingDelta: AgentListingDeltaPayload;
+    } {
+  // 来源由携带的结构化增量决定（两个来源的 delta 互斥）：
+  // 行 schema 的 source 是闭集，side-table 字段必须与它对应，否则水合回放
+  // 时无法判断该读哪一份增量。
+  if (row.agentListingDelta) {
+    return {
+      kind: "systemReminder",
+      source: "agent_listing",
+      text: row.text,
+      agentListingDelta: row.agentListingDelta,
+    };
+  }
+  if (!row.skillsListingDelta) {
+    throw new Error("systemReminder.row-missing-delta");
+  }
   return {
     kind: "systemReminder",
     source: "skills_listing",

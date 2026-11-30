@@ -10,6 +10,7 @@ import type { SessionRepository } from "./session-repository.js";
 import type { ProjectRepository } from "./project-repository.js";
 import type { AttachmentContentReader } from "./attachment-store.js";
 import type { SkillsListingAnnouncerFactory } from "./skills/announcement.js";
+import type { AgentListingAnnouncerFactory } from "./subagent/listing.js";
 
 /**
  * SessionRuntime 的外部依赖（装配层注入）。
@@ -52,6 +53,13 @@ export interface SessionRuntimeDeps {
    * `Agent`/`Task`。runner（SubagentService）由装配层构造并绑定本 runtime。
    */
   subagentPort?: SubagentPort;
+  /**
+   * Agent 类型清单公告（ZCode `subagent/listing.ts`）：与技能公告同一时机，
+   * 把"当前可用的子代理类型"写进一条 systemReminder 行。
+   */
+  subagent?: {
+    announcerFactory?: AgentListingAnnouncerFactory;
+  };
   /**
    * 附件内容读取（图片 → base64、文本 → 字符串）。Host 注入 AttachmentStore；
    * 缺省时附件只保留在行里、不进模型输入（历史仍可读）。
