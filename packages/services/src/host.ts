@@ -10,6 +10,7 @@ import {
   chatAttachmentRefSchema,
   displayConversationRowSchema,
   mcpServerConfigSchema,
+  modelSelectionSchema,
   permissionDecisionSchema,
   permissionUpdateSchema,
   projectSchema,
@@ -420,6 +421,15 @@ export async function createHost(
       list: { params: schemas.subagentsList, result: agentsListResultSchema },
       setEnabled: {
         params: schemas.subagentsSetEnabled,
+        result: okResult,
+      },
+      setBuiltInModelOverride: {
+        params: z
+          .object({
+            agentName: z.enum(["general-purpose", "Explore"]),
+            modelSelection: modelSelectionSchema.optional(),
+          })
+          .strict(),
         result: okResult,
       },
       createAgent: {

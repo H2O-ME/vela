@@ -5,6 +5,8 @@ import {
   type AgentSummary,
   type AgentUpdateParams,
   type AgentsListResult,
+  type BuiltInSubagentName,
+  type ModelSelection,
 } from "@vela/shared";
 import { createServiceDescriptor } from "../descriptors.js";
 
@@ -16,11 +18,11 @@ import { createServiceDescriptor } from "../descriptors.js";
  * 搬：
  * - `list`：扫内置 + 用户 + 项目三个作用域，返回运行期清单与用户可编辑条目；
  * - `setEnabled`：写 `agents-state.json`（只记禁用，启用即删键）；
+ * - `setBuiltInModelOverride`：内置两项的模型覆盖（写同一状态文件）；
  * - `createAgent` / `updateAgent` / `deleteAgent`：写 Markdown 文件。
  *
  * 不搬（对应能力 Vela 没有，写了也不会生效）：
- * - `setBuiltInModelOverride` / `setPluginAgentModelOverride`：Vela 的
- *   `ModelSelection` 没有推理档位，也没有插件作用域；
+ * - `setPluginAgentModelOverride`：Vela 没有插件作用域；
  * - `getPrimaryUserAgentsDirectory`：没有任何 UI 入口需要它
  *   （"在文件管理器中打开"用的是现成的平台通道）。
  *
@@ -30,6 +32,16 @@ import { createServiceDescriptor } from "../descriptors.js";
 export interface ISubagentsService {
   list(input: { workspacePath: string }): Promise<AgentsListResult>;
   setEnabled(input: { agentId: string; enabled: boolean }): Promise<void>;
+  /**
+   * 内置子智能体的模型覆盖（ZCode `setBuiltInModelOverride`）。
+   *
+   * `modelSelection` 缺席 = 回到「继承默认」（删键，不写 `undefined`）。
+   * 覆盖只影响 Agent 工具的 child 会话选型，不改父会话模型。
+   */
+  setBuiltInModelOverride(input: {
+    agentName: BuiltInSubagentName;
+    modelSelection?: ModelSelection;
+  }): Promise<void>;
   createAgent(input: AgentCreateParams): Promise<{ agent: AgentSummary }>;
   updateAgent(input: AgentUpdateParams): Promise<{ agent: AgentSummary }>;
   deleteAgent(input: AgentDeleteParams): Promise<void>;

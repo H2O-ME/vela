@@ -165,13 +165,14 @@ export class SubagentService implements SubagentPort {
     const metadataFile = join(agentOutputDir, "metadata.json");
     const outputFile = join(agentOutputDir, "output.txt");
 
-    // child 是真实 session：标题 = description，模型/权限模式继承父会话行
-    // （ZCode child runtime 以父配置派生；request.permissionMode 只是工具层
-    // 提示值，父行才是权威——工具层看不到会话仓储）。
+    // child 是真实 session：标题 = description。模型优先用 profile 的覆盖
+    // （ZCode childSelection：子智能体可指定自己的模型），缺席才继承父会话；
+    // 权限模式恒继承父行——request.permissionMode 只是工具层提示值，
+    // 父行才是权威（工具层看不到会话仓储）。
     const child = this.deps.sessions.create({
       projectId: parent.projectId,
       title: request.description,
-      model: parent.model,
+      model: profile.modelSelection ?? parent.model,
       sessionKind: "subagent_child",
       parentSessionId: parent.id,
       permissionMode: parent.permissionMode,

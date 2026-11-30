@@ -237,6 +237,56 @@ test("Markdown 解析：缺 frontmatter / 缺字段给诊断而不是抛错", ()
   assert.equal(parsed.agent?.description, 'Reviews "diffs"');
 });
 
+test("setBuiltInModelOverride 写覆盖、清空即删键，并随 list 下发", async () => {
+  const env = makeService("override");
+
+  await env.service.setBuiltInModelOverride({
+    agentName: "Explore",
+    modelSelection: { providerId: "p1", modelId: "m1" },
+  });
+  const listed = await env.service.list({ workspacePath: "" });
+  const explore = listed.agents.find((agent) => agent.name === "Explore");
+  assert.deepEqual(explore?.modelSelection, { providerId: "p1", modelId: "m1" });
+
+  // 覆盖写进状态文件，且不影响其它键（禁用列表仍在）。
+  const stateFile = JSON.parse(readFileSync(env.stateFilePath, "utf8")) as {
+    builtInModelSelectionOverrides: Record<string, unknown>;
+    disabledAgentIds: string[];
+  };
+  assert.deepEqual(stateFile.builtInModelSelectionOverrides, {
+    Explore: { providerId: "p1", modelId: "m1" },
+  });
+  assert.deepEqual(stateFile.disabledAgentIds, []);
+
+  // 清空 = 删键（不是写 undefined）。
+  await env.service.setBuiltInModelOverride({ agentName: "Explore" });
+  const cleared = await env.service.list({ workspacePath: "" });
+  assert.equal(
+    cleared.agents.find((agent) => agent.name === "Explore")?.modelSelection,
+    undefined,
+  );
+});
+
+test("Markdown 的 model 字段进 AgentSummary，且被运行时 profile 采用", () => {
+  const content = [
+    "---",
+    "name: reviewer",
+    "description: Reviews diffs",
+    "model: p1/m1",
+    "---",
+    "You review.",
+  ].join("\n");
+  const parsed = parseSubagentMarkdown({
+    content,
+    path: "/tmp/reviewer.md",
+    scope: "user",
+  });
+  assert.deepEqual(parsed.agent?.modelSelection, { providerId: "p1", modelId: "m1" });
+
+  const profile = toRuntimeAgentProfile(parsed.agent!);
+  assert.deepEqual(profile?.modelSelection, { providerId: "p1", modelId: "m1" });
+});
+
 test("resolveAgentProfile 能在候选集里找到自定义 profile", () => {
   const custom: AgentSummary = {
     id: "user:user:reviewer",

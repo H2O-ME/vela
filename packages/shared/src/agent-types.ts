@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { modelSelectionSchema } from "./domain/model.js";
 
 /**
  * 子智能体（agents）契约。
@@ -93,6 +94,13 @@ export const agentSummarySchema = z.object({
   description: z.string(),
   systemPrompt: z.string(),
   color: agentColorSchema.optional(),
+  /**
+   * 生效的模型选择（ZCode `AgentSummary.modelSelection`）。
+   *
+   * 内置项取自 `agents-state.json` 的覆盖，用户自定义项取自 Markdown 的
+   * `model` 字段；缺席 = 继承父会话模型。
+   */
+  modelSelection: modelSelectionSchema.optional(),
   /** `["*"]` 或显式 allowlist（ZCode `AgentProfile.tools`）。 */
   tools: z.array(z.string()).optional(),
   disallowedTools: z.array(z.string()).optional(),

@@ -13,6 +13,8 @@ import {
   type AgentUpdateParams,
   type AgentsCapability,
   type AgentsListResult,
+  type BuiltInSubagentName,
+  type ModelSelection,
   type SubAgentConfig,
 } from "@vela/shared";
 import { createServiceLogger } from "../service-logger.js";
@@ -60,7 +62,9 @@ const BUILT_IN_COLORS: Record<string, AgentSummary["color"]> = {
 };
 
 /** 内置 profile 投影成 AgentSummary（ZCode `createBuiltInAgents` 的 Vela 子集）。 */
-export function createBuiltInAgents(): AgentSummary[] {
+export function createBuiltInAgents(
+  overrides: Record<string, ModelSelection> = {},
+): AgentSummary[] {
   return listAgentProfiles().map((profile) => ({
     id: builtInAgentId(profile.name),
     name: profile.name,
@@ -71,6 +75,8 @@ export function createBuiltInAgents(): AgentSummary[] {
       : {}),
     tools: [...profile.tools],
     injectAgentsMd: profile.name === AGENT_TYPE.GeneralPurpose,
+    // 模型覆盖随行下发，UI 的行内下拉据此显示当前选择（ZCode `modelSelection` 同职责）。
+    ...(overrides[profile.name] ? { modelSelection: overrides[profile.name] } : {}),
     path: `built-in:${profile.name}`,
     scope: "built-in" as const,
     source: "built-in" as const,
@@ -104,7 +110,9 @@ export function createSubagentsService(
     const capability: AgentsCapability = { userScopeAvailable: true };
     const diagnostics: AgentDiagnostic[] = [];
 
-    const builtInAgents = createBuiltInAgents();
+    // 状态要先读：内置项的模型覆盖随清单下发。
+    const state = await readAgentsState(deps.stateFilePath);
+    const builtInAgents = createBuiltInAgents(state.builtInModelSelectionOverrides);
     const userAgents = (
       await discoverAgentsUnderRoot({
         rootPath: deps.userAgentsDir,
@@ -123,7 +131,6 @@ export function createSubagentsService(
         ).sort((left, right) => left.name.localeCompare(right.name))
       : [];
 
-    const state = await readAgentsState(deps.stateFilePath);
     const agents = attachAgentEnabledState(
       applyAgentRuntimePrecedence([
         ...builtInAgents,
@@ -153,7 +160,25 @@ export function createSubagentsService(
       if (params.enabled) next.delete(params.agentId);
       else next.add(params.agentId);
       await writeAgentsState(deps.stateFilePath, {
+        ...state,
         disabledAgentIds: [...next].sort(),
+      });
+    });
+  }
+
+  async function setBuiltInModelOverride(params: {
+    agentName: BuiltInSubagentName;
+    modelSelection?: ModelSelection;
+  }): Promise<void> {
+    await mutate(async () => {
+      const state = await readAgentsState(deps.stateFilePath);
+      const overrides = { ...state.builtInModelSelectionOverrides };
+      // 缺席 = 回到「继承默认」：删键，不写 undefined（ZCode 同语义）。
+      if (params.modelSelection) overrides[params.agentName] = params.modelSelection;
+      else delete overrides[params.agentName];
+      await writeAgentsState(deps.stateFilePath, {
+        ...state,
+        builtInModelSelectionOverrides: overrides,
       });
     });
   }
@@ -233,6 +258,7 @@ export function createSubagentsService(
       const next = new Set(state.disabledAgentIds);
       next.delete(params.agentId);
       await writeAgentsState(deps.stateFilePath, {
+        ...state,
         disabledAgentIds: [...next].sort(),
       });
       logger.info("agent deleted", { path: params.filePath });
@@ -242,6 +268,7 @@ export function createSubagentsService(
   return {
     list,
     setEnabled,
+    setBuiltInModelOverride,
     createAgent,
     updateAgent,
     deleteAgent,
@@ -297,6 +324,7 @@ async function mutateDisabledAgentId(
   disabled.delete(previousAgentId);
   disabled.add(nextAgentId);
   await writeAgentsState(stateFilePath, {
+    ...state,
     disabledAgentIds: [...disabled].sort(),
   });
 }

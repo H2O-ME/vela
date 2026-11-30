@@ -1,4 +1,4 @@
-import { AGENT_TYPE, type AgentSummary } from "@vela/shared";
+import { AGENT_TYPE, type AgentSummary, type ModelSelection } from "@vela/shared";
 
 /**
  * 内建子代理 profile（逐字对齐 ZCode `core/src/subagent/profile.ts` +
@@ -20,6 +20,12 @@ export interface AgentProfile {
   systemPrompt: string;
   /** 工具面：`["*"]` 全部，或显式 allowlist（ZCode `AgentProfile.tools`）。 */
   tools: readonly string[];
+  /**
+   * child 会话使用的模型选择（ZCode `AgentProfile.modelSelection`）。
+   * 缺席 = 继承父会话模型；内置项的覆盖来自 `agents-state.json`，
+   * 自定义 profile 来自 Markdown 的 `model` 字段。
+   */
+  modelSelection?: ModelSelection;
 }
 
 const GENERAL_PURPOSE_PROMPT = [
@@ -186,6 +192,7 @@ export function toRuntimeAgentProfile(
     // systemPrompt 为空时退回内建同名 prompt（用户只改 description/tools 的场景）。
     systemPrompt: agent.systemPrompt.trim() || (PROFILES.get(agent.name)?.systemPrompt ?? ""),
     tools: agent.tools && agent.tools.length > 0 ? agent.tools : ["*"],
+    ...(agent.modelSelection ? { modelSelection: agent.modelSelection } : {}),
   };
 }
 

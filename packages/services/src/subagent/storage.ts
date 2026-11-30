@@ -7,6 +7,7 @@ import {
   type AgentDiagnostic,
   type AgentScope,
   type AgentSummary,
+  type ModelSelection,
 } from "@vela/shared";
 
 /**
@@ -37,10 +38,15 @@ export interface AgentStorageOptions {
 /** 磁盘状态（ZCode `AgentsStateFile` 的 Vela 子集）。 */
 export interface AgentsStateFile {
   disabledAgentIds: string[];
+  /**
+   * 内置子智能体的模型覆盖（ZCode `builtInModelSelectionOverrides`）。
+   * 键是内置名（`general-purpose` / `Explore`），值为模型选择。
+   */
+  builtInModelSelectionOverrides: Record<string, ModelSelection>;
 }
 
 export function emptyAgentsState(): AgentsStateFile {
-  return { disabledAgentIds: [] };
+  return { disabledAgentIds: [], builtInModelSelectionOverrides: {} };
 }
 
 async function exists(path: string): Promise<boolean> {
@@ -119,17 +125,40 @@ export async function readAgentsState(
 ): Promise<AgentsStateFile> {
   try {
     const raw = await readFile(stateFilePath, "utf-8");
-    const parsed = JSON.parse(raw) as { disabledAgentIds?: unknown };
+    const parsed = JSON.parse(raw) as {
+      disabledAgentIds?: unknown;
+      builtInModelSelectionOverrides?: unknown;
+    };
     return {
       disabledAgentIds: Array.isArray(parsed.disabledAgentIds)
         ? parsed.disabledAgentIds.filter(
             (id): id is string => typeof id === "string" && id.trim().length > 0,
           )
         : [],
+      builtInModelSelectionOverrides: normalizeOverrides(
+        parsed.builtInModelSelectionOverrides,
+      ),
     };
   } catch {
     return emptyAgentsState();
   }
+}
+
+/** 只保留形状合法的覆盖项（ZCode `normalizeBuiltInSelectionOverrides` 同职责）。 */
+function normalizeOverrides(value: unknown): Record<string, ModelSelection> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return {};
+  const result: Record<string, ModelSelection> = {};
+  for (const [key, candidate] of Object.entries(value)) {
+    if (typeof candidate !== "object" || candidate === null) continue;
+    const record = candidate as { providerId?: unknown; modelId?: unknown };
+    if (typeof record.providerId !== "string" || !record.providerId.trim()) continue;
+    if (typeof record.modelId !== "string" || !record.modelId.trim()) continue;
+    result[key] = {
+      providerId: record.providerId.trim(),
+      modelId: record.modelId.trim(),
+    };
+  }
+  return result;
 }
 
 /**

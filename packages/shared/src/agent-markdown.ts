@@ -85,6 +85,9 @@ export function parseSubagentMarkdown(
   const tools = parseToolSpecList(frontmatter.tools);
   const disallowedTools = parseToolSpecList(frontmatter.disallowedTools);
   const injectAgentsMd = parseOptionalBoolean(frontmatter.injectAgentsMd);
+  // `model: providerId/modelId` 写进 AgentSummary：设置页的行内与表单都读它，
+  // child 会话按它选型（ZCode `parseSubagentMarkdownSelection` 同职责）。
+  const modelSelection = parseAgentModelValue(frontmatter.model);
 
   return {
     agent: {
@@ -93,6 +96,7 @@ export function parseSubagentMarkdown(
       description,
       systemPrompt: parsed.body.trim(),
       ...(color ? { color } : {}),
+      ...(modelSelection ? { modelSelection } : {}),
       ...(tools ? { tools } : {}),
       ...(disallowedTools ? { disallowedTools } : {}),
       ...(permissionMode ? { permissionMode } : {}),
