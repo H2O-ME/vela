@@ -202,7 +202,17 @@ export async function dispatchToolCall(
   }
 
   try {
-    const result = await tool.invoke(args, context);
+    // 中止必须**立刻**结算，不等工具自己返回（ZCode `tool/executor/timeout.ts:161-185`
+    // 的 abort race：`rejectOnce` 之后迟到的 handler 结果整体丢弃）。
+    //
+    // 原因：Bash 被 kill 后子进程仍会以非零退出码 close，工具因此"正常返回"一个
+    // `isError` 结果；若等它返回，用户点了停止却看到红色失败，而且工具 hang 住
+    // （WebFetch 无 signal、MCP 忽略 signal）时整轮永远收不了口。
+    // 迟到的真实结果由下面的 noop catch 吞掉，不产生未处理拒绝。
+    const result = await invokeOrAbort(
+      tool.invoke(args, context),
+      request.signal,
+    );
     // ZCode `serializeOutput`：空输出也给占位文案，避免模型把"静默成功"
     // 误读成工具没有返回任何东西。
     const text =
@@ -240,6 +250,44 @@ export async function dispatchToolCall(
 
 function describeError(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+/** 中止时工具结算用的拒绝理由（`isAbort` / `classifyModelError` 认这个 name）。 */
+function toolAbortError(): DOMException {
+  return new DOMException("Tool cancelled", "AbortError");
+}
+
+/**
+ * handler 与中止信号的 race（ZCode `waitForGenerateTextOrAbort` 同款本地取消边界）。
+ *
+ * `signal` 已 abort 时连 handler 都不调用；中止后 handler 的迟到结算被 noop
+ * 吞掉——不能让一个没人 await 的 Promise 变成 unhandledRejection。
+ */
+function invokeOrAbort<T>(
+  pending: Promise<T>,
+  signal: AbortSignal,
+): Promise<T> {
+  if (signal.aborted) {
+    void pending.catch(() => undefined);
+    return Promise.reject(toolAbortError());
+  }
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = (): void => {
+      void pending.catch(() => undefined);
+      reject(toolAbortError());
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+    void pending.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (error: unknown) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(error);
+      },
+    );
+  });
 }
 
 function truncateResult(text: string): string {

@@ -1,12 +1,4 @@
-import {
-  memo,
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowDown, LoaderCircle } from "lucide-react";
 import type {
   ConversationRow,
@@ -17,6 +9,8 @@ import { cn } from "../lib/cn.js";
 import { CONVERSATION_CONTENT_WIDTH_CLASS_NAME } from "../lib/conversationLayout.js";
 import { isVisibleWorkRow } from "../lib/conversationRowVisibility.js";
 import { useStickToBottom } from "../lib/useStickToBottom.js";
+import { usePrependHistory } from "../lib/usePrependHistory.js";
+import { timelineScrollRequests } from "../lib/timelineScrollRequests.js";
 import { t } from "../i18n/messages.js";
 import {
   AssistantTextActions,
@@ -67,8 +61,7 @@ type WorkEntry =
   | { kind: "row"; row: WorkRow }
   | { kind: "toolGroup"; key: string; rows: ToolGroupRowItem[] };
 
-/** 距顶部多近算"到顶"，自动触发补拉历史（ZCode timelineScrollAnchor 同类阈值）。 */
-const LOAD_OLDER_TRIGGER_PX = 80;
+/** 距顶部多近算"到顶"（阈值定义在 timelineScrollAnchor，这里只做触发）。 */
 
 export function ConversationTimeline({
   rows,
@@ -127,43 +120,13 @@ export function ConversationTimeline({
     [rows],
   );
   const showWorking = running && !waitingForPermission;
-  const pendingAnchorRef = useRef<number | null>(null);
-  const hasOlderRef = useRef(hasOlder);
-  const loadingOlderRef = useRef(loadingOlder);
-  hasOlderRef.current = hasOlder;
-  loadingOlderRef.current = loadingOlder;
-
-  const triggerLoadOlder = useCallback(() => {
-    const element = scroller.current;
-    if (!element || !onLoadOlder) return;
-    if (!hasOlderRef.current || loadingOlderRef.current) return;
-    // 记录触发时的内容高度：前插完成后按高度差平移 scrollTop（锚定）。
-    pendingAnchorRef.current = element.scrollHeight;
-    onLoadOlder();
-  }, [onLoadOlder, scroller]);
-
-  // 到顶触发（ZCode timelineScrollAnchor 的宿主化最小版）：滚到顶部附近
-  // 自动补拉一页；按钮是同一入口，覆盖内容不足一屏滚不动的情形。
-  useEffect(() => {
-    const element = scroller.current;
-    if (!element) return;
-    const onScroll = () => {
-      if (element.scrollTop > LOAD_OLDER_TRIGGER_PX) return;
-      triggerLoadOlder();
-    };
-    element.addEventListener("scroll", onScroll, { passive: true });
-    return () => element.removeEventListener("scroll", onScroll);
-  }, [scroller, triggerLoadOlder]);
-
-  // 前插锚定：拿到更早历史后按高度差平移 scrollTop，阅读位置不跳。
-  useLayoutEffect(() => {
-    const recorded = pendingAnchorRef.current;
-    if (recorded === null) return;
-    pendingAnchorRef.current = null;
-    const element = scroller.current;
-    if (!element) return;
-    element.scrollTop += Math.max(0, element.scrollHeight - recorded);
-  }, [rows, scroller]);
+  const triggerLoadOlder = usePrependHistory({
+    rows,
+    scroller,
+    hasOlder,
+    loadingOlder,
+    ...(onLoadOlder ? { onLoadOlder } : {}),
+  });
 
   // 审批条出现、输入框自增高都会改变 dock 高度。dock 在滚动流里，
   // 不在底部时内容会被顶出视口；贴近底部时保持贴底（ZCode 同样跟随 dock 高度）。
@@ -181,6 +144,13 @@ export function ConversationTimeline({
     observer.observe(dock);
     return () => observer.disconnect();
   }, [hasBottomDock, scroller]);
+
+  // 发送后贴底请求（ZCode `focusTimelineToLatest`）：composer 在 dock 里，
+  // 通过模块级通道通知这里；没有订阅者时请求被丢弃。
+  useEffect(
+    () => timelineScrollRequests.subscribe(scrollToBottom),
+    [scrollToBottom],
+  );
 
   if (rows.length === 0) {
     // 空时间线也必须占满剩余高度：返回 null 会让同级的 composer 贴到面板顶部。

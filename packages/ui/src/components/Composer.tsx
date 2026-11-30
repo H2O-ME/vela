@@ -21,6 +21,8 @@ import {
   writePromptHistory,
 } from "../lib/promptHistory.js";
 import { shouldIgnoreEscapeForStopGeneration } from "../lib/escapeStop.js";
+import { shouldFocusTimelineAfterSend } from "../lib/promptScrollFocusPolicy.js";
+import { timelineScrollRequests } from "../lib/timelineScrollRequests.js";
 import { formatWorkDuration } from "../lib/workDuration.js";
 import { Button } from "./ui/button.js";
 import { cn } from "../lib/cn.js";
@@ -230,6 +232,16 @@ export function Composer({
       ...(attachmentRefs.length > 0 ? { attachments: attachmentRefs } : {}),
     });
     if (!accepted) return;
+    // 发送后回到最新（ZCode `promptScrollFocusPolicy`）：直发会立刻产生新一轮，
+    // 用户要看到自己这条的输出；入队不抢阅读位置（队列项还不是对话内容）。
+    if (
+      !queueEditing &&
+      shouldFocusTimelineAfterSend({
+        routingMode: startNow ? "startNow" : routingMode,
+      })
+    ) {
+      timelineScrollRequests.request();
+    }
     // 附件发送成功后清空已就绪项；队列编辑只替换文本，附件保持待发。
     if (!queueEditing) attachments.clearReady();
     // 历史只记"发送"，不记队列编辑（编辑替换的是已排队的旧文本）；空文本不记。

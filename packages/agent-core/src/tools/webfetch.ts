@@ -1,21 +1,41 @@
-import ipaddr from "ipaddr.js";
 import type { AgentTool } from "../tool.js";
 import { parseArgs, requireString } from "./input.js";
+import {
+  DEFAULT_WEBFETCH_TIMEOUT_MS,
+  MAX_REDIRECTS,
+  MAX_WEBFETCH_RESPONSE_BYTES,
+  WEBFETCH_TOOL_NAME,
+  WEBFETCH_USER_AGENT,
+} from "./webfetch-constants.js";
+import { webFetchError } from "./webfetch-errors.js";
+import {
+  isPermittedRedirect,
+  normalizeWebFetchUrl,
+  redactUrlCredentials,
+  resolveRedirectUrl,
+} from "./webfetch-url.js";
+import { assertWebFetchLiteralEgress } from "./webfetch-egress-guard.js";
+import {
+  extractReadableContent,
+  truncateContentForModel,
+} from "./webfetch-content.js";
+import {
+  clearWebFetchCacheForTests,
+  getWebFetchCache,
+  putWebFetchCache,
+} from "./webfetch-cache.js";
 
 /**
  * WebFetch 工具（对齐 ZCode `core/src/tool/handlers/webfetch*.ts`）。
  *
- * 与 ZCode 的逐条对应：
- * - URL 校验/重定向许可（webfetch-url.ts）：长度上限、协议、凭据、http→https
- *   升级、公网主机检查、同主机（www 抹平）+ 同协议端口才自动跟随；
- * - egress guard（webfetch-egress-guard.ts）：URL 字面量层面的本地/私网目标
- *   阻断（localhost、私网/回环/基准网段 IPv4、special-use IPv6、NAT64 还原），
- *   不做 DNS preflight（ZCode 因 1s 内解析不了导致公网 URL 先失败而移除）；
- * - 内容抽取（webfetch-content.ts）：text-like MIME 检查 + html→markdown 正则
- *   管线 + HTML 实体解码，逐字移植；
- * - 缓存（webfetch-cache.ts）：15 分钟 TTL、50MB 容量上限、LRU 淘汰；
- * - 终态输出（webfetch.ts formatRedirect/HttpError）：跨主机重定向与 HTTP 错误
- *   以文本结果返回给模型，让它带着新 URL 再次调用。
+ * 文件切分与 ZCode 同构（便于逐条对照）：
+ * - `webfetch-constants.ts`：超时 / 上限 / 缓存容量；
+ * - `webfetch-errors.ts`：错误码与错误构造；
+ * - `webfetch-url.ts`：URL 校验、重定向许可、主机名规范化；
+ * - `webfetch-egress-guard.ts`：URL 字面量层面的私网/回环/NAT64 阻断；
+ * - `webfetch-content.ts`：text-like MIME + html→markdown + 截断护栏；
+ * - `webfetch-cache.ts`：15 分钟 TTL / 50MB LRU；
+ * - 本文件：网络循环（重定向跟随）与工具本体。
  *
  * 偏离（ZCode 有对应实现，Vela 明确不同）：ZCode 用辅助小模型按 `prompt` 提炼
  * 页面内容；Vela 没有辅助模型基础设施，直接返回截断后的 markdown
@@ -23,450 +43,7 @@ import { parseArgs, requireString } from "./input.js";
  * 上下文护栏由会话压缩兜底。
  */
 
-export const WEBFETCH_TOOL_NAME = "WebFetch";
-const DEFAULT_WEBFETCH_TIMEOUT_MS = 60_000;
-const MAX_WEBFETCH_URL_CHARS = 2_000;
-const MAX_WEBFETCH_RESPONSE_BYTES = 10 * 1024 * 1024;
-const MAX_MODEL_INPUT_CHARS = 100_000;
-const CACHE_TTL_MS = 15 * 60 * 1000;
-const CACHE_MAX_BYTES = 50 * 1024 * 1024;
-const MAX_REDIRECTS = 10;
-
-const WEBFETCH_USER_AGENT = "Vela-WebFetch/0.1";
-
-type WebFetchErrorCode = keyof typeof WEBFETCH_ERROR_CODE_MAP;
-
-const WEBFETCH_ERROR_CODE_MAP = {
-  InvalidUrl: "webfetch_invalid_url",
-  UnsupportedProtocol: "webfetch_unsupported_protocol",
-  CredentialsInUrl: "webfetch_credentials_in_url",
-  UnsafeRedirect: "webfetch_unsafe_redirect",
-  EgressBlocked: "webfetch_egress_blocked",
-  TooManyRedirects: "webfetch_too_many_redirects",
-  ResponseTooLarge: "webfetch_response_too_large",
-  FetchFailed: "webfetch_fetch_failed",
-} as const;
-
-function webFetchError(
-  code: WebFetchErrorCode,
-  message: string,
-  cause?: unknown,
-): Error {
-  // 与 ZCode webfetchError 同职责：错误码随错误实例走，runtime 与日志才能
-  // 按码分类，而不是对着 message 字符串反推。
-  const error = new Error(message) as Error & { code?: string };
-  error.name = "WebFetchError";
-  error.code = WEBFETCH_ERROR_CODE_MAP[code];
-  if (cause !== undefined) {
-    (error as Error & { cause?: unknown }).cause = cause;
-  }
-  return error;
-}
-
-// ---------------------------------------------------------------------------
-// URL 校验（webfetch-url.ts）
-// ---------------------------------------------------------------------------
-
-function normalizeWebFetchUrl(value: string): URL {
-  if (value.length > MAX_WEBFETCH_URL_CHARS) {
-    throw webFetchError("InvalidUrl", "URL is too long");
-  }
-
-  let url: URL;
-  try {
-    url = new URL(value.trim());
-  } catch (error) {
-    throw webFetchError("InvalidUrl", `Invalid URL: ${value}`, error);
-  }
-
-  if (url.protocol !== "http:" && url.protocol !== "https:") {
-    throw webFetchError(
-      "UnsupportedProtocol",
-      "WebFetch only supports http and https URLs",
-    );
-  }
-
-  if (url.username || url.password) {
-    throw webFetchError(
-      "CredentialsInUrl",
-      "WebFetch URLs must not include credentials",
-    );
-  }
-
-  // provider-visible 约定：模型传入的 HTTP URL 升级成 HTTPS 后再出站请求。
-  if (url.protocol === "http:") {
-    url.protocol = "https:";
-  }
-
-  assertPublicHost(url);
-  return url;
-}
-
-function assertPublicHost(url: URL): void {
-  const hostname = normalizeHostname(url.hostname);
-  if (hostname.length === 0) {
-    throw webFetchError("InvalidUrl", "URL must include a hostname");
-  }
-
-  if (isWebFetchIpLiteral(hostname)) {
-    return; // IP 字面量的公网检查在 egress guard 里贴近每次真实 GET 做。
-  }
-
-  if (
-    hostname === "localhost" ||
-    hostname.endsWith(".localhost") ||
-    hostname.endsWith(".local")
-  ) {
-    throw webFetchError("InvalidUrl", "WebFetch requires a public hostname");
-  }
-
-  if (hostname.split(".").length < 2) {
-    // 单段主机名（如 http://intranet/）在桌面场景没有公网语义，按 ZCode 拒绝。
-    throw webFetchError("InvalidUrl", "Invalid URL");
-  }
-}
-
-function resolveRedirectUrl(location: string, currentUrl: URL): URL {
-  try {
-    return new URL(location, currentUrl);
-  } catch (error) {
-    throw webFetchError(
-      "UnsafeRedirect",
-      `Redirect Location is not a valid URL: ${location}`,
-      error,
-    );
-  }
-}
-
-function isPermittedRedirect(from: URL, to: URL): boolean {
-  if (to.username || to.password) {
-    return false;
-  }
-  if (
-    from.protocol !== to.protocol ||
-    effectivePort(from) !== effectivePort(to)
-  ) {
-    return false;
-  }
-  return sameHostModuloWww(from.hostname, to.hostname);
-}
-
-function redactUrlCredentials(url: URL): string {
-  const clone = new URL(url);
-  clone.username = "";
-  clone.password = "";
-  return clone.toString();
-}
-
-function effectivePort(url: URL): string {
-  if (url.port) return url.port;
-  return url.protocol === "https:" ? "443" : "80";
-}
-
-function sameHostModuloWww(left: string, right: string): boolean {
-  return stripWww(left) === stripWww(right);
-}
-
-function stripWww(hostname: string): string {
-  return hostname.toLowerCase().replace(/^www\./, "");
-}
-
-// ---------------------------------------------------------------------------
-// Egress guard（webfetch-egress-guard.ts，ipaddr.js 与 ZCode 同库同版本）
-// ---------------------------------------------------------------------------
-
-const IPV4_BENCHMARK_NETWORK = ipaddr.parseCIDR("198.18.0.0/15") as [
-  ipaddr.IPv4,
-  number,
-];
-const SPECIAL_USE_IPV6_NETWORKS: Array<[ipaddr.IPv6, number]> = [
-  ipaddr.parseCIDR("64:ff9b:1::/48") as [ipaddr.IPv6, number],
-  ipaddr.parseCIDR("100::/64") as [ipaddr.IPv6, number],
-  ipaddr.parseCIDR("2001:2::/48") as [ipaddr.IPv6, number],
-  ipaddr.parseCIDR("2001:10::/28") as [ipaddr.IPv6, number],
-  ipaddr.parseCIDR("2001:20::/28") as [ipaddr.IPv6, number],
-];
-const DNS64_WELL_KNOWN_PREFIX = [
-  0x00, 0x64, 0xff, 0x9b, 0, 0, 0, 0, 0, 0, 0, 0,
-];
-
-function assertWebFetchLiteralEgress(url: URL): void {
-  const hostname = normalizeHostname(url.hostname);
-
-  if (hostname === "localhost" || hostname.endsWith(".localhost")) {
-    throw webFetchError(
-      "EgressBlocked",
-      "WebFetch cannot access private or local hostnames",
-    );
-  }
-
-  // 只阻断 URL 字面量层面的本地/私网目标；普通域名不做本地 DNS 解析
-  // （ZCode：DNS preflight 在部分网络下 1s 内无法完成，公网 URL 会先失败）。
-  if (!isIpLiteral(hostname)) return;
-  if (isPublicIpAddress(hostname)) return;
-  throw webFetchError(
-    "EgressBlocked",
-    "WebFetch cannot access private or local IP addresses",
-  );
-}
-
-function normalizeHostname(hostname: string): string {
-  const trimmed = hostname.trim().toLowerCase();
-  const withoutBrackets =
-    trimmed.startsWith("[") && trimmed.endsWith("]")
-      ? trimmed.slice(1, -1)
-      : trimmed;
-  return withoutBrackets.endsWith(".")
-    ? withoutBrackets.slice(0, -1)
-    : withoutBrackets;
-}
-
-function isWebFetchIpLiteral(hostname: string): boolean {
-  return isIpLiteral(normalizeHostname(hostname));
-}
-
-function isIpLiteral(hostname: string): boolean {
-  return ipaddr.isValid(hostname);
-}
-
-function isPublicIpAddress(address: string): boolean {
-  const parsed = parseIpAddress(address);
-  if (!parsed) return false;
-
-  const effectiveAddress = unwrapIpv6CarrierAddress(parsed) ?? parsed;
-  // ipaddr.js 的 kind() 返回 string，不是判别式；照 ZCode 用类型谓词收窄。
-  if (isIpv4Address(effectiveAddress)) return isPublicIpv4(effectiveAddress);
-  if (isIpv6Address(effectiveAddress)) return isPublicIpv6(effectiveAddress);
-  return false;
-}
-
-function isIpv4Address(
-  address: ipaddr.IPv4 | ipaddr.IPv6,
-): address is ipaddr.IPv4 {
-  return address.kind() === "ipv4";
-}
-
-function isIpv6Address(
-  address: ipaddr.IPv4 | ipaddr.IPv6,
-): address is ipaddr.IPv6 {
-  return address.kind() === "ipv6";
-}
-
-function parseIpAddress(
-  address: string,
-): ipaddr.IPv4 | ipaddr.IPv6 | undefined {
-  try {
-    return ipaddr.parse(normalizeHostname(address));
-  } catch {
-    return undefined;
-  }
-}
-
-function unwrapIpv6CarrierAddress(
-  address: ipaddr.IPv4 | ipaddr.IPv6,
-): ipaddr.IPv4 | undefined {
-  if (!isIpv6Address(address)) return undefined;
-  if (address.isIPv4MappedAddress()) return address.toIPv4Address();
-
-  // NAT64/DNS64 的 well-known prefix 会把 IPv4 私网地址编码成 IPv6；
-  // 必须先还原低 32 位 IPv4 再套用同一套 public egress policy。
-  const bytes = address.toByteArray();
-  if (bytes.length !== 16) return undefined;
-  if (!DNS64_WELL_KNOWN_PREFIX.every((byte, index) => bytes[index] === byte))
-    return undefined;
-  return ipaddr.fromByteArray(bytes.slice(12)) as ipaddr.IPv4;
-}
-
-function isPublicIpv4(address: ipaddr.IPv4): boolean {
-  if (address.match(IPV4_BENCHMARK_NETWORK)) return false;
-  return address.range() === "unicast";
-}
-
-function isPublicIpv6(address: ipaddr.IPv6): boolean {
-  // ipaddr.js 会把部分 special-use IPv6 前缀归类为 unicast；
-  // public egress 边界需要显式排除这些非普通公网目标的地址段。
-  if (SPECIAL_USE_IPV6_NETWORKS.some((network) => address.match(network)))
-    return false;
-  return address.range() === "unicast";
-}
-
-// ---------------------------------------------------------------------------
-// 缓存（webfetch-cache.ts）
-// ---------------------------------------------------------------------------
-
-interface CacheEntry {
-  content: string;
-  contentType: string;
-  bytes: number;
-  sizeBytes: number;
-  status: number;
-  statusText: string;
-  finalUrl: string;
-  expiresAt: number;
-}
-
-const fetchCache = new Map<string, CacheEntry>();
-let cacheBytes = 0;
-
-export function clearWebFetchCacheForTests(): void {
-  fetchCache.clear();
-  cacheBytes = 0;
-}
-
-function getWebFetchCache(key: string): CacheEntry | undefined {
-  const entry = fetchCache.get(key);
-  if (!entry) return undefined;
-  if (entry.expiresAt <= Date.now()) {
-    fetchCache.delete(key);
-    cacheBytes -= entry.sizeBytes;
-    return undefined;
-  }
-  // 触碰即前移：LRU。
-  fetchCache.delete(key);
-  fetchCache.set(key, entry);
-  return entry;
-}
-
-function putWebFetchCache(
-  key: string,
-  value: Omit<CacheEntry, "expiresAt">,
-): void {
-  if (value.sizeBytes > CACHE_MAX_BYTES) return;
-
-  const previous = fetchCache.get(key);
-  if (previous) {
-    cacheBytes -= previous.sizeBytes;
-  }
-
-  fetchCache.set(key, { ...value, expiresAt: Date.now() + CACHE_TTL_MS });
-  cacheBytes += value.sizeBytes;
-  pruneCache();
-}
-
-function pruneCache(): void {
-  const now = Date.now();
-  for (const [key, entry] of fetchCache) {
-    if (entry.expiresAt > now) continue;
-    fetchCache.delete(key);
-    cacheBytes -= entry.sizeBytes;
-  }
-
-  for (const [key, entry] of fetchCache) {
-    if (cacheBytes <= CACHE_MAX_BYTES) break;
-    fetchCache.delete(key);
-    cacheBytes -= entry.sizeBytes;
-  }
-}
-
-// ---------------------------------------------------------------------------
-// 内容抽取（webfetch-content.ts）
-// ---------------------------------------------------------------------------
-
-function extractReadableContent(body: Uint8Array, contentType: string): string {
-  const mime = contentType.split(";")[0]?.trim().toLowerCase() ?? "";
-  if (!isTextLikeMime(mime)) {
-    throw webFetchError(
-      "FetchFailed",
-      `Unsupported WebFetch content type: ${mime || "unknown"}`,
-    );
-  }
-
-  const text = new TextDecoder().decode(body);
-  if (
-    mime === "text/html" ||
-    mime === "application/xhtml+xml" ||
-    contentType.includes("html")
-  ) {
-    return htmlToMarkdown(text);
-  }
-  return text.trim();
-}
-
-function truncateContentForModel(content: string): {
-  content: string;
-  truncated: boolean;
-} {
-  if (content.length <= MAX_MODEL_INPUT_CHARS) {
-    return { content, truncated: false };
-  }
-
-  const suffix = "\n\n[WebFetch content truncated before prompt processing]";
-  const maxBodyChars = Math.max(0, MAX_MODEL_INPUT_CHARS - suffix.length);
-  return {
-    content: `${content.slice(0, maxBodyChars)}${suffix}`,
-    truncated: true,
-  };
-}
-
-function htmlToMarkdown(html: string): string {
-  let content = html
-    .replace(/<!--[\s\S]*?-->/g, "")
-    .replace(/<script\b[\s\S]*?<\/script>/gi, "")
-    .replace(/<style\b[\s\S]*?<\/style>/gi, "")
-    .replace(/<noscript\b[\s\S]*?<\/noscript>/gi, "");
-
-  content = content
-    .replace(/<h1\b[^>]*>([\s\S]*?)<\/h1>/gi, "\n# $1\n")
-    .replace(/<h2\b[^>]*>([\s\S]*?)<\/h2>/gi, "\n## $1\n")
-    .replace(/<h3\b[^>]*>([\s\S]*?)<\/h3>/gi, "\n### $1\n")
-    .replace(/<h4\b[^>]*>([\s\S]*?)<\/h4>/gi, "\n#### $1\n")
-    .replace(/<h5\b[^>]*>([\s\S]*?)<\/h5>/gi, "\n##### $1\n")
-    .replace(/<h6\b[^>]*>([\s\S]*?)<\/h6>/gi, "\n###### $1\n")
-    .replace(
-      /<a\b[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi,
-      "[$2]($1)",
-    )
-    .replace(/<li\b[^>]*>([\s\S]*?)<\/li>/gi, "\n- $1")
-    .replace(/<br\s*\/?>/gi, "\n")
-    .replace(
-      /<\/(?:p|div|section|article|header|footer|tr|table|ul|ol)>/gi,
-      "\n",
-    )
-    .replace(/<[^>]+>/g, "");
-
-  return decodeHtmlEntities(content)
-    .split("\n")
-    .map((line) => line.replace(/[ \t]+/g, " ").trim())
-    .filter(
-      (line, index, lines) => line.length > 0 || lines[index - 1]?.length !== 0,
-    )
-    .join("\n")
-    .trim();
-}
-
-function decodeHtmlEntities(value: string): string {
-  return value
-    .replace(/&nbsp;/g, " ")
-    .replace(/&amp;/g, "&")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/&#x([0-9a-f]+);/gi, (_match, hex: string) =>
-      String.fromCodePoint(Number.parseInt(hex, 16)),
-    )
-    .replace(/&#(\d+);/g, (_match, decimal: string) =>
-      String.fromCodePoint(Number.parseInt(decimal, 10)),
-    );
-}
-
-function isTextLikeMime(mime: string): boolean {
-  if (mime.length === 0) return true;
-  return (
-    mime.startsWith("text/") ||
-    mime === "application/json" ||
-    mime === "application/xml" ||
-    mime === "application/xhtml+xml" ||
-    mime === "application/javascript" ||
-    mime === "application/x-javascript" ||
-    mime.endsWith("+json") ||
-    mime.endsWith("+xml")
-  );
-}
-
-// ---------------------------------------------------------------------------
-// 网络层（webfetch-network.ts；ZCode 走 httpClientPort，Vela 用全局 fetch）
-// ---------------------------------------------------------------------------
+export { WEBFETCH_TOOL_NAME, clearWebFetchCacheForTests };
 
 interface FetchedContent {
   kind: "content";
@@ -496,8 +73,8 @@ type TerminalResult =
 
 async function fetchAndExtractContent(
   url: URL,
+  signal?: AbortSignal,
 ): Promise<FetchedContent | TerminalResult> {
-  const redirects: Array<{ from: string; to: string; status: number }> = [];
   let currentUrl = url;
 
   for (
@@ -505,7 +82,9 @@ async function fetchAndExtractContent(
     redirectCount <= MAX_REDIRECTS;
     redirectCount += 1
   ) {
-    await assertWebFetchLiteralEgress(currentUrl);
+    // 每一跳都先看用户是否已停止：重定向链可能很长，不能等到下一跳才响应。
+    signal?.throwIfAborted();
+    assertWebFetchLiteralEgress(currentUrl);
 
     let response: Response;
     try {
@@ -518,9 +97,13 @@ async function fetchAndExtractContent(
         redirect: "manual",
         signal: AbortSignal.any([
           AbortSignal.timeout(DEFAULT_WEBFETCH_TIMEOUT_MS),
+          ...(signal ? [signal] : []),
         ]),
       });
     } catch (error) {
+      // 用户中止不算抓取失败：直接向上抛，由执行器翻成 cancelled
+      // （ZCode `isAbortFailure` 同判定，不重试也不可能给出终态文本）。
+      if (signal?.aborted) throw error;
       // Node/undici 的顶层网络错误常只有 "fetch failed"，把最底层 cause 的
       // message 和 code 暴露出来（ZCode formatWebFetchRequestError 同职责），
       // 否则连接重置、DNS、代理等问题在工具结果里不可区分。
@@ -528,7 +111,7 @@ async function fetchAndExtractContent(
     }
 
     if (!isRedirectStatus(response.status)) {
-      return await toFetchedContent(response, currentUrl);
+      return await toFetchedContent(response, currentUrl, signal);
     }
 
     const location = response.headers.get("location");
@@ -552,11 +135,6 @@ async function fetchAndExtractContent(
         statusText: response.statusText,
       };
     }
-    redirects.push({
-      from: currentUrl.toString(),
-      to: redactUrlCredentials(nextUrl),
-      status: response.status,
-    });
     currentUrl = nextUrl;
   }
 
@@ -569,6 +147,7 @@ async function fetchAndExtractContent(
 async function toFetchedContent(
   response: Response,
   currentUrl: URL,
+  signal?: AbortSignal,
 ): Promise<FetchedContent | TerminalResult> {
   if (response.status < 200 || response.status >= 300) {
     const retryAfter = response.headers.get("retry-after") ?? undefined;
@@ -597,6 +176,8 @@ async function toFetchedContent(
   }
 
   const buffer = new Uint8Array(await response.arrayBuffer());
+  // 大响应体读取耗时不可忽略：读完后补查一次，用户在中途点停止也要立刻生效。
+  signal?.throwIfAborted();
   if (buffer.byteLength > MAX_WEBFETCH_RESPONSE_BYTES) {
     throw webFetchError(
       "ResponseTooLarge",
@@ -710,7 +291,7 @@ export const webFetchTool: AgentTool = {
     required: ["url"],
     additionalProperties: false,
   },
-  async invoke(args) {
+  async invoke(args, context) {
     const input = parseArgs(args);
     const url = requireString(input, "url");
     const normalizedUrl = normalizeWebFetchUrl(url);
@@ -723,7 +304,10 @@ export const webFetchTool: AgentTool = {
       return { text: truncateContentForModel(cached.content).content };
     }
 
-    const fetched = await fetchAndExtractContent(normalizedUrl);
+    // 请求必须感知用户停止：ZCode 把 abortSignal 一路传到 fetch
+    // (`runner-stream.ts` 的 attemptAbortController)。Vela 之前只接超时信号，
+    // 点停止后 WebFetch 仍会跑满 60 秒。`any` 让超时与中止共用一条拒绝路径。
+    const fetched = await fetchAndExtractContent(normalizedUrl, context.signal);
 
     if (fetched.kind === "redirect") {
       return {
