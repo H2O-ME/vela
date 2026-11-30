@@ -47,12 +47,6 @@ function AppBootstrap({ client }: { client: VelaClient }) {
       client.services.providerService.onDynamicProviderChanged({})((change) =>
         useWorkbench.getState().applyProviderChange(change),
       );
-    // workflow 进度（expert 线）：事件流是唯一增量通道，胶囊的投影在这里进 store；
-    // 权威快照仍在 Host（ZCode onWorkflowEvent 同职责）。
-    const workflowEvents =
-      client.services.workflowService.onDynamicWorkflowEvent()((event) =>
-        useWorkbench.getState().applyWorkflowEvent(event),
-      );
 
     // 断线感知（ZCode `conversationProjectionStore` 的断线出口）：Host 进程
     // 死亡或传输断开时亮徽标并把活跃会话换到断线面板，而不是静默死掉。
@@ -84,7 +78,6 @@ function AppBootstrap({ client }: { client: VelaClient }) {
       sessionChanges.dispose();
       projectChanges.dispose();
       providerChanges.dispose();
-      workflowEvents.dispose();
       state.disposeSubscription();
     };
   }, [client]);

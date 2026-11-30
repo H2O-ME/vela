@@ -23,11 +23,6 @@ export {
 } from "#src/skills/discovery.js";
 export { readSkillFrontmatter } from "#src/skills/frontmatter.js";
 export { resolveSkillRoots } from "#src/skills/roots.js";
-export { WorkflowService } from "#src/workflow/service.js";
-export {
-  NodeWorkflowStore,
-  NodeWorkflowDefinitionStore,
-} from "#src/workflow/store.js";
 
 // 领域服务与仓储
 export { ProjectRepository } from "#src/project-repository.js";

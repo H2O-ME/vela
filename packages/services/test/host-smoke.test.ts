@@ -17,7 +17,6 @@ import {
   IProviderService,
   ISessionService,
   ITerminalService,
-  IWorkflowService,
 } from "@vela/services";
 import type { ConversationFrame } from "@vela/shared";
 
@@ -60,9 +59,6 @@ const terminalService = ProxyChannel.toService<ITerminalService>(
 );
 const appService = ProxyChannel.toService<IAppService>(
   channels.getChannel(IAppService.channelName),
-);
-const workflowService = ProxyChannel.toService<IWorkflowService>(
-  channels.getChannel(IWorkflowService.channelName),
 );
 
 const cleanups: IDisposable[] = [];
@@ -153,30 +149,7 @@ try {
   // 幂等：重复释放不应抛错
   await terminalService.dispose({ terminalId: terminal.terminalId });
 
-  // 10. workflow 服务接线（expert 线）：空状态、参数校验、缺会话拒绝。
-  //     不真正跑 run——子会话 turn 需要已配置模型，属于 workflow-service 测试的范围。
-  assert.equal(
-    await workflowService.status({}),
-    null,
-    "no workflow run initially",
-  );
-  assert.deepEqual(
-    await workflowService.list({}),
-    [],
-    "workflow run list empty",
-  );
-  await assert.rejects(
-    () => (workflowService.start as (input: unknown) => Promise<unknown>)({}),
-    /invalid|Invalid/i,
-    "workflow.start schema must reject empty params",
-  );
-  await assert.rejects(
-    () => workflowService.start({ sessionId: "ses_missing", task: "x" }),
-    /session\.not-found/,
-    "workflow.start requires an existing parent session",
-  );
-
-  // 11. 项目软删除后不再出现在列表
+  // 项目软删除后不再出现在列表
   await projectService.remove({ projectId: project.id });
   assert.deepEqual(
     await projectService.list(),

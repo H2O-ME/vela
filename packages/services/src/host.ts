@@ -46,15 +46,11 @@ import { createSkillsService } from "#src/skills/service.js";
 import { createRuntimeSkillsAnnouncer } from "#src/skills/announcement.js";
 import { ITerminalService } from "#src/terminal/contract.js";
 import { TerminalServiceImpl } from "#src/terminal/service.js";
-import { IWorkflowService } from "#src/workflow/contract.js";
-import { WorkflowService } from "#src/workflow/service.js";
-import { NodeWorkflowStore } from "#src/workflow/store.js";
 import { ServiceCollection } from "#src/collection.js";
 import type { IServiceAccessor } from "#src/accessor.js";
 import { ProjectRepository } from "#src/project-repository.js";
 import { SessionRepository } from "#src/session-repository.js";
 import { SessionRuntime } from "#src/session-runtime.js";
-import { runWorkflowChildTurn } from "#src/session-workflow-child.js";
 import { ProviderRepository, SecretBox } from "#src/provider-repository.js";
 import { FileSystemService } from "#src/filesystem-service.js";
 import { GitService } from "#src/git-service.js";
@@ -236,15 +232,6 @@ const schemas = {
     .strict(),
   terminalId: z.object({ terminalId: id }).strict(),
 
-  workflowStart: z.object({ sessionId: id, task: z.string().min(1) }).strict(),
-  workflowRunId: z.object({ runId: id.optional() }).strict(),
-  workflowList: z
-    .object({ limit: z.number().int().positive().optional() })
-    .strict(),
-  workflowEvents: z
-    .object({ runId: id, limit: z.number().int().nonnegative().optional() })
-    .strict(),
-
   skillsList: z.object({ workspacePath: id }).strict(),
   skillsSetEnabled: z
     .object({ workspacePath: id, skillId: id, enabled: z.boolean() })
@@ -373,43 +360,6 @@ export async function createHost(
     },
   });
 
-  // workflow 服务在集合外持引用：dispose 只在服务实例上（accessor 的
-  // IWorkflowService 形状不含 dispose，与 IAgentService 同惯例）。
-  const workflowService = new WorkflowService({
-    // ZCode workflowAgentRunner 同职责：一个节点 = 父会话当前模型上的
-    // 一个子会话 turn（session-workflow-child.ts 宿主化）。
-    agentRunner: {
-      run: async (request) => {
-        if (!request.parentSessionId) {
-          throw new Error("workflow.parent-session-missing");
-        }
-        return await runWorkflowChildTurn(
-          {
-            activityId: request.activityId,
-            onChildSessionStarted: (event) => {
-              void request.onChildSessionStarted?.(event);
-            },
-            parentSessionId: request.parentSessionId,
-            prompt: request.prompt,
-            signal: request.abortSignal,
-          },
-          {
-            cancel: (sessionId) => runtime.cancel(sessionId),
-            sessions: sessionsRepo,
-            startTurn: (sessionId, text) => runtime.startTurn(sessionId, text),
-          },
-        );
-      },
-    },
-    resolveParentCwd: (sessionId) => {
-      const session = sessionsRepo.findById(sessionId);
-      if (!session) return null;
-      const project = projectsRepo.findById(session.projectId);
-      return project?.rootPath ?? null;
-    },
-    store: new NodeWorkflowStore({ rootDir: paths.workflowsDir }),
-  });
-
   const collection = new ServiceCollection()
     .register(ISkillsService, skills.service, {
       list: { params: schemas.skillsList, result: skillsListResultSchema },
@@ -484,15 +434,6 @@ export async function createHost(
       resize: { params: schemas.terminalResize, result: okResult },
       dispose: { params: schemas.terminalId, result: okResult },
     })
-    .register(IWorkflowService, workflowService, {
-      start: { params: schemas.workflowStart },
-      status: { params: schemas.workflowRunId },
-      resume: { params: schemas.workflowRunId },
-      retry: { params: schemas.workflowRunId },
-      cancel: { params: schemas.workflowRunId },
-      list: { params: schemas.workflowList },
-      readEvents: { params: schemas.workflowEvents },
-    })
     .register(
       IAppService,
       new AppServiceImpl(options.version, options.platform, paths.userDataDir),
@@ -516,7 +457,6 @@ export async function createHost(
     terminalService: collection.get(ITerminalService),
     appService: collection.get(IAppService),
     mcpService: collection.get(IMcpService),
-    workflowService: collection.get(IWorkflowService),
     skillsService: collection.get(ISkillsService),
   };
 
@@ -534,7 +474,6 @@ export async function createHost(
       runtime.dispose();
       terminal.disposeAll();
       void mcp.close();
-      workflowService.dispose();
       for (const attachment of rpcAttachments) {
         attachment.channelServer.dispose();
         attachment.peer.dispose();

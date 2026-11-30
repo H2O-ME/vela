@@ -24,7 +24,6 @@ import {
 } from "./listChanges.js";
 import { queueActions } from "./queueActions.js";
 import { sendMessageAction } from "./sendActions.js";
-import { workflowActions } from "./workflowActions.js";
 import {
   applySessionChangeAction,
   patchSessionAction,
@@ -112,10 +111,6 @@ export const useWorkbench = create<WorkbenchState & WorkbenchActions>(
     sessionLoadError: null,
     draftModel: null,
     draftPermissionMode: null,
-
-    workflowRun: null,
-    workflowEvents: [],
-    workflowDismissedRunId: null,
 
     setConnected: (connected) => set({ connected }),
 
@@ -540,9 +535,6 @@ export const useWorkbench = create<WorkbenchState & WorkbenchActions>(
 
     // 队列动作（删除 / 编辑 / 重排 / 立即发送 / 继续）在 queueActions.ts。
     ...queueActions(set, get, requireServices),
-
-    // workflow 动作（启动 / 状态 / 取消 / 重试 / 继续 / 关闭）在 workflowActions.ts。
-    ...workflowActions(set, get, requireServices),
 
     // 编辑态只是本地 UI 状态：文本进 composer，真正替换发生在 sendMessage。
     startQueueEdit: (queueItemId, text) => {

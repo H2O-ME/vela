@@ -17,7 +17,6 @@ import { join } from "node:path";
  *   mcp.json       MCP 服务器配置（mcpServers 形状，可手工编辑）
  *   skills-state.json  技能的显式关闭记录（开启是默认值，不落盘）
  *   attachments/   composer 附件的文件本体（行里只存引用元数据）
- *   workflows/     workflow 运行持久化（ZCode expert 线文件 JSONL 同布局）
  *
  * 材料与密文分离存放是刻意设计：备份或同步数据库文件时不会连带泄漏密钥。
  * 它不是"用户密钥"，因此不做密码学派生，只要求足够熵。
@@ -30,7 +29,6 @@ export interface AppPaths {
   mcpFile: string;
   skillsStateFile: string;
   attachmentsDir: string;
-  workflowsDir: string;
 }
 
 export function resolveAppPaths(userDataDir: string): AppPaths {
@@ -45,7 +43,6 @@ export function resolveAppPaths(userDataDir: string): AppPaths {
     // 文件不含别的字段也不会退化成"整份覆盖"。
     skillsStateFile: join(userDataDir, "skills-state.json"),
     attachmentsDir: join(userDataDir, "attachments"),
-    workflowsDir: join(userDataDir, "workflows"),
   };
 }
 

@@ -13,7 +13,6 @@ import { ConversationTimeline } from "./ConversationTimeline.js";
 import { Composer } from "./Composer.js";
 import { PermissionBar } from "./PermissionBar.js";
 import { ConversationPlanCapsule } from "./ConversationPlanCapsule.js";
-import { ConversationWorkflowCapsule } from "./ConversationWorkflowCapsule.js";
 import { ConversationQueuePanel } from "./ConversationQueuePanel.js";
 import { ScopedErrorBoundary } from "./ErrorBoundary.js";
 import { SessionErrorBanner } from "./SessionErrorBanner.js";
@@ -415,7 +414,6 @@ export function Workbench() {
                             {t("common.loading")}
                           </div>
                           <ConversationPlanCapsule />
-                          <ConversationWorkflowCapsule />
                           <PermissionBar />
                           <Composer onOpenSettings={openSettings} />
                         </>
@@ -439,7 +437,6 @@ export function Workbench() {
                           bottomDock={
                             <>
                               <ConversationPlanCapsule />
-                              <ConversationWorkflowCapsule />
                               <PermissionBar />
                               {/* 队列面板紧贴 composer 上沿；审批条在它上方，
                                 与 ZCode「阻塞交互只隐藏编辑器、队列仍可管理」一致。 */}
