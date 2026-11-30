@@ -20,6 +20,8 @@ export interface ToolContext {
   /** 会话所属项目的根目录；所有文件类工具的路径解析基准。 */
   readonly rootPath: string;
   readonly sessionId: string;
+  /** 本次工具调用 id（ZCode `context.toolCallId`）：子代理完成通知据此回写父会话工具行。 */
+  readonly toolCallId: string;
   readonly signal: AbortSignal;
   /** 供工具向 UI 汇报中间进度（例如长命令输出）。 */
   reportProgress(text: string): void;

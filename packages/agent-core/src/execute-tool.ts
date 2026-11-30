@@ -143,6 +143,7 @@ export async function dispatchToolCall(
   const context: ToolContext = {
     rootPath: request.rootPath,
     sessionId: request.sessionId,
+    toolCallId: call.toolCallId,
     signal: request.signal,
     reportProgress: () => {
       // 工具进度暂不入行；保留接口以便后续接 toolCall.progress。

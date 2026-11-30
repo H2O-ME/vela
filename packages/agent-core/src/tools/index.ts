@@ -20,6 +20,8 @@ export {
   expandSkillContextVariables,
   type SkillToolInput,
 } from "./skill.js";
+// Agent / Task 子代理工具：需 SubagentPort 注入，不进 defaultTools（同 Skill）。
+export { createAgentTools } from "./agent.js";
 export { levenshteinDistance } from "./levenshtein.js";
 
 /**
