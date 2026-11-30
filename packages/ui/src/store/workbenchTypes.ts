@@ -29,6 +29,8 @@ export interface WorkflowRunProgress {
   kind: string;
   phase: string | null;
   runId: string;
+  /** 父会话 id：胶囊只在发起它的会话里渲染（快照 sessionId 可选，老数据缺省）。 */
+  sessionId?: string;
   status: WorkflowRunStatus;
   task: string;
 }

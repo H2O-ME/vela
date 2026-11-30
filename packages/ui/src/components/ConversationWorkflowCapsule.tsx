@@ -95,6 +95,7 @@ function eventLabel(event: WorkflowEvent): string {
 
 export function ConversationWorkflowCapsule() {
   const run = useVelaStore((state) => state.workflowRun);
+  const activeSessionId = useVelaStore((state) => state.activeSessionId);
   const events = useVelaStore((state) => state.workflowEvents);
   const cancelWorkflow = useVelaStore((state) => state.cancelWorkflow);
   const retryWorkflow = useVelaStore((state) => state.retryWorkflow);
@@ -102,7 +103,11 @@ export function ConversationWorkflowCapsule() {
   const dismissWorkflow = useVelaStore((state) => state.dismissWorkflow);
   const [open, setOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
-  if (!run) return null;
+  // 修复原因：workflowRun 是 Host 单 run 的全局投影，之前胶囊无条件渲染，
+  // 切到别的会话后仍显示发起会话的进度条（用户报"悬浮窗在所有会话显示"）。
+  // 快照已带父会话 sessionId，这里按当前会话过滤：无 sessionId 的老投影
+  // （事件先于快照到达的极短窗口）也隐藏，避免同一个 run 串到其它会话。
+  if (!run || run.sessionId !== activeSessionId) return null;
 
   const Icon = STATUS_ICON[run.status];
   const running = run.status === "running";

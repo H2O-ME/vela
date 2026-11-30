@@ -68,6 +68,7 @@ function projectSnapshot(snapshot: WorkflowRunSnapshot): WorkflowRunProgress {
     kind: snapshot.kind,
     phase: active?.phase ?? completed?.phase ?? null,
     runId: snapshot.runId,
+    sessionId: snapshot.sessionId,
     status: snapshot.status,
     task: snapshot.task,
   };
@@ -144,6 +145,7 @@ export function workflowActions(
                 kind: "expert",
                 phase: null,
                 runId: result.runId ?? "",
+                sessionId,
                 status: result.status ?? "running",
                 task: trimmed,
               },
