@@ -12,7 +12,7 @@
  * 放在纯函数层而不是 store 里，是为了能直接单测这些边界（ZCode 同样这么拆）。
  */
 
-export type SidePaneTabKind = "files" | "terminal" | "new-tab";
+export type SidePaneTabKind = "files" | "terminal" | "new-tab" | "session";
 
 export interface SidePaneTabBase {
   id: string;
@@ -39,10 +39,25 @@ export interface NewTabSidePaneTab extends SidePaneTabBase {
   kind: "new-tab";
 }
 
+/**
+ * 子会话 tab：只读查看 Agent 派生的 child session 时间线。
+ *
+ * ZCode 的 Agent 行在父对话里只留单行摘要，完整 child timeline 从右侧
+ * tab 打开（`renderers/agent.tsx` 的注释：完整 child timeline 统一从右侧
+ * tab / 手机抽屉查看）。auxiliary 会话不进任务列表，因此这里是它唯一的
+ * 正式入口。只读：不渲染 composer、不允许发送。
+ */
+export interface SessionSidePaneTab extends SidePaneTabBase {
+  kind: "session";
+  /** 被查看的子会话 id（`subagent_child`）。 */
+  sessionId: string;
+}
+
 export type SidePaneTab =
   | FilesSidePaneTab
   | TerminalSidePaneTab
-  | NewTabSidePaneTab;
+  | NewTabSidePaneTab
+  | SessionSidePaneTab;
 
 export interface SidePaneTabState {
   tabs: SidePaneTab[];
@@ -154,6 +169,38 @@ export function patchSidePaneTab<T extends SidePaneTab>(
     return { ...tab, ...patch } as SidePaneTab;
   });
   return changed ? { ...state, tabs } : state;
+}
+
+/**
+ * 打开一个子会话 tab：同一 child session 已有 tab 就激活它，不重复开。
+ * （ZCode 的 agent side pane 同样按会话复用。）
+ */
+export function openSessionInSidePane(
+  state: SidePaneTabState | null,
+  sessionId: string,
+  title: string,
+  createId: () => string,
+): SidePaneTabState {
+  const existing = state?.tabs.find(
+    (tab): tab is SessionSidePaneTab =>
+      tab.kind === "session" && tab.sessionId === sessionId,
+  );
+  if (existing) {
+    return (
+      activateSidePaneTab(state, existing.id) ?? {
+        tabs: [existing],
+        activeTabId: existing.id,
+      }
+    );
+  }
+  const tab: SessionSidePaneTab = {
+    id: createId(),
+    kind: "session",
+    title,
+    openedAt: Date.now(),
+    sessionId,
+  };
+  return prependSidePaneTab(state, tab);
 }
 
 /** 让某个文件在「文件」tab 里打开：已有 files tab 就复用，否则新建一个。 */

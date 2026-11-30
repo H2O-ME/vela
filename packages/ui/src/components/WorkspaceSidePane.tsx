@@ -5,9 +5,11 @@ import { FileManagerPane } from "../workspace-file-tree/FileManagerPane.js";
 import { WorkspaceTerminalPanel } from "./WorkspaceTerminalPanel.js";
 import { SidePaneTabStrip } from "./side-pane/SidePaneTabStrip.js";
 import { SidePaneTabLauncher } from "./side-pane/SidePaneTabLauncher.js";
+import { SubagentSessionPane } from "./SubagentSessionPane.js";
 import { t } from "../i18n/messages.js";
 import type {
   FilesSidePaneTab,
+  SessionSidePaneTab,
   SidePaneTab,
   SidePaneTabState,
 } from "../lib/sidePaneTabs.js";
@@ -137,6 +139,13 @@ function SidePaneTabContent({
         open
         onClose={onClosePreview}
       />
+    );
+  }
+  if (tab.kind === "session") {
+    // 子会话 tab：只读时间线（ZCode 从 Agent 行打开右侧 panel 的同一边界）。
+    const session = tab as SessionSidePaneTab;
+    return (
+      <SubagentSessionPane sessionId={session.sessionId} title={session.title} />
     );
   }
   return (

@@ -7,9 +7,11 @@ import {
   closeSidePaneTab,
   moveSidePaneTab,
   openFileInSidePane,
+  openSessionInSidePane,
   patchSidePaneTab,
   prependSidePaneTab,
   type FilesSidePaneTab,
+  type SessionSidePaneTab,
   type SidePaneTab,
   type SidePaneTabState,
 } from "../src/lib/sidePaneTabs.js";
@@ -151,4 +153,23 @@ test("openFileInSidePane 没有 files tab 时新建一个", () => {
   assert.equal(next.tabs.length, 2);
   assert.equal(next.activeTabId, "fresh");
   assert.equal((next.tabs[0] as FilesSidePaneTab).kind, "files");
+});
+
+test("openSessionInSidePane 同一子会话复用 tab，不重复开", () => {
+  const first = openSessionInSidePane(null, "ses_child_1", "find matches", () => "t1");
+  assert.equal(first.tabs.length, 1);
+  assert.equal(first.activeTabId, "t1");
+  const again = openSessionInSidePane(first, "ses_child_1", "find matches", () => "t2");
+  // 同一个 child session：仍是一个 tab（激活已有），不新建。
+  assert.equal(again.tabs.length, 1);
+  assert.equal(again.activeTabId, "t1");
+});
+
+test("openSessionInSidePane 不同子会话各开一个 tab，新 tab 在最前且激活", () => {
+  const first = openSessionInSidePane(null, "ses_child_1", "a", () => "t1");
+  const second = openSessionInSidePane(first, "ses_child_2", "b", () => "t2");
+  assert.equal(second.tabs.length, 2);
+  assert.equal(second.activeTabId, "t2");
+  assert.equal((second.tabs[0] as SessionSidePaneTab).sessionId, "ses_child_2");
+  assert.equal((second.tabs[1] as SessionSidePaneTab).sessionId, "ses_child_1");
 });

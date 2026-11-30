@@ -152,6 +152,15 @@ export const conversationMessages = {
   "chat.toolCall.search.searching": "正在搜索",
   "chat.toolCall.search.searched": "已搜索",
   "chat.toolCall.failed": "执行失败",
+  // Agent/Task 行（照 ZCode renderers/agent.tsx 的可见语言）：
+  // 单行摘要、不展开——完整子会话时间线在右侧面板 tab 里看。
+  "chat.toolCall.agent.launched": "子代理已启动",
+  "chat.toolCall.agent.running": "子代理运行中",
+  "chat.toolCall.agent.finished": "子代理已完成",
+  "chat.toolCall.agent.open": "在侧边面板查看",
+  "chat.backgroundResult.title": "后台任务结果",
+  "subagent.pane.readOnly": "子代理会话为只读视图，消息由 Agent 工具代为发起",
+  "subagent.pane.notFound": "子代理会话不可用（可能已被清理）",
   "chat.contextCompaction.started": "正在压缩上下文",
   "chat.contextCompaction.completed": "上下文已压缩",
   "chat.contextCompaction.skipped": "上下文已是最新，无需压缩",

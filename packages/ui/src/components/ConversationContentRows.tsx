@@ -42,6 +42,68 @@ export function UserMessage({ row }: { row: ConversationRowOf<"userInput"> }) {
   );
 }
 
+/**
+ * 后台结果轮的输入行（ZCode `ConversationBackgroundResultWork` 的 Vela 子集）。
+ *
+ * `backgroundResult` 轮的 userInput 不是用户写的消息，是子代理完成的
+ * `<task-notification>` XML——直接渲染成右对齐气泡会让人以为是自己发的。
+ * 这里改为中性卡片：标题 + `<summary>` 原文 + 可展开的完整通知（模型可见原文）。
+ *
+ * 与 ZCode 的偏离：ZCode 的标题来自 `header.originMeta.title`（结构化字段），
+ * Vela 的 turnHeader 还没有 originMeta，标题从通知 XML 的 `<summary>` 取。
+ */
+export function BackgroundResultMessage({
+  row,
+}: {
+  row: ConversationRowOf<"userInput">;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const summary = row.text.match(/<summary>([\s\S]*?)<\/summary>/)?.[1]?.trim();
+  const taskId = row.text.match(/<task-id>([\s\S]*?)<\/task-id>/)?.[1]?.trim();
+  return (
+    <div
+      className="flex min-w-0 max-w-full flex-col gap-1 rounded-xl border border-[var(--color-border)] bg-[var(--color-panel)] px-4 py-3 text-ui-base"
+      data-row-id={row.rowId}
+      data-background-result=""
+    >
+      <div className="flex min-w-0 items-center gap-2">
+        <span className="shrink-0 font-medium text-[var(--color-foreground)]">
+          {t("chat.backgroundResult.title")}
+        </span>
+        {taskId ? (
+          <code className="min-w-0 truncate font-mono text-ui-sm text-[var(--color-foreground-subtlest)]">
+            {taskId}
+          </code>
+        ) : null}
+      </div>
+      {summary ? (
+        <div className="text-[var(--color-foreground-subtle)]">{summary}</div>
+      ) : null}
+      <button
+        type="button"
+        aria-expanded={expanded}
+        onClick={() => setExpanded((value) => !value)}
+        className="flex w-fit items-center gap-1 text-ui-sm text-[var(--color-foreground-subtlest)] transition-colors hover:text-[var(--color-foreground)]"
+      >
+        <ChevronRight
+          className={cn(
+            "size-3.5 shrink-0 transition-transform duration-200",
+            expanded ? "rotate-90" : "rotate-0",
+          )}
+          strokeWidth={2}
+          aria-hidden="true"
+        />
+        {t("chat.toolCall.output")}
+      </button>
+      <CollapsiblePanel open={expanded}>
+        <pre className="mt-1 max-h-80 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2 font-mono text-ui-xs leading-relaxed text-[var(--color-foreground-subtle)]">
+          {row.text}
+        </pre>
+      </CollapsiblePanel>
+    </div>
+  );
+}
+
 export function AssistantMessage({
   text,
   state,

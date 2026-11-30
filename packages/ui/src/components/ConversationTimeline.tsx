@@ -14,6 +14,7 @@ import { timelineScrollRequests } from "../lib/timelineScrollRequests.js";
 import { t } from "../i18n/messages.js";
 import {
   AssistantTextActions,
+  BackgroundResultMessage,
   ConversationRowView,
   ToolCallRow,
   ToolGroupRow,
@@ -74,6 +75,7 @@ export function ConversationTimeline({
   loadingOlder = false,
   onLoadOlder,
   onOpenFilePreview,
+  onOpenChildSession,
 }: {
   rows: ConversationRow[];
   /** 仅在 rows 为空时渲染。草稿首页由 Workbench 的 hero 布局接管，可为 null。 */
@@ -100,6 +102,8 @@ export function ConversationTimeline({
   onLoadOlder?: () => void;
   /** 文件变更行点击 → 打开右侧预览面板（ZCode onOpenCodeViewer 同职责）。 */
   onOpenFilePreview?: (relativePath: string) => void;
+  /** Agent/Task 行 → 打开子会话只读时间线（ZCode agentSummaryAction 同职责）。 */
+  onOpenChildSession?: (childSessionId: string) => void;
 }) {
   const {
     ref: scroller,
@@ -302,11 +306,13 @@ const TurnSection = memo(
     sessionId,
     showWorking,
     onOpenFilePreview,
+    onOpenChildSession,
   }: {
     turn: TurnGroup;
     sessionId: string | null;
     showWorking: boolean;
     onOpenFilePreview?: (relativePath: string) => void;
+    onOpenChildSession?: (childSessionId: string) => void;
   }) {
     const header = turn.header;
     const userRows = turn.rows.filter(
@@ -378,9 +384,21 @@ const TurnSection = memo(
           userRows.length > 0 ? "pt-14" : "pt-0",
         )}
       >
-        {userRows.map((row) => (
-          <ConversationRowView key={row.rowId} row={row} />
-        ))}
+        {userRows.map((row) =>
+          // 后台结果轮的输入行是 `<task-notification>` XML，不是用户写的消息：
+          // 渲染为中性结果卡（ZCode ConversationBackgroundResultWork 同判据：
+          // header.origin === "backgroundResult"）。直接画成右对齐气泡会让
+          // 人以为是自己发的。
+          header?.origin === "backgroundResult" ? (
+            <BackgroundResultMessage key={row.rowId} row={row} />
+          ) : (
+            <ConversationRowView
+              key={row.rowId}
+              row={row}
+              onOpenChildSession={onOpenChildSession}
+            />
+          ),
+        )}
 
         {workRows.length > 0 || header || showIndicator ? (
           <div className="group/assistant-turn flex w-full flex-col">
@@ -397,7 +415,10 @@ const TurnSection = memo(
               // 间距放进动画层（ZCode 同款）：折叠到 0 后元素仍在，
               // 若用外层 gap，收起末帧卸载时会再少一个 gap，状态行↔正文跳 20px。
               <CollapsiblePanel open={showHistory} contentClassName="pt-5">
-                <WorkItems rows={historyRows} />
+                <WorkItems
+                  rows={historyRows}
+                  onOpenChildSession={onOpenChildSession}
+                />
               </CollapsiblePanel>
             ) : null}
             {finalText ? (
@@ -407,7 +428,10 @@ const TurnSection = memo(
                   (showStatus || historyRows.length > 0) && "mt-5",
                 )}
               >
-                <ConversationRowView row={finalText} />
+                <ConversationRowView
+                  row={finalText}
+                  onOpenChildSession={onOpenChildSession}
+                />
                 {/* 操作行只挂完成轮的最终正文（ZCode state=complete 才渲染、挂轮尾）；
                   流式中的正文不显示，避免复制到半截内容。 */}
                 {!running && finalText.state !== "streaming" ? (
@@ -450,7 +474,11 @@ const TurnSection = memo(
           （session-compactor「marker 属于上一轮」），提升到用户气泡后会让
           分隔线插进轮中间，看起来像把上一条消息和它的回答隔开。 */}
         {markerRows.map((row) => (
-          <ConversationRowView key={row.rowId} row={row} />
+          <ConversationRowView
+            key={row.rowId}
+            row={row}
+            onOpenChildSession={onOpenChildSession}
+          />
         ))}
       </section>
     );
@@ -461,6 +489,7 @@ const TurnSection = memo(
     prev.sessionId === next.sessionId &&
     prev.showWorking === next.showWorking &&
     prev.onOpenFilePreview === next.onOpenFilePreview &&
+    prev.onOpenChildSession === next.onOpenChildSession &&
     prev.turn.header === next.turn.header &&
     prev.turn.rows.length === next.turn.rows.length &&
     prev.turn.rows.every((row, index) => row === next.turn.rows[index]),
@@ -484,15 +513,29 @@ function isRowRunning(row: WorkRow): boolean {
   }
 }
 
-function WorkItems({ rows }: { rows: WorkRow[] }) {
+function WorkItems({
+  rows,
+  onOpenChildSession,
+}: {
+  rows: WorkRow[];
+  onOpenChildSession?: (childSessionId: string) => void;
+}) {
   const entries = useMemo(() => groupWorkRows(rows), [rows]);
   return (
     <div className="flex w-full flex-col gap-1" data-conversation-work-items="">
       {entries.map((entry) =>
         entry.kind === "toolGroup" ? (
-          <ToolGroupRow key={entry.key} rows={entry.rows} />
+          <ToolGroupRow
+            key={entry.key}
+            rows={entry.rows}
+            onOpenChildSession={onOpenChildSession}
+          />
         ) : (
-          <ConversationRowView key={entry.row.rowId} row={entry.row} />
+          <ConversationRowView
+            key={entry.row.rowId}
+            row={entry.row}
+            onOpenChildSession={onOpenChildSession}
+          />
         ),
       )}
     </div>

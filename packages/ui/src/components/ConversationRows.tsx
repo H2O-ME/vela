@@ -13,12 +13,21 @@ import {
   SquareTerminal,
   Wrench,
 } from "lucide-react";
-import type { ConversationRow, ConversationRowOf } from "@vela/shared";
+import {
+  isSubagentDispatchToolName,
+  type ConversationRow,
+  type ConversationRowOf,
+} from "@vela/shared";
 import { cn } from "../lib/cn.js";
-import { formatWorkDuration } from "../lib/workDuration.js";
 import { useBottomFollowingScroll } from "../lib/scrollMask.js";
 import { t, type MessageId } from "../i18n/messages.js";
 import { CollapsiblePanel } from "./ui/collapsible.js";
+import { SubagentToolCallRow } from "./SubagentToolCallRow.js";
+import {
+  ToolElapsedTime,
+  isRunningStatus,
+  type ToolRow,
+} from "./toolRowShared.js";
 import {
   AssistantMessage,
   ReasoningBlock,
@@ -37,7 +46,10 @@ import {
  *   （行数上限）；这里只保留工具行、工具组与按 kind 的分发。
  */
 
-export { AssistantTextActions } from "./ConversationContentRows.js";
+export {
+  AssistantTextActions,
+  BackgroundResultMessage,
+} from "./ConversationContentRows.js";
 
 /**
  * 行分发器（ZCode `ConversationRowView = memo(...)` 同款 memo 边界）。
@@ -46,8 +58,11 @@ export { AssistantTextActions } from "./ConversationContentRows.js";
  */
 export const ConversationRowView = memo(function ConversationRowView({
   row,
+  onOpenChildSession,
 }: {
   row: ConversationRow;
+  /** Agent/Task 行"在侧边面板查看"入口（ZCode agentSummaryAction 同职责）。 */
+  onOpenChildSession?: (childSessionId: string) => void;
 }) {
   switch (row.kind) {
     case "userInput":
@@ -63,7 +78,7 @@ export const ConversationRowView = memo(function ConversationRowView({
         />
       );
     case "toolCall":
-      return <ToolCallRow row={row} />;
+      return <ToolCallRow row={row} onOpenChildSession={onOpenChildSession} />;
     case "timelineMarker":
       return <TimelineMarker row={row} />;
     case "unreadable":
@@ -80,8 +95,6 @@ export const ConversationRowView = memo(function ConversationRowView({
   }
 });
 
-type ToolRow = ConversationRowOf<"toolCall">;
-
 function toolIcon(toolName: string) {
   switch (toolName) {
     case "Bash":
@@ -96,14 +109,6 @@ function toolIcon(toolName: string) {
     default:
       return Wrench;
   }
-}
-
-function isRunningStatus(status: ToolRow["status"]): boolean {
-  return (
-    status === "inputStreaming" ||
-    status === "pendingApproval" ||
-    status === "running"
-  );
 }
 
 /** 类别文案照 ZCode execute/read/edit/search renderer：进行时与完成时分开。 */
@@ -134,33 +139,19 @@ function toolKindLabel(row: ToolRow): string {
   }
 }
 
-/**
- * 运行中工具的耗时（ZCode 进度指示器的宿主化最小版：Vela 协议没有
- * `ToolProgress.fraction`，用 startedAt 秒级计时给用户"还在跑"的实时反馈；
- * 结束后的时长由轮状态行统一呈现，不在每行重复）。
- */
-function ToolElapsedTime({ startedAt }: { startedAt: number | undefined }) {
-  const [elapsedMs, setElapsedMs] = useState(0);
-  useEffect(() => {
-    if (startedAt === undefined) return;
-    const tick = () => setElapsedMs(Math.max(0, Date.now() - startedAt));
-    tick();
-    const timer = window.setInterval(tick, 1000);
-    return () => window.clearInterval(timer);
-  }, [startedAt]);
-
-  if (startedAt === undefined || elapsedMs < 1000) return null;
-  return (
-    <span className="shrink-0 font-mono text-ui-caption text-[var(--color-foreground-subtlest)] tabular-nums">
-      {formatWorkDuration(elapsedMs)}
-    </span>
-  );
-}
-
 function summarizeToolInput(row: ToolRow): string {
   const input = row.input;
   if (typeof input === "object" && input !== null) {
     const record = input as Record<string, unknown>;
+    // Agent/Task 的摘要就是调用方的任务描述（ZCode Agent 行 primaryText
+    // 取 input.description），不是 prompt 全文。
+    if (
+      isSubagentDispatchToolName(row.toolName) &&
+      typeof record.description === "string"
+    ) {
+      const description = record.description.trim();
+      if (description.length > 0) return description;
+    }
     if (row.toolName === "Bash" && typeof record.description === "string") {
       const description = record.description.trim();
       if (description.length > 0) return description;
@@ -205,7 +196,24 @@ function usePersistedToolOpen(
   return [open, setOpen];
 }
 
-export function ToolCallRow({ row }: { row: ToolRow }) {
+export function ToolCallRow({
+  row,
+  onOpenChildSession,
+}: {
+  row: ToolRow;
+  onOpenChildSession?: (childSessionId: string) => void;
+}) {
+  // Agent/Task 走单行分支：ZCode 产品边界是"父对话只有摘要，完整子会话在侧面板"。
+  // 必须在 useState 之前分流，否则两条渲染路径共用展开状态会互相污染。
+  if (isSubagentDispatchToolName(row.toolName)) {
+    return (
+      <SubagentToolCallRow row={row} onOpenChildSession={onOpenChildSession} />
+    );
+  }
+  return <ExpandableToolCallRow row={row} />;
+}
+
+function ExpandableToolCallRow({ row }: { row: ToolRow }) {
   const [expanded, setExpanded] = usePersistedToolOpen(row.toolCallId);
   const Icon = toolIcon(row.toolName);
   const running = isRunningStatus(row.status);
@@ -389,7 +397,13 @@ export type ToolGroupRowItem =
   | ConversationRowOf<"reasoning">;
 
 export const ToolGroupRow = memo(
-  function ToolGroupRow({ rows }: { rows: ToolGroupRowItem[] }) {
+  function ToolGroupRow({
+    rows,
+    onOpenChildSession,
+  }: {
+    rows: ToolGroupRowItem[];
+    onOpenChildSession?: (childSessionId: string) => void;
+  }) {
     const first = rows[0];
     const [open, setOpen] = usePersistedToolOpen(
       first ? `group:${first.rowId}` : "group:empty",
@@ -456,7 +470,11 @@ export const ToolGroupRow = memo(
             <div ref={scroll.contentRef} className="flex flex-col gap-2">
               {rows.map((row) =>
                 row.kind === "toolCall" ? (
-                  <ToolCallRow key={row.rowId} row={row} />
+                  <ToolCallRow
+                    key={row.rowId}
+                    row={row}
+                    onOpenChildSession={onOpenChildSession}
+                  />
                 ) : (
                   // 思考行进组后去掉自己的导线与缩进（data-reasoning-content 覆盖已就位）。
                   <ReasoningRowView key={row.rowId} row={row} />
@@ -471,5 +489,7 @@ export const ToolGroupRow = memo(
   (prev, next) =>
     // 组数组每次分组都是新数组：逐项比对行引用（ZCode memo 边界同语义）。
     prev.rows.length === next.rows.length &&
-    prev.rows.every((row, index) => row === next.rows[index]),
+    prev.rows.every((row, index) => row === next.rows[index]) &&
+    // 回调由 Workbench 的 useCallback 稳定，引用变化即真实变化。
+    prev.onOpenChildSession === next.onOpenChildSession,
 );

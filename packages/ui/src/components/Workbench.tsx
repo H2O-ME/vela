@@ -266,6 +266,19 @@ export function Workbench() {
     [activeProject, sidePane],
   );
 
+  // Agent/Task 行 → 子会话只读 tab（ZCode agentSummaryAction 同职责：
+  // 父对话只留摘要，完整 child timeline 从右侧面板看）。
+  const openChildSession = useCallback(
+    (childSessionId: string) => {
+      const child = sessions.find((session) => session.id === childSessionId);
+      sidePane.openSession(
+        childSessionId,
+        child?.title?.trim() || t("chat.toolCall.agent.launched"),
+      );
+    },
+    [sessions, sidePane],
+  );
+
   // 滚动条自动显隐（ZCode WorkspaceShellLayout 的 reveal effect 同职责）：
   // 侧栏 / 对话框 / 右侧面板内的滚动条默认透明，滚动/悬停才显色。
   const shellRef = useRef<HTMLDivElement>(null);
@@ -434,6 +447,7 @@ export function Workbench() {
                           loadingOlder={loadingOlder}
                           onLoadOlder={() => void loadOlder()}
                           onOpenFilePreview={openFilePreview}
+                          onOpenChildSession={openChildSession}
                           bottomDock={
                             <>
                               <ConversationPlanCapsule />
