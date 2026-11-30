@@ -9,8 +9,10 @@ import {
   Brain,
   ChevronRight,
   FileText,
+  Globe,
   Search,
   SquareTerminal,
+  WandSparkles,
   Wrench,
 } from "lucide-react";
 import {
@@ -106,6 +108,12 @@ function toolIcon(toolName: string) {
     case "Glob":
     case "Grep":
       return Search;
+    // Skill 用魔杖（ZCode `skill.tsx` 的 `SKILL_TOOL_ICON`），
+    // 与通用扳手区分开——技能是"调用一段能力"，不是"修一个东西"。
+    case "Skill":
+      return WandSparkles;
+    case "WebFetch":
+      return Globe;
     default:
       return Wrench;
   }
@@ -134,6 +142,16 @@ function toolKindLabel(row: ToolRow): string {
       return running
         ? t("chat.toolCall.search.searching")
         : t("chat.toolCall.search.searched");
+    // 技能与网页抓取在 ZCode 里也是独立 renderer；这里至少让类别文案说人话，
+    // 不再把原始 toolName 直接摊给用户。
+    case "Skill":
+      return running
+        ? t("chat.toolCall.skill.running")
+        : t("chat.toolCall.skill.ran");
+    case "WebFetch":
+      return running
+        ? t("chat.toolCall.webFetch.fetching")
+        : t("chat.toolCall.webFetch.fetched");
     default:
       return row.toolName;
   }
@@ -151,6 +169,16 @@ function summarizeToolInput(row: ToolRow): string {
     ) {
       const description = record.description.trim();
       if (description.length > 0) return description;
+    }
+    // Skill 的摘要优先取技能名（ZCode `skill.tsx` 的 `getSkillName`），
+    // 取不到再退回参数文本。
+    if (row.toolName === "Skill") {
+      for (const key of ["skill", "name"]) {
+        const value = record[key];
+        if (typeof value === "string" && value.trim().length > 0) {
+          return value.trim();
+        }
+      }
     }
     if (row.toolName === "Bash" && typeof record.description === "string") {
       const description = record.description.trim();

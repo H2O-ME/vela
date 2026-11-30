@@ -151,6 +151,11 @@ export const conversationMessages = {
   "chat.toolCall.edit.wrote": "已写入",
   "chat.toolCall.search.searching": "正在搜索",
   "chat.toolCall.search.searched": "已搜索",
+  // 技能与网页抓取（照 ZCode renderers/skill.tsx / web-fetch.tsx 的可见语言）。
+  "chat.toolCall.skill.running": "正在加载技能",
+  "chat.toolCall.skill.ran": "已加载技能",
+  "chat.toolCall.webFetch.fetching": "正在抓取网页",
+  "chat.toolCall.webFetch.fetched": "已抓取网页",
   "chat.toolCall.failed": "执行失败",
   // Agent/Task 行（照 ZCode renderers/agent.tsx 的可见语言）：
   // 单行摘要、不展开——完整子会话时间线在右侧面板 tab 里看。
