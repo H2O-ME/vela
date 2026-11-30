@@ -44,12 +44,16 @@ export interface ISkillsService {
    * 写盘语义照 ZCode：**开启是默认值、不落盘**（删掉该键即回到默认），
    * 只有显式关闭才写 `{ enable: false }`。这样新增技能、改技能路径都不需要
    * 迁移旧状态，删除技能也不会留下孤儿记录。
+   *
+   * 返回 `{ ok: true }` 而不是 `void`：Vela 在频道边界对结果也做 schema 校验，
+   * `void` 会让 `okResult.parse(undefined)` 抛 `invalid_type`，表现为设置页一
+   * 切换开关就报错。
    */
   setEnabled(input: {
     workspacePath: string;
     skillId: string;
     enabled: boolean;
-  }): Promise<void>;
+  }): Promise<{ ok: true }>;
 
   /**
    * 把 prompt 里 `$skill-name` 命中的、当前启用的技能正文追加上去。

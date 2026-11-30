@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import { Bot, Info } from "lucide-react";
+import { Info } from "lucide-react";
 import type { PermissionOption } from "@vela/shared";
 import { useVelaStore } from "../store/StoreProvider.js";
 import { Button } from "./ui/button.js";
 import { ComposerPermissionMenu } from "./ComposerPermissionMenu.js";
+import { InteractionOriginBadge } from "./InteractionOriginBadge.js";
 import { PermissionToolPreview } from "./PermissionToolPreview.js";
 import { cn } from "../lib/cn.js";
 import { CONVERSATION_CONTENT_WIDTH_CLASS_NAME } from "../lib/conversationLayout.js";
@@ -149,19 +150,9 @@ export function PermissionBar() {
                   {t("chat.permission.title")}
                 </p>
                 {/* 来源行：子代理派生的请求挂在父会话里展示（ZCode
-                    `InteractionRequestOrigin` 同语义），不标来源用户不知道
+                    `InteractionRequestOriginBadge` 同职责），不标来源用户不知道
                     这条请求为什么会出现。 */}
-                {interaction.origin ? (
-                  <span className="inline-flex min-w-0 items-center gap-1.5 text-ui-sm text-[var(--color-foreground-subtlest)]">
-                    <Bot className="size-3.5 shrink-0" strokeWidth={1.8} aria-hidden="true" />
-                    <span className="shrink-0">
-                      {t("chat.permission.subagentOrigin")}
-                    </span>
-                    <span className="min-w-0 truncate">
-                      {interaction.origin.description}
-                    </span>
-                  </span>
-                ) : null}
+                <InteractionOriginBadge origin={interaction.origin} />
                 {queueLength > 1 ? (
                   <span className="text-ui-sm text-[var(--color-foreground-subtlest)]">
                     1 / {queueLength}

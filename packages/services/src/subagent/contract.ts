@@ -28,10 +28,14 @@ import { createServiceDescriptor } from "../descriptors.js";
  *
  * `list` 的 `workspacePath` 在 ZCode 里必填（项目级 profile 随项目变化）；
  * Vela 保留必填，未选项目时传空串表示只列内置与用户级。
+ *
+ * 变更类方法返回 `{ ok: true }` 而不是 `void`：Vela 在频道边界对**结果**也做
+ * schema 校验（ZCode 没有这一层），`void` 方法会让 `okResult.parse(undefined)`
+ * 直接抛 `invalid_type`，表现为设置页一改开关就报错。
  */
 export interface ISubagentsService {
   list(input: { workspacePath: string }): Promise<AgentsListResult>;
-  setEnabled(input: { agentId: string; enabled: boolean }): Promise<void>;
+  setEnabled(input: { agentId: string; enabled: boolean }): Promise<{ ok: true }>;
   /**
    * 内置子智能体的模型覆盖（ZCode `setBuiltInModelOverride`）。
    *
@@ -41,10 +45,10 @@ export interface ISubagentsService {
   setBuiltInModelOverride(input: {
     agentName: BuiltInSubagentName;
     modelSelection?: ModelSelection;
-  }): Promise<void>;
+  }): Promise<{ ok: true }>;
   createAgent(input: AgentCreateParams): Promise<{ agent: AgentSummary }>;
   updateAgent(input: AgentUpdateParams): Promise<{ agent: AgentSummary }>;
-  deleteAgent(input: AgentDeleteParams): Promise<void>;
+  deleteAgent(input: AgentDeleteParams): Promise<{ ok: true }>;
 }
 
 export const ISubagentsService = createServiceDescriptor<ISubagentsService>(

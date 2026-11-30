@@ -13,6 +13,7 @@ import { t } from "../i18n/messages.js";
 import { CollapsiblePanel } from "./ui/collapsible.js";
 import { MarkdownMessage } from "./MarkdownMessage.js";
 import { UserInputAttachments } from "./UserInputAttachments.js";
+import { WorkflowAgentFace } from "./workflow/WorkflowAgentFace.js";
 
 /**
  * 对话流的内容行（用户气泡 / 助手正文 / 思考 / 时间线标记）。
@@ -67,6 +68,15 @@ export function BackgroundResultMessage({
       data-background-result=""
     >
       <div className="flex min-w-0 items-center gap-2">
+        {/* 身份头像：子代理的结果卡不带头像时，与普通助手消息难以区分
+            （ZCode 后台结果卡同样用身份头像区分来源）。 */}
+        <WorkflowAgentFace
+          avatarIndex={undefined}
+          name={taskId ?? "general-purpose"}
+          state="content"
+          idle
+          className="size-4 min-h-4! min-w-4!"
+        />
         <span className="shrink-0 font-medium text-[var(--color-foreground)]">
           {t("chat.backgroundResult.title")}
         </span>

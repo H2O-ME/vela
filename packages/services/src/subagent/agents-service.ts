@@ -155,7 +155,7 @@ export function createSubagentsService(
   async function setEnabled(params: {
     agentId: string;
     enabled: boolean;
-  }): Promise<void> {
+  }): Promise<{ ok: true }> {
     await mutate(async () => {
       const state = await readAgentsState(deps.stateFilePath);
       const next = new Set(state.disabledAgentIds);
@@ -166,12 +166,13 @@ export function createSubagentsService(
         disabledAgentIds: [...next].sort(),
       });
     });
+    return { ok: true };
   }
 
   async function setBuiltInModelOverride(params: {
     agentName: BuiltInSubagentName;
     modelSelection?: ModelSelection;
-  }): Promise<void> {
+  }): Promise<{ ok: true }> {
     await mutate(async () => {
       const state = await readAgentsState(deps.stateFilePath);
       const overrides = { ...state.builtInModelSelectionOverrides };
@@ -183,6 +184,7 @@ export function createSubagentsService(
         builtInModelSelectionOverrides: overrides,
       });
     });
+    return { ok: true };
   }
 
   async function resolveAgentDir(
@@ -253,7 +255,7 @@ export function createSubagentsService(
     });
   }
 
-  async function deleteAgent(params: AgentDeleteParams): Promise<void> {
+  async function deleteAgent(params: AgentDeleteParams): Promise<{ ok: true }> {
     await mutate(async () => {
       await rm(params.filePath, { force: true });
       const state = await readAgentsState(deps.stateFilePath);
@@ -265,6 +267,7 @@ export function createSubagentsService(
       });
       logger.info("agent deleted", { path: params.filePath });
     });
+    return { ok: true };
   }
 
   return {

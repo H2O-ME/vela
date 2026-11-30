@@ -16,6 +16,8 @@ import {
   IProjectService,
   IProviderService,
   ISessionService,
+  ISkillsService,
+  ISubagentsService,
   ITerminalService,
 } from "@vela/services";
 import type { ConversationFrame } from "@vela/shared";
@@ -148,6 +150,66 @@ try {
   await terminalService.dispose({ terminalId: terminal.terminalId });
   // 幂等：重复释放不应抛错
   await terminalService.dispose({ terminalId: terminal.terminalId });
+
+  // 10. 变更类方法的返回值必须能通过结果 schema。
+  //
+  // 回归用例（用户报过"设置页一改开关就报错"）：Vela 在频道边界对**结果**也做
+  // schema 校验（ZCode 没有这一层），所以契约里声明 `Promise<void>` 的方法会让
+  // `okResult.parse(undefined)` 抛 `expected object, received undefined`。
+  // 服务端统一返回 `{ ok: true }`，这里直接把这条规则钉住。
+  const subagentsService = ProxyChannel.toService<ISubagentsService>(
+    channels.getChannel(ISubagentsService.channelName),
+  );
+  const skillsService = ProxyChannel.toService<ISkillsService>(
+    channels.getChannel(ISkillsService.channelName),
+  );
+
+  const listed = await subagentsService.list({ workspacePath: project.rootPath });
+  assert.ok(listed.agents.some((agent) => agent.name === "general-purpose"));
+
+  assert.deepEqual(
+    await subagentsService.setBuiltInModelOverride({ agentName: "Explore" }),
+    { ok: true },
+    "setBuiltInModelOverride must return ok",
+  );
+  const reviewAgent = await subagentsService.createAgent({
+    config: {
+      name: "smoke-reviewer",
+      description: "Smoke reviewer",
+      systemPrompt: "You review smoke tests.",
+      tools: ["Read"],
+    },
+  });
+  assert.deepEqual(
+    await subagentsService.setEnabled({
+      agentId: reviewAgent.agent.id,
+      enabled: false,
+    }),
+    { ok: true },
+    "subagents.setEnabled must return ok",
+  );
+  assert.deepEqual(
+    await subagentsService.deleteAgent({
+      agentId: reviewAgent.agent.id,
+      filePath: reviewAgent.agent.path,
+    }),
+    { ok: true },
+    "subagents.deleteAgent must return ok",
+  );
+
+  // 技能：存在时开关同样要返回 ok（空列表也能正常返回）。
+  const skills = await skillsService.list({ workspacePath: project.rootPath });
+  if (skills.skills.length > 0) {
+    assert.deepEqual(
+      await skillsService.setEnabled({
+        workspacePath: project.rootPath,
+        skillId: skills.skills[0]!.id,
+        enabled: false,
+      }),
+      { ok: true },
+      "skills.setEnabled must return ok",
+    );
+  }
 
   // 项目软删除后不再出现在列表
   await projectService.remove({ projectId: project.id });

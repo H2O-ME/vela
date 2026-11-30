@@ -538,6 +538,7 @@ export function createSkillsService(options: SkillsServiceOptions): {
       const queued = writeQueue.then(runUpdate, runUpdate);
       writeQueue = queued.catch(() => {});
       await queued;
+      return { ok: true };
     },
 
     async buildPromptContext(input): Promise<SkillsPromptContext> {
