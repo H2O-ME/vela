@@ -28,6 +28,13 @@ export function Sidebar({ children, className }: { children: ReactNode; classNam
  *
  * ZCode 的桌面顶栏把徽标本身做成「悬停换成侧栏开关」的按钮；Vela 的徽标在
  * 侧栏内部，同样在 hover/focus 时换成 `PanelLeft`，点击收起侧栏。
+ *
+ * 徽标定位照 ZCode `WindowsTopLeftLogo` 的 `left-1 ml-px px-3` + `size-5`：
+ * 中心落在窗口左缘 27px（4+1+12+10）。修复原因：之前用 `left-3` 时中心只有
+ * 22px，比下方导航图标的中心 26px（`px-2`8 + `pl-2.5`10 + `size-4`半宽8）
+ * 偏左 4px，视觉上徽标与「新建任务」图标不齐。改成 ZCode 的定位后徽标中心
+ * 27px、hover 的 PanelLeft 中心（`inset-0 m-auto` 相对带 px-3 的按钮居中）
+ * 同为 27px，与导航图标 26px 仅差 ZCode 本身的 1px，整列对齐。
  */
 export function SidebarDragRegion({ onToggleSidebar }: { onToggleSidebar?(): void }) {
   return (
@@ -37,7 +44,7 @@ export function SidebarDragRegion({ onToggleSidebar }: { onToggleSidebar?(): voi
         onClick={onToggleSidebar}
         aria-label={t("vela.sidebar.collapse")}
         title={t("vela.sidebar.collapse")}
-        className="group absolute left-3 top-0 flex h-12 items-center app-no-drag"
+        className="group absolute left-1 top-0 ml-px flex h-12 items-center px-3 app-no-drag"
       >
         <span className="flex size-5 items-center justify-center transition-opacity duration-150 group-hover:opacity-0 group-focus-visible:opacity-0">
           <VelaLogoBadge />

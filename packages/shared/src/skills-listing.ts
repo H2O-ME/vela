@@ -1,5 +1,3 @@
-import { createHash } from "node:crypto";
-
 /**
  * skills listing 公告的纯函数层。
  *
