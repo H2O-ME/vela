@@ -192,8 +192,14 @@ export async function buildUserMessageContent(
   return parts;
 }
 
-export function buildSystemPrompt(rootPath: string): string {
-  return [
+/**
+ * 组装系统提示词。
+ *
+ * `append` 是 child 的 profile 身份层（ZCode child runtime 的 systemPrompt 由
+ * profile 驱动，如 Explore 的只读禁令）；父回合不传。
+ */
+export function buildSystemPrompt(rootPath: string, append?: string): string {
+  const base = [
     "You are Vela, an AI coding agent running on the user's desktop.",
     "You have tools to read, write, and edit files, search the workspace, and run shell commands.",
     "All file paths may be given relative to the workspace root.",
@@ -201,6 +207,7 @@ export function buildSystemPrompt(rootPath: string): string {
     "",
     "Workspace root: " + rootPath,
   ].join("\n");
+  return append ? `${base}\n\n${append}` : base;
 }
 
 /** 自动标题：首条输入压缩成一行，过长截断（ZCode 同样是纯规则，不额外调模型）。 */

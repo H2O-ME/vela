@@ -30,6 +30,12 @@ export { SessionRepository } from "#src/session-repository.js";
 export { ProviderRepository, SecretBox } from "#src/provider-repository.js";
 export { SessionRuntime } from "#src/session-runtime.js";
 export type { SessionRuntimeDeps } from "#src/session-runtime.js";
+export { SubagentService } from "#src/subagent/service.js";
+export type {
+  SubagentRuntimeHost,
+  SubagentServiceDeps,
+} from "#src/subagent/service.js";
+export { resolveAgentProfile } from "#src/subagent/profiles.js";
 export { FileSystemService } from "#src/filesystem-service.js";
 export { GitService } from "#src/git-service.js";
 export { TerminalService } from "#src/terminal-service.js";

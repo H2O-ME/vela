@@ -190,4 +190,20 @@ export const migrations: readonly SqliteMigration[] = [
      */
     statements: [`ALTER TABLE sessions ADD COLUMN deleted_at INTEGER`],
   },
+  {
+    id: "0007_session_subagent_kind",
+    appVersion: "0.1.0",
+    /**
+     * 子代理会话（ZCode `zcodeSessionKindSchema` 的 `subagent_child`）。
+     *
+     * Agent 工具派生的 child 是真实 session（不是 ephemeral），带 session_kind 标记，
+     * 被 `isAuxiliarySessionKind()` 排除出普通任务列表/索引，可只读查看但不占侧栏行。
+     * 旧会话没有标记（NULL），读取时按 `interactive` 处理。
+     * parent_session_id 记录直属父会话（归属/trace 用，不参与项目归属改写）。
+     */
+    statements: [
+      `ALTER TABLE sessions ADD COLUMN session_kind TEXT`,
+      `ALTER TABLE sessions ADD COLUMN parent_session_id TEXT`,
+    ],
+  },
 ];

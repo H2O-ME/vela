@@ -89,6 +89,8 @@ export interface SubagentStopOptions {
 /** 完成通知注入父会话的载荷（Vela 对位 ZCode `formatLocalAgentTaskNotification` 的输入）。 */
 export interface SubagentCompletionNotification {
   taskId: string;
+  /** 通知回投的目标父会话（ZCode 的 runtime 按父实例隔离；Vela runtime 是全局键控，需要显式给出）。 */
+  parentSessionId: string;
   toolUseId: string;
   status: "completed" | "failed" | "killed";
   /** 给模型看的文本（含 `<task-notification>` XML，由 format 构造）。 */

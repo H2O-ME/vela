@@ -19,8 +19,12 @@ import { parseArgs, requireString } from "./input.js";
  * - 工具本身免审批（ZCode needsApproval:false）：子代理内部的工具调用由 child runtime
  *   自己按会话权限裁决，权限请求代理到父会话但保留 child 来源。
  *
- * 与 ZCode 的差异已记入 AGENTS.md：Vela 用 ephemeral 子会话（不建 Session 行、不进侧栏），
- * 不落 output 文件/不接 SendMessage 续接；完成通知走 port 回调注入父会话。
+ * runner 侧（ZCode 对齐后）：子代理是**真实 child session**（`subagent_child`，
+ * auxiliary，不进侧栏列表），由 services 的 SubagentService 走 SessionRuntime
+ * 执行整轮，落 output 文件，完成通知以 `backgroundResult` 轮注入父会话。
+ * `permissionMode`/`parentToolNames` 只是工具层可见的提示值——runner 以
+ * **父会话行的实际值**为准（工具层没有会话仓储）。不接 SendMessage 续接
+ * （AGENTS.md 记偏离）。
  */
 
 /** ZCode `buildAgentProviderDescription` 原文（alwaysBackground=true、无 workflow 路由行）。 */

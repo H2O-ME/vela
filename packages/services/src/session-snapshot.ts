@@ -56,6 +56,25 @@ export function projectInputRouting(isRunning: boolean): InputRouting {
 }
 
 /**
+ * 轮内权限等待累计（ZCode `header.activeMs` 要排除这段）：
+ * 已结束等待取累计值，仍在挂起的按 nowMs 折成时长。
+ * 从 runtime 的轮尾拆出——纯投影，与编排无关。
+ */
+export function projectPermissionWaitMs(
+  active:
+    | { permissionWaitMs: number; permissionWaitStartedAt: number | null }
+    | undefined,
+  now: number,
+): number {
+  if (!active) return 0;
+  const pending =
+    active.permissionWaitStartedAt === null
+      ? 0
+      : Math.max(0, now - active.permissionWaitStartedAt);
+  return active.permissionWaitMs + pending;
+}
+
+/**
  * 按会话取（或创建）已读文件状态。
  *
  * 从 runtime 拆出：这是 map 的 lazy 初始化，与运行时编排无关；

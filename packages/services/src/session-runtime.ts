@@ -24,6 +24,7 @@ import {
   ensureReadState,
   projectControl,
   projectInputRouting,
+  projectPermissionWaitMs,
 } from "./session-snapshot.js";
 import { SessionFramePublisher } from "./session-frame-publisher.js";
 import { SessionInputQueue } from "./session-input-queue.js";
@@ -46,8 +47,16 @@ import { finalizeTurnRow } from "./session-turn-finalize.js";
 import {
   buildToolRegistry,
   createToolTableRefresher,
+  createTurnToolPolicy,
 } from "./session-tool-table.js";
-import type { SessionRuntimeDeps as SessionRuntimeDepsContract } from "./session-runtime-deps.js";
+import {
+  type SessionRuntimeDeps as SessionRuntimeDepsContract,
+  type StartTurnOptions,
+} from "./session-runtime-deps.js";
+import {
+  BACKGROUND_RESULT_ORIGIN,
+  SessionBackgroundNotifications,
+} from "./session-background-notifications.js";
 
 /**
  * 会话运行时：把"Agent 执行"翻译成"可订阅的行增量 + 会话状态"。
@@ -109,6 +118,13 @@ export class SessionRuntime {
   private readonly compactor: SessionCompactor;
   /** 技能清单公告（拆分原因见 session-skills-announcer.ts 文件头）。 */
   private readonly skillsAnnouncer: SessionSkillsAnnouncer;
+  /** 后台任务通知队列（排队/投递规则见 session-background-notifications.ts）。 */
+  private readonly backgroundNotifications = new SessionBackgroundNotifications(
+    (sessionId, text) =>
+      this.launchTurn(sessionId, text, undefined, {
+        origin: BACKGROUND_RESULT_ORIGIN,
+      }),
+  );
 
   constructor(private readonly deps: SessionRuntimeDeps) {
     this.queue = new SessionInputQueue({
@@ -194,6 +210,7 @@ export class SessionRuntime {
     sessionId: string,
     text: string,
     attachments?: readonly ChatAttachmentRef[],
+    turn?: StartTurnOptions,
   ): Promise<void> {
     const prepared = assertCanSend(this.deps, this.activeTurns, sessionId);
     const { session, project, model, providerConfig } = prepared;
@@ -204,7 +221,7 @@ export class SessionRuntime {
     // 1) turn 边界行：ZCode 的 turnHeader 在 userInput 之前，state=running。
     const header = this.frames.appendRow(sessionId, turnId, {
       kind: "turnHeader",
-      origin: "userInput",
+      origin: turn?.origin ?? "userInput",
       state: "running",
       startedAt: nowMs(),
     }) as ConversationRowOf<"turnHeader">;
@@ -306,20 +323,37 @@ export class SessionRuntime {
       // 工具表在本轮按模型请求刷新：MCP tools/list_changed 轮内生效
       // （组装与刷新逻辑在 session-tool-table.ts，不含 IO）。
       const skillPort = this.deps.skills?.port;
-      const toolTable = createToolTableRefresher(this.deps.mcp, skillPort);
+      const toolPolicy = createTurnToolPolicy(
+        session.sessionKind,
+        turn?.allowToolNames,
+      );
+      const toolTable = createToolTableRefresher(
+        this.deps.mcp,
+        skillPort,
+        this.deps.subagentPort,
+        toolPolicy,
+      );
 
       await runTurn({
         sessionId,
         turnId,
         rootPath: project.rootPath,
-        systemPrompt: buildSystemPrompt(project.rootPath),
+        systemPrompt: buildSystemPrompt(
+          project.rootPath,
+          turn?.systemPromptAppend,
+        ),
         history: effectiveHistory,
         userInput: text,
         ...(typeof userContent === "string" ? {} : { userContent }),
         provider,
         tools: toolTable
           ? toolTable.tools
-          : buildToolRegistry(this.deps.mcp, skillPort),
+          : buildToolRegistry(
+              this.deps.mcp,
+              skillPort,
+              this.deps.subagentPort,
+              toolPolicy,
+            ),
         ...(toolTable ? { refreshTools: toolTable.refreshTools } : {}),
         permissions: this.permissionBroker,
         readFileState: this.readStateFor(sessionId),
@@ -370,14 +404,10 @@ export class SessionRuntime {
       this.compactor.recordTurnCompleted(sessionId);
       // 权限等待不属于执行工时（ZCode header.activeMs）：收尾时把仍在挂起的
       // 等待也算进去，避免"等待授权 5 分钟"被显示成"已工作 5 分钟"。
-      const active = this.activeTurns.get(sessionId);
-      const permissionWaitMs =
-        active === undefined
-          ? 0
-          : active.permissionWaitMs +
-            (active.permissionWaitStartedAt === null
-              ? 0
-              : Math.max(0, nowMs() - active.permissionWaitStartedAt));
+      const permissionWaitMs = projectPermissionWaitMs(
+        this.activeTurns.get(sessionId),
+        nowMs(),
+      );
       const fileChangeSummary = fileChangeTracker.summary();
       if (fileChangeSummary) {
         // checkpoint 先落库再写 header：header 一旦带 fileChanges 就代表
@@ -420,7 +450,28 @@ export class SessionRuntime {
       // 队列续跑必须放在所有收尾之后：activeTurns 已清空、phase 已落库，
       // 下一轮 send 的 assertCanSend 看到的是干净的会话状态。
       this.queue.afterTurn(sessionId, outcome);
+      // 后台通知在队列续跑之后投递：用户输入优先于系统通知（ZCode 的
+      // command queue 里 task-notification 是 next 优先级、不抢占用户输入）。
+      this.backgroundNotifications.drainIfIdle(
+        sessionId,
+        this.activeTurns.has(sessionId),
+      );
     }
+  }
+
+  /**
+   * 投递一条后台任务完成通知（ZCode `enqueueBackgroundTaskNotification` 的 Vela 子集）。
+   *
+   * 会话空闲立即开 `backgroundResult` 轮；运行中排队，轮尾投递。
+   * 与 `submit` 的区别：不经输入路由、不进用户队列面板，且文本是
+   * `<task-notification>` XML（模型可见，UI 渲染为后台结果卡）。
+   */
+  enqueueBackgroundResult(sessionId: string, text: string): void {
+    this.backgroundNotifications.enqueue(
+      sessionId,
+      text,
+      this.activeTurns.has(sessionId),
+    );
   }
 
   /** 提交一条用户输入，按权威路由处理（ZCode `inputRouting`）：运行中入队
@@ -448,15 +499,32 @@ export class SessionRuntime {
       return "enqueue";
     }
     assertCanSend(this.deps, this.activeTurns, sessionId);
-    void this.startTurn(sessionId, text, attachments).catch(
+    this.launchTurn(sessionId, text, attachments);
+    return "startNow";
+  }
+
+  /**
+   * fire-and-forget 开轮（含子代理的 child 轮与后台通知轮）。
+   *
+   * 走到这里前置校验已经通过；落行之后的失败由 startTurn 内部收尾，
+   * 这里只兜拿不到行之前的意外（如会话在两步之间被删），日志是唯一出口。
+   */
+  launchTurn(
+    sessionId: string,
+    text: string,
+    attachments?: readonly ChatAttachmentRef[],
+    turn?: StartTurnOptions,
+    onFailure?: () => void,
+  ): void {
+    void this.startTurn(sessionId, text, attachments, turn).catch(
       (error: unknown) => {
         this.logger.error("turn failed", {
           sessionId,
           message: error instanceof Error ? error.message : String(error),
         });
+        onFailure?.();
       },
     );
-    return "startNow";
   }
 
   compactNow(sessionId: string): Promise<{ compacted: boolean }> {
@@ -511,6 +579,8 @@ export class SessionRuntime {
     this.queue.forget(sessionId);
     this.frames.forget(sessionId);
     this.permissionBroker.forgetSession(sessionId);
+    // 被删会话的挂起后台通知一并丢弃：向不存在的会话开轮只会撞 session.not-found。
+    this.backgroundNotifications.forget(sessionId);
   }
 
   /** 回应用户裁决（会话校验与"始终允许"规则的处理在协调器里）。 */
@@ -523,6 +593,7 @@ export class SessionRuntime {
   dispose(): void {
     for (const [, active] of this.activeTurns) active.abort.abort();
     this.activeTurns.clear();
+    this.backgroundNotifications.clear();
     this.frames.dispose();
     this.readFileStates.clear();
     this.todosBySession.clear();
@@ -547,14 +618,8 @@ export class SessionRuntime {
     attachments?: readonly ChatAttachmentRef[],
   ): void {
     if (this.activeTurns.has(sessionId) || !this.hasSession(sessionId)) return;
-    void this.startTurn(sessionId, text, attachments).catch(
-      (error: unknown) => {
-        this.logger.error("queued turn failed", {
-          sessionId,
-          message: error instanceof Error ? error.message : String(error),
-        });
-        this.queue.restore(sessionId, text, attachments);
-      },
+    this.launchTurn(sessionId, text, attachments, undefined, () =>
+      this.queue.restore(sessionId, text, attachments),
     );
   }
 

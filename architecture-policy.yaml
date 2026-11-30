@@ -117,5 +117,23 @@ modules:
       ui: [renderer]
     owner: platform
 
-# 例外：写明理由与到期日（ISO 日期）。过期后检查器会报 expired-exception。
-exceptions: []
+# 例外（照 ZCode `exceptions`：id / rule / paths / reason 必填，expires 可选）。
+# 只抑制指定 rule 对指定路径的报告，同文件其它违规照常报；
+# 带 expires 的条目到期后自动失效并把到期日写进报错——豁免必须有终点，
+# 到期时要么续期（写明为什么仍然成立），要么按关注点继续拆分。
+exceptions:
+  - id: model-retry-classification
+    rule: max-file-lines
+    paths: [packages/provider/src/retry.ts]
+    expires: "2026-12-31"
+    reason: 模型失败分类与重试策略是对 ZCode adapters/src/model 下四个文件（retry-policy / runner-retry / failure-classifier / failure-inspection）的合并移植，错误码闭集、分类链、退避曲线、Retry-After 解析与 output-token continuation 判据之间共享同一份码表；拆开会让"码 → 是否重试 → 退避多久"的对应关系跨文件核对。到期前评估按"分类链 / 退避预算"两半拆分。
+  - id: session-runtime-turn-orchestration
+    rule: max-file-lines
+    paths: [packages/services/src/session-runtime.ts]
+    expires: "2026-12-31"
+    reason: 轮次编排主线（startTurn 的完整时序：边界行 → 登记 running → 历史水合 → 工具表 → runTurn → 轮尾收口）要求顺序可读；后台通知队列、工具策略、权限协调、快照投影、轮尾 finalize 已按关注点拆出独立文件，把主线本身再切开只会把时序变成跨文件跳转，更不利于审查。到期前重估是否值得继续拆。
+  - id: diagram-preview-viewport-dialog
+    rule: max-file-lines
+    paths: [packages/ui/src/components/DiagramPreviewDialog.tsx]
+    expires: "2026-12-31"
+    reason: Mermaid 全屏预览的移植件（ZCode diagram-preview-dialog.tsx 单文件同形态）：缩放/平移/捏合/百分比菜单的交互状态彼此耦合在同一视口坐标变换里，拆分会把共享状态跨文件传递。视口换算纯函数已在 lib/diagramViewport.ts 且带测试；余下是组件壳。到期前评估是否把菜单与手势层再拆出。

@@ -1,4 +1,10 @@
-import type { McpPort, ModelSelection, SkillPort } from "@vela/shared";
+import type {
+  McpPort,
+  ModelSelection,
+  SkillPort,
+  SubagentPort,
+  TurnHeaderOrigin,
+} from "@vela/shared";
 import type { MicrocompactPolicyConfig, ModelProvider } from "@vela/agent-core";
 import type { SessionRepository } from "./session-repository.js";
 import type { ProjectRepository } from "./project-repository.js";
@@ -42,10 +48,31 @@ export interface SessionRuntimeDeps {
     announcerFactory?: SkillsListingAnnouncerFactory;
   };
   /**
+   * 子代理端口（可选，照 ZCode `subagent.enabled` 门控）：存在才向模型暴露
+   * `Agent`/`Task`。runner（SubagentService）由装配层构造并绑定本 runtime。
+   */
+  subagentPort?: SubagentPort;
+  /**
    * 附件内容读取（图片 → base64、文本 → 字符串）。Host 注入 AttachmentStore；
    * 缺省时附件只保留在行里、不进模型输入（历史仍可读）。
    */
   attachmentReader?: AttachmentContentReader;
   /** 轮内 microcompact 策略；enabled !== true 即关闭（ZCode config.microcompact 同职责）。 */
   microcompactPolicy?: MicrocompactPolicyConfig;
+}
+
+/**
+ * `startTurn` 的扩展选项（子代理与后台通知专用；普通回合全部缺席）。
+ *
+ * - `origin`：turnHeader 来源。子代理完成通知以 `backgroundResult` 开轮
+ *   （ZCode `persistBackgroundTaskNotificationBatch` 的 synthetic user 同语义），
+ *   UI 据此渲染后台卡而不是用户气泡。
+ * - `systemPromptAppend`：profile 系统提示词（ZCode child runtime 的 profile prompt）。
+ * - `allowToolNames`：profile 显式工具名单（ZCode `AgentProfile.tools`；
+ *   缺席 = `["*"]` 不限制）。派发工具对 auxiliary 会话另行强制剔除。
+ */
+export interface StartTurnOptions {
+  origin?: TurnHeaderOrigin;
+  systemPromptAppend?: string;
+  allowToolNames?: readonly string[];
 }

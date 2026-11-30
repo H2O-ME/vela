@@ -44,6 +44,7 @@ import { SessionService } from "#src/session/service.js";
 import { ISkillsService } from "#src/skills/contract.js";
 import { createSkillsService } from "#src/skills/service.js";
 import { createRuntimeSkillsAnnouncer } from "#src/skills/announcement.js";
+import { SubagentService } from "#src/subagent/service.js";
 import { ITerminalService } from "#src/terminal/contract.js";
 import { TerminalServiceImpl } from "#src/terminal/service.js";
 import { ServiceCollection } from "#src/collection.js";
@@ -343,6 +344,14 @@ export async function createHost(
     },
   });
 
+  // 子代理 runner：与 SkillPort 同构的端口注入（ZCode `subagent.enabled` 门控，
+  // 没有 runner 就不暴露 Agent/Task）。runner 需要 runtime 跑 child 整轮，
+  // runtime 又需要 runner 的工具端口——构造环照 ZCode 的 runtime 工厂互引，
+  // 用"先构造 runner、runtime 就绪后 bindRuntime"打破。
+  const subagentService = new SubagentService({
+    sessions: sessionsRepo,
+    agentsDir: paths.agentsDir,
+  });
   const runtime = new SessionRuntime({
     sessions: sessionsRepo,
     projects: projectsRepo,
@@ -358,6 +367,13 @@ export async function createHost(
       port: skills.skillPort,
       announcerFactory: skillsListingAnnouncer,
     },
+    subagentPort: subagentService,
+  });
+  subagentService.bindRuntime(runtime);
+  // 完成通知注入父会话（ZCode `enqueueParentTaskNotification` → runtime command
+  // queue 的 `task-notification` 命令；Vela 对应 `enqueueBackgroundResult`）。
+  subagentService.onCompletion((notification) => {
+    runtime.enqueueBackgroundResult(notification.parentSessionId, notification.text);
   });
 
   const collection = new ServiceCollection()
@@ -471,6 +487,8 @@ export async function createHost(
     collection,
     attachTransport,
     dispose: () => {
+      // 先收子代理（ZCode 正常关闭统一停止后台 Agent），再停 runtime 轮次。
+      void subagentService.close();
       runtime.dispose();
       terminal.disposeAll();
       void mcp.close();

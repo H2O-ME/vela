@@ -156,6 +156,30 @@ export function emptySessionUsage(): SessionUsageState {
 }
 
 /**
+ * 会话类型（照 ZCode `zcodeSessionKindSchema`；Vela 只用 interactive 与 subagent_child）。
+ *
+ * 必须先于 sessionSchema 声明：`.default()` 在模块求值时就读取它，
+ * 放在后面会命中 TDZ（TS2448）。
+ */
+export const sessionKindSchema = z.enum([
+  "interactive",
+  "subagent_child",
+  "workflow_child",
+]);
+export type SessionKind = z.infer<typeof sessionKindSchema>;
+
+/**
+ * auxiliary 会话判定（照 ZCode `isAuxiliarySessionKind` / `isReadonlyAgentSessionKind`）。
+ * 子代理/工作流子会话对用户只读，且排除出普通任务列表与未读统计。
+ */
+export function isAuxiliarySessionKind(kind: string | undefined): boolean {
+  return kind === "subagent_child" || kind === "workflow_child";
+}
+export function isReadonlyAgentSessionKind(kind: string | undefined): boolean {
+  return isAuxiliarySessionKind(kind);
+}
+
+/**
  * 持久化与列表用的会话 DTO。
  *
  * 字段选择照 ZCode `sessionSummarySchema`：列表只需要 `phase` / `sessionEnded` /
@@ -181,6 +205,10 @@ export const sessionSchema = z
      * 不应刷新已有标记（ZCode `baseTaskMeta?.unreadAt ?? Date.now()`）。
      */
     unreadAt: timestampSchema.nullable(),
+    /** 会话类型（ZCode `zcodeSessionKindSchema`）；旧数据缺省 `interactive`。 */
+    sessionKind: sessionKindSchema.default("interactive"),
+    /** 直属父会话 id（subagent_child / workflow_child 用；普通会话为 null）。 */
+    parentSessionId: idSchema.nullable().default(null),
     createdAt: timestampSchema,
     updatedAt: timestampSchema,
   })

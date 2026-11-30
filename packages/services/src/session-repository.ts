@@ -3,6 +3,7 @@ import type { VelaDb } from "@vela/db";
 import {
   createId,
   displayConversationRowSchema,
+  isAuxiliarySessionKind,
   isSessionEnded,
   nowMs,
   type ConversationRow,
@@ -10,6 +11,7 @@ import {
   type Session,
   type SessionChange,
   type SessionCreateInput,
+  type SessionKind,
   type SessionErrorInfo,
   type SessionMetaState,
   type SessionPermissionMode,
@@ -64,13 +66,28 @@ export class SessionRepository {
   readonly onDidChange: Event<SessionChange> = (listener) =>
     this.changes.event(listener);
 
+  /**
+   * 列表变更广播。
+   *
+   * auxiliary 会话（子代理/工作流子会话，ZCode `isAuxiliarySessionKind`）
+   * **不发 upsert**：侧栏列表由这个事件驱动 upsert，一旦发出就会在父会话之外
+   * 多出可见行。子会话仍可按 id 直接订阅帧流只读查看，与 ZCode 一致——
+   * 它们在任务列表/索引里不存在。
+   */
   private emitUpserted(sessionId: string): void {
     const session = this.findById(sessionId);
-    if (session) this.changes.fire({ kind: "upserted", session });
+    if (!session) return;
+    if (isAuxiliarySessionKind(session.sessionKind)) return;
+    this.changes.fire({ kind: "upserted", session });
   }
 
   list(query: { projectId?: string; includeArchived?: boolean }): Session[] {
-    const clauses: string[] = ["deleted_at IS NULL"];
+    const clauses: string[] = [
+      "deleted_at IS NULL",
+      // 兜底过滤（主防线是 emitUpserted 不发事件）：旧行 session_kind 为 NULL，
+      // COALESCE 后按 interactive 处理，照 ZCode 把 auxiliary 排除出任务列表。
+      "COALESCE(session_kind, 'interactive') NOT IN ('subagent_child', 'workflow_child')",
+    ];
     const params: unknown[] = [];
 
     if (query.projectId) {
@@ -100,7 +117,21 @@ export class SessionRepository {
     return row ? toSession(row) : null;
   }
 
-  create(input: SessionCreateInput): Session {
+  /**
+   * 创建会话。
+   *
+   * `sessionKind` / `parentSessionId` 只允许 Host 内部调用方（子代理 runner）
+   * 传入：`ISessionService.create` 走的是封闭的 `SessionCreateInput`（strict），
+   * RPC 面不可能伪造出 auxiliary 会话。照 ZCode——child session 由
+   * subagent lifecycle 自己铸造，不经过用户入口。
+   */
+  create(
+    input: SessionCreateInput & {
+      sessionKind?: SessionKind;
+      parentSessionId?: string;
+      permissionMode?: SessionPermissionMode;
+    },
+  ): Session {
     const project = readRow<{ id: string }>(
       this.sqlite,
       "SELECT id FROM projects WHERE id = ? AND deleted_at IS NULL",
@@ -120,16 +151,20 @@ export class SessionRepository {
       phase: "draft",
       sessionEnded: false,
       model: input.model ?? null,
-      permissionMode: "build",
+      // 子会话继承父的权限模式（ZCode child 默认继承而非强制 yolo）；
+      // 普通会话保持 build。
+      permissionMode: input.permissionMode ?? "build",
       archived: false,
       unreadAt: null,
+      sessionKind: input.sessionKind ?? "interactive",
+      parentSessionId: input.parentSessionId ?? null,
       createdAt: now,
       updatedAt: now,
     };
 
     this.sqlite
       .prepare(
-        "INSERT INTO sessions (id, project_id, title, title_locked, title_source, status, provider_id, model_id, archived, seq, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+        "INSERT INTO sessions (id, project_id, title, title_locked, title_source, status, provider_id, model_id, archived, seq, created_at, updated_at, session_kind, parent_session_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
       )
       .run(
         session.id,
@@ -144,6 +179,8 @@ export class SessionRepository {
         0,
         session.createdAt,
         session.updatedAt,
+        session.sessionKind,
+        session.parentSessionId,
       );
 
     this.emitUpserted(session.id);
@@ -524,9 +561,18 @@ interface SessionDbRow {
   archived: number;
   unread_at: number | null;
   deleted_at: number | null;
+  session_kind: string | null;
+  parent_session_id: string | null;
   seq: number;
   created_at: number;
   updated_at: number;
+}
+
+/** 库里的 session_kind 只写封闭枚举；脏值按 interactive 处理（旧行 NULL 同语义）。 */
+function toSessionKind(value: string | null): SessionKind {
+  return value === "subagent_child" || value === "workflow_child"
+    ? value
+    : "interactive";
 }
 
 function toSession(row: SessionDbRow): Session {
@@ -545,6 +591,8 @@ function toSession(row: SessionDbRow): Session {
     permissionMode: row.permission_mode as SessionPermissionMode,
     archived: row.archived === 1,
     unreadAt: row.unread_at,
+    sessionKind: toSessionKind(row.session_kind),
+    parentSessionId: row.parent_session_id,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };

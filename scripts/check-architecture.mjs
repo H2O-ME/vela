@@ -50,7 +50,8 @@ const SKIP_DIRS = new Set(["node_modules", "dist", "out", "release", "coverage",
  * 解析 architecture-policy.yaml 的最小子集。
  *
  * 只支持本项目实际用到的写法：顶层 global 标量、modules 列表、
- * 每项的 roots / requires / publicEntrypoints 数组与 layers 映射。
+ * 每项的 roots / requires / publicEntrypoints 数组与 layers 映射、
+ * exceptions 列表（按 ZCode `isException` 语义做规则级豁免）。
  * 遇到不认识的形状直接抛错——静默跳过会让策略写错却以为检查通过。
  */
 function parsePolicy(text) {
@@ -123,14 +124,116 @@ function parsePolicy(text) {
     }
 
     if (block === "exceptions") {
-      // 当前为空；出现内容时提醒维护者补解析逻辑，而不是当作已通过。
-      if (trimmed.startsWith("- ")) {
-        throw new Error("exceptions 非空但解析器尚未实现，请先补实现再登记例外");
+      // 列表项起始：`- id: xxx`（与 modules 同样的判定：`- ` 后跟 `key:`，
+      // 因为 paths 的数组续行也是 `- `）。
+      const isNewItem = trimmed.startsWith("- ") && /^-\s+[A-Za-z]+:/.test(trimmed);
+      if (isNewItem) {
+        current = {
+          id: null,
+          rule: null,
+          paths: [],
+          reason: null,
+          expires: null,
+        };
+        policy.exceptions.push(current);
+        nestedKey = null;
+        const item = trimmed.slice(2).trim();
+        if (item) applyExceptionField(current, item, (next) => (nestedKey = next));
+        continue;
       }
+      if (!current) throw new Error("exceptions 下的字段前缺少列表项");
+      if (applyExceptionField(current, trimmed, (next) => (nestedKey = next), nestedKey))
+        continue;
+      if (trimmed.startsWith("- ") && nestedKey === "paths") {
+        current.paths.push(unquote(trimmed.slice(2).trim()));
+        continue;
+      }
+      throw new Error(`exceptions 下无法解析: ${trimmed}`);
+    }
+  }
+
+  // 例外必须四要素齐全（ZCode 同款要求）：`reason` 是评审抓手，
+  // 空 reason 的豁免等于给规则开了个无人认领的洞。
+  for (const exception of policy.exceptions) {
+    if (
+      !exception.id ||
+      !exception.rule ||
+      !exception.reason ||
+      exception.paths.length === 0
+    ) {
+      throw new Error(
+        "exceptions 每项必须包含 id、rule、reason 与非空 paths",
+      );
+    }
+    if (exception.expires && !/^\d{4}-\d{2}-\d{2}$/.test(exception.expires)) {
+      throw new Error(
+        `例外 ${exception.id} 的 expires 必须是 ISO 日期（YYYY-MM-DD）`,
+      );
     }
   }
 
   return policy;
+}
+
+/**
+ * 例外条目的字段解析（照 ZCode `policy.mjs` 的 exceptions 形状：
+ * id / rule / paths / reason）。paths 支持内联数组与缩进续行两种写法。
+ */
+function applyExceptionField(exception, text, rememberNested, nestedKey) {
+  if (text.startsWith("- ") && nestedKey === "paths") {
+    exception.paths.push(unquote(text.slice(2).trim()));
+    return true;
+  }
+  const match = /^([A-Za-z]+):\s*(.*)$/.exec(text);
+  if (!match) return false;
+  const [, key, restRaw] = match;
+  const rest = restRaw.trim();
+  if (key === "id") exception.id = unquote(rest);
+  else if (key === "rule") exception.rule = unquote(rest);
+  else if (key === "reason") exception.reason = unquote(rest);
+  else if (key === "expires") exception.expires = unquote(rest) || null;
+  else if (key === "paths") {
+    exception.paths = parseInlineList(rest);
+    // 空值时后续是缩进的 `- xxx` 续行；`[]` 表示明确为空（校验会拒绝）。
+    rememberNested(rest === "" ? "paths" : null);
+  } else {
+    throw new Error(`例外 ${exception.id ?? "(未命名)"} 的未知字段: ${key}`);
+  }
+  return true;
+}
+
+/**
+ * 命中查询（ZCode `isException` 语义逐字）：按仓库相对 posix 路径精确匹配，
+ * 模式以 `**` 结尾时视为目录前缀。只命中 `rule` 指定的那一条规则——
+ * 同一文件的其他违规照常报。
+ */
+function findException(policy, rule, relativeFile) {
+  return policy.exceptions.find(
+    (exception) =>
+      exception.rule === rule &&
+      exception.paths.some(
+        (pattern) =>
+          relativeFile === pattern ||
+          relativeFile.startsWith(pattern.replace(/\*\*$/, "")),
+      ),
+  );
+}
+
+/**
+ * 豁免是否生效：命中条目且未过期。
+ * `expires` 是 ISO 日期（按字典序比较即时间序，同日仍有效）；
+ * 过期后不再抑制违规——豁免必须有到期日，不能变成永久沉默。
+ */
+function isException(policy, rule, relativeFile) {
+  const exception = findException(policy, rule, relativeFile);
+  if (!exception) return false;
+  return !isExpired(exception, new Date());
+}
+
+function isExpired(exception, now) {
+  return Boolean(
+    exception.expires && exception.expires < now.toISOString().slice(0, 10),
+  );
 }
 
 function applyModuleField(module, text, rememberNested, nestedKey) {
@@ -371,12 +474,22 @@ function check() {
     const relativeFile = toPosix(relative(ROOT, file));
 
     if (policy.global.maxFileLines && lineCount > policy.global.maxFileLines) {
-      violations.push({
-        rule: "max-file-lines",
-        file: relativeFile,
-        detail: String(lineCount),
-        message: `${lineCount} 行，超过上限 ${policy.global.maxFileLines}`,
-      });
+      // 豁免命中且未过期才抑制；过期条目把到期日写进报错，
+      // 维护者看到的就是"该续期还是该拆文件"的直接决策依据。
+      const exception = findException(policy, "max-file-lines", relativeFile);
+      const expired = exception !== undefined && isExpired(exception, new Date());
+      if (!exception || expired) {
+        violations.push({
+          rule: "max-file-lines",
+          file: relativeFile,
+          detail: String(lineCount),
+          message: `${lineCount} 行，超过上限 ${policy.global.maxFileLines}${
+            expired
+              ? `（例外 ${exception.id} 已于 ${exception.expires} 到期）`
+              : ""
+          }`,
+        });
+      }
     }
 
     const importerLayer = layerOf(file, module);
