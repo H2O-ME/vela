@@ -9,6 +9,7 @@ import type { ITerminalService } from "#src/terminal/contract.js";
 import type { IAppService } from "#src/app/contract.js";
 import type { IMcpService } from "#src/mcp/service.js";
 import type { ISkillsService } from "#src/skills/contract.js";
+import type { ISubagentsService } from "#src/subagent/contract.js";
 
 /**
  * UI 层消费的统一服务接口。
@@ -32,4 +33,5 @@ export interface IServiceAccessor {
   readonly appService: IAppService;
   readonly mcpService: IMcpService;
   readonly skillsService: ISkillsService;
+  readonly subagentsService: ISubagentsService;
 }

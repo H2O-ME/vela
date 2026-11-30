@@ -2,6 +2,11 @@ import { openDatabase } from "@vela/db";
 import { createProvider, providerPresets } from "@vela/provider";
 import { ChannelServer, RpcPeer, type Transport } from "@vela/rpc";
 import {
+  agentCreateParamsSchema,
+  agentDeleteParamsSchema,
+  agentsListResultSchema,
+  agentSummarySchema,
+  agentUpdateParamsSchema,
   chatAttachmentRefSchema,
   displayConversationRowSchema,
   mcpServerConfigSchema,
@@ -22,6 +27,7 @@ import {
 } from "@vela/shared";
 import { z } from "zod";
 import { homedir } from "node:os";
+import { join } from "node:path";
 import { IAgentService } from "#src/agent/contract.js";
 import { AgentService } from "#src/agent/agent.js";
 import { IAppService } from "#src/app/contract.js";
@@ -46,6 +52,8 @@ import { createSkillsService } from "#src/skills/service.js";
 import { createRuntimeSkillsAnnouncer } from "#src/skills/announcement.js";
 import { createRuntimeAgentListingAnnouncer } from "#src/subagent/listing.js";
 import { listAgentProfiles } from "#src/subagent/profiles.js";
+import { ISubagentsService } from "#src/subagent/contract.js";
+import { createSubagentWiring } from "#src/subagent/wiring.js";
 import { SubagentService } from "#src/subagent/service.js";
 import { ITerminalService } from "#src/terminal/contract.js";
 import { TerminalServiceImpl } from "#src/terminal/service.js";
@@ -239,6 +247,11 @@ const schemas = {
   skillsSetEnabled: z
     .object({ workspacePath: id, skillId: id, enabled: z.boolean() })
     .strict(),
+
+  subagentsList: z.object({ workspacePath: z.string() }).strict(),
+  subagentsSetEnabled: z
+    .object({ agentId: id, enabled: z.boolean() })
+    .strict(),
 } as const;
 
 export const hostSchemas = { okResult } as const;
@@ -322,8 +335,9 @@ export async function createHost(
 
   // 技能服务与 `SkillPort` 一起构造（端口依赖服务的发现逻辑，
   // 分开构造会让设置页与 Skill 工具看到不同技能集）。
+  const userHomeDirectory = options.homeDirectory ?? homedir();
   const skills = createSkillsService({
-    homeDirectory: options.homeDirectory ?? homedir(),
+    homeDirectory: userHomeDirectory,
     stateFilePath: paths.skillsStateFile,
   });
 
@@ -350,12 +364,23 @@ export async function createHost(
   // 没有 runner 就不暴露 Agent/Task）。runner 需要 runtime 跑 child 整轮，
   // runtime 又需要 runner 的工具端口——构造环照 ZCode 的 runtime 工厂互引，
   // 用"先构造 runner、runtime 就绪后 bindRuntime"打破。
+  // 目录与 profile 来源的装配细节见 `subagent/wiring.ts`。
+  const subagentWiring = createSubagentWiring({
+    homeDirectory: userHomeDirectory,
+  });
+  const subagentsService = subagentWiring.service;
   const subagentService = new SubagentService({
     sessions: sessionsRepo,
-    agentsDir: paths.agentsDir,
+    agentsDir: paths.agentsOutputDir,
+    listProfiles: subagentWiring.listRuntimeProfiles,
   });
-  // Agent 类型清单公告（ZCode subagent/listing.ts 的装配侧）：
-  // profile 清单是内建常量，公告本身是每轮一次的纯比对。
+  // Agent 类型清单公告（ZCode subagent/listing.ts 的装配侧）。
+  //
+  // 清单是**内建常量**，与 ZCode 的差异已记入 AGENTS.md：ZCode 的公告来自
+  // 运行期 `AgentDefinitionsSnapshot.activeAgents`（含用户/插件 profile），
+  // 而公告发生在每轮请求收集阶段的**同步**路径上；Vela 的 profile 在磁盘上，
+  // 同步读盘会阻塞开轮。用户自定义 profile 仍可被 `subagent_type` 选中
+  // （runner 走异步 list），只是不会出现在这条"可用类型"公告里。
   const agentListingAnnouncer = createRuntimeAgentListingAnnouncer({
     subagentEnabled: true,
     listProfiles: listAgentProfiles,
@@ -390,6 +415,22 @@ export async function createHost(
     .register(ISkillsService, skills.service, {
       list: { params: schemas.skillsList, result: skillsListResultSchema },
       setEnabled: { params: schemas.skillsSetEnabled, result: okResult },
+    })
+    .register(ISubagentsService, subagentsService, {
+      list: { params: schemas.subagentsList, result: agentsListResultSchema },
+      setEnabled: {
+        params: schemas.subagentsSetEnabled,
+        result: okResult,
+      },
+      createAgent: {
+        params: agentCreateParamsSchema,
+        result: z.object({ agent: agentSummarySchema }).strict(),
+      },
+      updateAgent: {
+        params: agentUpdateParamsSchema,
+        result: z.object({ agent: agentSummarySchema }).strict(),
+      },
+      deleteAgent: { params: agentDeleteParamsSchema, result: okResult },
     })
     .register(IProjectService, new ProjectService(projectsRepo), {
       list: { result: z.array(projectSchema) },
@@ -484,6 +525,7 @@ export async function createHost(
     appService: collection.get(IAppService),
     mcpService: collection.get(IMcpService),
     skillsService: collection.get(ISkillsService),
+    subagentsService: collection.get(ISubagentsService),
   };
 
   // 频道集合与 accessor 必须一一对应：漏接一个服务会在启动时就暴露，

@@ -10,6 +10,7 @@ import {
   IProviderService,
   ISessionService,
   ISkillsService,
+  ISubagentsService,
   ITerminalService,
   type IServiceAccessor,
 } from "@vela/services";
@@ -35,6 +36,7 @@ export class ServiceAccess implements IServiceAccessor, IDisposable {
   readonly appService: IAppService;
   readonly mcpService: IMcpService;
   readonly skillsService: ISkillsService;
+  readonly subagentsService: ISubagentsService;
 
   constructor(channelClient: ChannelClient) {
     this.projectService = ProxyChannel.toService<IProjectService>(
@@ -69,6 +71,9 @@ export class ServiceAccess implements IServiceAccessor, IDisposable {
     );
     this.skillsService = ProxyChannel.toService<ISkillsService>(
       channelClient.getChannel(ISkillsService.channelName),
+    );
+    this.subagentsService = ProxyChannel.toService<ISubagentsService>(
+      channelClient.getChannel(ISubagentsService.channelName),
     );
   }
 

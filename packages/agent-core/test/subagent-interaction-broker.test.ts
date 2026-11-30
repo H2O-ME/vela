@@ -79,40 +79,44 @@ test("child 请求被改写为父会话并标注 origin", async () => {
 
 test("已带 origin 的请求保留最内层归属，但 sessionId 仍被外层改写", async () => {
   const root = capturingBroker();
-  const innerOrigin = {
-    kind: "subagent" as const,
-    agentId: "agent_inner",
-    agentType: "explore",
-    childSessionId: "ses_grandchild",
-    parentSessionId: "ses_child",
-  };
-  // 内层（更靠近子代理）包装：改写到中间会话。
-  const inner = createSubagentInteractionBroker(root, {
-    agentId: "agent_inner",
+  // 包装链的执行顺序与 ZCode 一致：**离发起方最近的先执行**（它设定 origin、
+  // 把 sessionId 改写成自己的父会话），离客户端最近的最后执行（它再改写
+  // sessionId，但保留已有 origin）。因此 grandchild 的 wrapper 包着
+  // child 的 wrapper，最外层才是根 broker。
+  const childWrapper = createSubagentInteractionBroker(root, {
+    agentId: "agent_child",
+    agentType: "general-purpose",
+    childSessionId: "ses_child",
+    description: "中间层",
+    parentSessionId: "ses_parent",
+  });
+  const grandchildWrapper = createSubagentInteractionBroker(childWrapper, {
+    agentId: "agent_grandchild",
     agentType: "explore",
     childSessionId: "ses_grandchild",
     description: "内层",
     parentSessionId: "ses_child",
   });
-  // 外层（更靠近客户端）包装：必须把 sessionId 改写到根会话。
-  const outer = createSubagentInteractionBroker(inner, {
-    agentId: "agent_outer",
-    agentType: "general-purpose",
-    childSessionId: "ses_child",
-    description: "外层",
-    parentSessionId: "ses_parent",
-  });
 
-  await outer.request(
+  await grandchildWrapper.request(
     { ...childRequest, sessionId: "ses_grandchild" },
     new AbortController().signal,
   );
 
   const seen = root.seen[0];
   assert.ok(seen);
+  // sessionId：两层都改写，最后一次（离客户端最近）胜出 → 根会话。
   assert.equal(seen.sessionId, "ses_parent");
-  // 归属不被中间层覆盖：仍是真正发起请求的子代理。
-  assert.deepEqual(seen.origin, innerOrigin);
+  // origin：归属是真正发起请求的那个子代理，不被中间层覆盖。
+  assert.deepEqual(seen.origin, {
+    kind: "subagent",
+    agentId: "agent_grandchild",
+    agentType: "explore",
+    childSessionId: "ses_grandchild",
+    childTurnId: "turn-child",
+    description: "内层",
+    parentSessionId: "ses_child",
+  });
 });
 
 test("没有 childTurnId 时 origin 不带该字段", async () => {

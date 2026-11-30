@@ -6,6 +6,7 @@ import {
   readFileSync,
   writeFileSync,
 } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 /**
@@ -17,8 +18,14 @@ import { join } from "node:path";
  *   mcp.json       MCP 服务器配置（mcpServers 形状，可手工编辑）
  *   skills-state.json  技能的显式关闭记录（开启是默认值，不落盘）
  *   attachments/   composer 附件的文件本体（行里只存引用元数据）
- *   agents/        子代理输出（<parentSessionId>/<agentId>/metadata.json + output.txt，
- *                  ZCode agent outputRootDir 同职责）
+ *   agents/        子代理输出（<parentSessionId>/<agentId>/metadata.json + output.txt）
+ *
+ * 子智能体的**用户 profile** 与输出目录不在这里：
+ * - profile 照 ZCode `resolveUserSubagentRoot` 落在 `~/.zcode/agents`，
+ *   与 ZCode 共用同一批自定义 agent（见 host.ts 的 userAgentsDir）；
+ * - 启停状态照 ZCode `resolveSubagentStateFile` 落在 `~/.zcode/v2/agents-state.json`；
+ * - 输出目录照 ZCode `resolveAgentOutputRootDir` 落在系统临时目录
+ *   （`<tmpdir>/vela-agents`），是运行期产物，不该混进用户数据目录。
  *
  * 材料与密文分离存放是刻意设计：备份或同步数据库文件时不会连带泄漏密钥。
  * 它不是"用户密钥"，因此不做密码学派生，只要求足够熵。
@@ -31,7 +38,8 @@ export interface AppPaths {
   mcpFile: string;
   skillsStateFile: string;
   attachmentsDir: string;
-  agentsDir: string;
+  /** 子代理输出根（ZCode `outputRootDir`：系统临时目录）。 */
+  agentsOutputDir: string;
 }
 
 export function resolveAppPaths(userDataDir: string): AppPaths {
@@ -46,7 +54,8 @@ export function resolveAppPaths(userDataDir: string): AppPaths {
     // 文件不含别的字段也不会退化成"整份覆盖"。
     skillsStateFile: join(userDataDir, "skills-state.json"),
     attachmentsDir: join(userDataDir, "attachments"),
-    agentsDir: join(userDataDir, "agents"),
+    // 照 ZCode `resolveAgentOutputRootDir`：输出是运行期产物，放系统临时目录。
+    agentsOutputDir: join(tmpdir(), "vela-agents"),
   };
 }
 

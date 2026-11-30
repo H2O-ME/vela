@@ -35,3 +35,4 @@ export { ITerminalService } from "#src/terminal/contract.js";
 export { IAppService } from "#src/app/contract.js";
 export { IMcpService } from "#src/mcp/service.js";
 export { ISkillsService } from "#src/skills/contract.js";
+export { ISubagentsService } from "#src/subagent/contract.js";

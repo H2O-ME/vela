@@ -1,0 +1,302 @@
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { basename, join } from "node:path";
+import {
+  AGENT_TYPE,
+  assertNotBuiltInName,
+  parseSubagentMarkdown,
+  serializeSubagentMarkdown,
+  validateUserAgentConfig,
+  type AgentCreateParams,
+  type AgentDeleteParams,
+  type AgentDiagnostic,
+  type AgentSummary,
+  type AgentUpdateParams,
+  type AgentsCapability,
+  type AgentsListResult,
+  type SubAgentConfig,
+} from "@vela/shared";
+import { createServiceLogger } from "../service-logger.js";
+import type { ISubagentsService } from "./contract.js";
+import { listAgentProfiles } from "./profiles.js";
+import {
+  applyAgentRuntimePrecedence,
+  attachAgentEnabledState,
+  builtInAgentId,
+  discoverAgentsUnderRoot,
+  readAgentsState,
+  writeAgentsState,
+  type AgentStorageOptions,
+} from "./storage.js";
+
+/**
+ * 子智能体设置服务（ZCode `createSubagentsService` 的 Vela 子集）。
+ *
+ * 对齐的部分：
+ * - 三个作用域：内置（常量）、用户（`<userData>/agents`）、项目（`<root>/.zcode/agents`）；
+ * - `list` 返回运行期清单（同名后者覆盖）+ 用户可编辑条目 + 能力位 + 诊断；
+ * - `setEnabled` 写 `agents-state.json`（照 ZCode：只记禁用，启用即删键）；
+ * - `createAgent` / `updateAgent` / `deleteAgent` 写 Markdown 文件，
+ *   写前先解析一遍再落盘（序列化回归不能把坏 profile 写出去）；
+ * - 重命名时把旧的禁用记录迁到新 id（ZCode `migrateDisabledAgentId`）。
+ *
+ * 偏离（ZCode 有、Vela 不做）：
+ * - 无插件作用域、无内置模型覆盖、无 `getPrimaryUserAgentsDirectory`
+ *   （没有"在文件管理器中打开"入口需要它）；
+ * - `list` 不接收 `provider` / `mode`：Vela 只有一个 provider，
+ *   设置页也只有一种视图（没有"仅用户作用域"的远端同步场景）。
+ */
+
+const logger = createServiceLogger("vela-subagents");
+
+const BUILT_IN_DESCRIPTIONS: Record<string, string> = {
+  [AGENT_TYPE.GeneralPurpose]:
+    "General-purpose agent for researching complex questions, searching for code, and executing multi-step tasks.",
+  [AGENT_TYPE.Explore]: "Read-only search agent for broad fan-out searches.",
+};
+
+const BUILT_IN_COLORS: Record<string, AgentSummary["color"]> = {
+  [AGENT_TYPE.GeneralPurpose]: "blue",
+  [AGENT_TYPE.Explore]: "cyan",
+};
+
+/** 内置 profile 投影成 AgentSummary（ZCode `createBuiltInAgents` 的 Vela 子集）。 */
+export function createBuiltInAgents(): AgentSummary[] {
+  return listAgentProfiles().map((profile) => ({
+    id: builtInAgentId(profile.name),
+    name: profile.name,
+    description: BUILT_IN_DESCRIPTIONS[profile.name] ?? profile.description,
+    systemPrompt: profile.systemPrompt,
+    ...(BUILT_IN_COLORS[profile.name]
+      ? { color: BUILT_IN_COLORS[profile.name] }
+      : {}),
+    tools: [...profile.tools],
+    injectAgentsMd: profile.name === AGENT_TYPE.GeneralPurpose,
+    path: `built-in:${profile.name}`,
+    scope: "built-in" as const,
+    source: "built-in" as const,
+    enabled: true,
+    readOnly: true,
+  }));
+}
+
+/** 项目级 profile 根目录（照 ZCode `resolveWorkspaceSubagentRoot`）。 */
+export function resolveWorkspaceAgentsDir(workspacePath: string): string {
+  return join(workspacePath, ".zcode", "agents");
+}
+
+export interface SubagentsServiceDeps extends AgentStorageOptions {}
+
+export function createSubagentsService(
+  deps: SubagentsServiceDeps,
+): ISubagentsService {
+  // 写操作串行化（ZCode `mutate` 同语义）：两次保存同时到达时，
+  // 后一次必须看到前一次写完的状态，否则启用/禁用会互相覆盖。
+  let writeQueue: Promise<unknown> = Promise.resolve();
+  function mutate<T>(run: () => Promise<T>): Promise<T> {
+    const queued = writeQueue.then(run, run);
+    writeQueue = queued.catch(() => undefined);
+    return queued;
+  }
+
+  async function list(params: {
+    workspacePath: string;
+  }): Promise<AgentsListResult> {
+    const capability: AgentsCapability = { userScopeAvailable: true };
+    const diagnostics: AgentDiagnostic[] = [];
+
+    const builtInAgents = createBuiltInAgents();
+    const userAgents = (
+      await discoverAgentsUnderRoot({
+        rootPath: deps.userAgentsDir,
+        scope: "user",
+        diagnostics,
+      })
+    ).sort((left, right) => left.name.localeCompare(right.name));
+    const workspaceAgents = params.workspacePath.trim()
+      ? (
+          await discoverAgentsUnderRoot({
+            rootPath: resolveWorkspaceAgentsDir(params.workspacePath),
+            scope: "workspace",
+            projectPath: params.workspacePath,
+            diagnostics,
+          })
+        ).sort((left, right) => left.name.localeCompare(right.name))
+      : [];
+
+    const state = await readAgentsState(deps.stateFilePath);
+    const agents = attachAgentEnabledState(
+      applyAgentRuntimePrecedence([
+        ...builtInAgents,
+        ...userAgents,
+        ...workspaceAgents,
+      ]),
+      state,
+    );
+
+    return {
+      agents,
+      userAgents: agents.filter(
+        (agent) => agent.source === "user" && agent.scope === "user",
+      ),
+      capability,
+      diagnostics,
+    };
+  }
+
+  async function setEnabled(params: {
+    agentId: string;
+    enabled: boolean;
+  }): Promise<void> {
+    await mutate(async () => {
+      const state = await readAgentsState(deps.stateFilePath);
+      const next = new Set(state.disabledAgentIds);
+      if (params.enabled) next.delete(params.agentId);
+      else next.add(params.agentId);
+      await writeAgentsState(deps.stateFilePath, {
+        disabledAgentIds: [...next].sort(),
+      });
+    });
+  }
+
+  async function resolveAgentDir(
+    scope: "user" | "workspace",
+    workspacePath: string | undefined,
+  ): Promise<string> {
+    if (scope === "workspace") {
+      const value = workspacePath?.trim();
+      if (!value) throw new Error("Workspace path is required for workspace subagents");
+      return resolveWorkspaceAgentsDir(value);
+    }
+    return deps.userAgentsDir;
+  }
+
+  async function createAgent(
+    params: AgentCreateParams,
+  ): Promise<{ agent: AgentSummary }> {
+    return mutate(async () => {
+      validateUserAgentConfig(params.config);
+      assertNotBuiltInName(params.config.name);
+      const scope = params.scope ?? "user";
+      const dir = await resolveAgentDir(scope, params.workspacePath);
+      const filePath = join(dir, `${params.config.name.trim().toLowerCase()}.md`);
+      await mkdir(dir, { recursive: true });
+      if (await fileExists(filePath)) {
+        throw new Error(`Agent file "${basename(filePath)}" already exists`);
+      }
+      const content = serializeSubagentMarkdown(normalizeConfig(params.config));
+      const agent = parseSaved(content, filePath, scope, params.workspacePath);
+      // `wx`：并发创建同名文件时第二次失败，而不是静默覆盖。
+      await writeFile(filePath, content, { encoding: "utf-8", flag: "wx" });
+      logger.info("agent created", { path: filePath, scope });
+      return { agent };
+    });
+  }
+
+  async function updateAgent(
+    params: AgentUpdateParams,
+  ): Promise<{ agent: AgentSummary }> {
+    return mutate(async () => {
+      validateUserAgentConfig(params.config);
+      assertNotBuiltInName(params.config.name);
+      const scope = params.scope ?? "user";
+      const dir = await resolveAgentDir(scope, params.workspacePath);
+      const filePath = join(dir, `${params.config.name.trim().toLowerCase()}.md`);
+      await mkdir(dir, { recursive: true });
+      if (
+        params.oldFilePath &&
+        params.oldFilePath !== filePath &&
+        (await fileExists(filePath))
+      ) {
+        throw new Error(`Agent file "${basename(filePath)}" already exists`);
+      }
+      const content = serializeSubagentMarkdown(normalizeConfig(params.config));
+      const agent = parseSaved(content, filePath, scope, params.workspacePath);
+      // 先解析再覆盖：serializer 回归时不能破坏已有用户 agent。
+      await writeFile(filePath, content, "utf-8");
+      await mutateDisabledAgentId(
+        deps.stateFilePath,
+        params.agentId,
+        agent.id,
+      );
+      if (params.oldFilePath && params.oldFilePath !== filePath) {
+        await rm(params.oldFilePath, { force: true });
+      }
+      logger.info("agent updated", { path: filePath, scope });
+      return { agent };
+    });
+  }
+
+  async function deleteAgent(params: AgentDeleteParams): Promise<void> {
+    await mutate(async () => {
+      await rm(params.filePath, { force: true });
+      const state = await readAgentsState(deps.stateFilePath);
+      const next = new Set(state.disabledAgentIds);
+      next.delete(params.agentId);
+      await writeAgentsState(deps.stateFilePath, {
+        disabledAgentIds: [...next].sort(),
+      });
+      logger.info("agent deleted", { path: params.filePath });
+    });
+  }
+
+  return {
+    list,
+    setEnabled,
+    createAgent,
+    updateAgent,
+    deleteAgent,
+  };
+}
+
+async function fileExists(path: string): Promise<boolean> {
+  try {
+    await readFile(path, "utf-8");
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function normalizeConfig(config: SubAgentConfig): SubAgentConfig {
+  return {
+    ...config,
+    name: config.name.trim(),
+    description: config.description.trim(),
+    systemPrompt: config.systemPrompt.trim(),
+  };
+}
+
+function parseSaved(
+  content: string,
+  path: string,
+  scope: "user" | "workspace",
+  workspacePath?: string,
+): AgentSummary {
+  const parsed = parseSubagentMarkdown({ content, path, scope });
+  if (parsed.diagnostic || !parsed.agent) {
+    throw new Error(parsed.diagnostic?.message ?? `Failed to parse saved agent: ${path}`);
+  }
+  return {
+    ...parsed.agent,
+    ...(scope === "workspace" && workspacePath !== undefined
+      ? { projectPath: workspacePath }
+      : {}),
+  };
+}
+
+/** 重命名后把旧 id 的禁用记录迁到新 id（ZCode `migrateDisabledAgentId`）。 */
+async function mutateDisabledAgentId(
+  stateFilePath: string,
+  previousAgentId: string,
+  nextAgentId: string,
+): Promise<void> {
+  if (previousAgentId === nextAgentId) return;
+  const state = await readAgentsState(stateFilePath);
+  const disabled = new Set(state.disabledAgentIds);
+  if (!disabled.has(previousAgentId)) return;
+  disabled.delete(previousAgentId);
+  disabled.add(nextAgentId);
+  await writeAgentsState(stateFilePath, {
+    disabledAgentIds: [...disabled].sort(),
+  });
+}

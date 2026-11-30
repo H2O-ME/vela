@@ -17,7 +17,11 @@ import {
 } from "@vela/shared";
 import type { SessionRepository } from "../session-repository.js";
 import type { StartTurnOptions } from "../session-runtime-deps.js";
-import { profileToolAllowlist, resolveAgentProfile } from "./profiles.js";
+import {
+  profileToolAllowlist,
+  resolveAgentProfile,
+  type AgentProfile,
+} from "./profiles.js";
 
 /**
  * 子代理 runner（对位 ZCode `core/src/subagent/runner.ts` 的后台分支）。
@@ -50,6 +54,14 @@ export interface SubagentServiceDeps {
   sessions: SessionRepository;
   /** 子代理输出目录根（`<userData>/agents`，ZCode `outputRootDir` 同职责）。 */
   agentsDir: string;
+  /**
+   * 运行期 profile 来源（ZCode `AgentDefinitionsSnapshot.activeAgents` 同职责）。
+   *
+   * 内置 + 用户 + 项目三级合并，**只含已启用**的条目：设置页禁用的 profile
+   * 不能再被 `subagent_type` 选中（否则 UI 说关、模型还能派）。
+   * 缺省时退回纯内置清单（测试与无设置服务的场景）。
+   */
+  listProfiles?(workspacePath: string | null): Promise<readonly AgentProfile[]>;
 }
 
 /**
@@ -69,6 +81,13 @@ export interface SubagentRuntimeHost {
 interface TaskRecord {
   snapshot: SubagentTaskSnapshot;
   profileName: string;
+  /**
+   * 启动时解析到的工具 allowlist（null = 不限制）。
+   *
+   * 必须在启动时定格：`runChild` 只持有任务记录，重新解析需要 profile
+   * 候选集（磁盘扫描），而子代理跑起来之后改文件不应改变本轮工具面。
+   */
+  toolAllowlist: readonly string[] | null;
   parentSessionId: string;
   parentToolCallId: string;
   agentOutputDir: string;
@@ -126,7 +145,13 @@ export class SubagentService implements SubagentPort {
     const parent = this.deps.sessions.findById(request.parentSessionId);
     if (!parent) throw new Error("subagent.parent-missing");
     if (!parent.model) throw new Error("subagent.parent-model-missing");
-    const profile = resolveAgentProfile(request.agentType);
+    // profile 来源：内置 + 用户 + 项目（只含启用项）。取不到项目根时传 null，
+    // 服务只扫内置与用户级——与设置页未选项目时的视图一致。
+    const projectRoot = request.workingDirectory?.trim() || null;
+    const candidates = this.deps.listProfiles
+      ? [...(await this.deps.listProfiles(projectRoot))]
+      : undefined;
+    const profile = resolveAgentProfile(request.agentType, candidates);
 
     // ZCode createSubagentLifecycle：agentId = agent_<uuid>，
     // executionId = crypto.randomUUID()，输出目录按 父会话/agentId 分两层。
@@ -170,6 +195,7 @@ export class SubagentService implements SubagentPort {
       parentSessionId: request.parentSessionId,
       parentToolCallId: request.parentToolCallId,
       profileName: profile.name,
+      toolAllowlist: profileToolAllowlist(profile),
       agentOutputDir,
       metadataFile,
       waiters: new Set(),
@@ -220,7 +246,10 @@ export class SubagentService implements SubagentPort {
     systemPrompt: string,
   ): Promise<void> {
     const childSessionId = record.snapshot.childSessionId as string;
-    const allow = profileToolAllowlist(resolveAgentProfile(record.profileName));
+    // 工具面按**启动时解析到的那份 profile**取，不在这里重新解析：
+    // 自定义 profile 的 allowlist 来自磁盘，重新解析需要候选集，
+    // 而 runChild 拿不到（且中途改文件不该影响已经在跑的子代理）。
+    const allow = record.toolAllowlist;
 
     await this.runtime?.startTurn(
       childSessionId,

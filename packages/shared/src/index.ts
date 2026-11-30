@@ -15,4 +15,7 @@ export * from "./subagent-port.js";
 export * from "./agent-tool-contract.js";
 // Agent 类型清单公告（ZCode subagent/listing.ts）：纯函数，services 每轮调用。
 export * from "./agent-listing.js";
+// 子智能体（agents）契约与 Markdown 解析：设置页、服务与运行时共用同一份发现规则。
+export * from "./agent-types.js";
+export * from "./agent-markdown.js";
 export * from "./process-env.js";

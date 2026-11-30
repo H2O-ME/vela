@@ -11,6 +11,7 @@ export type SettingsSectionId =
   | "modelProvider"
   | "mcp"
   | "skills"
+  | "subagents"
   | "archives";
 
 interface SearchEntry {
@@ -118,6 +119,14 @@ export function SettingsSearch({
         section: "skills",
         label: t("settings.skillsTitle"),
         keywords: "skills skill 技能 SKILL.md $ slash 命令 agent",
+        isSection: true,
+      },
+      {
+        id: "subagents",
+        section: "subagents",
+        label: t("settings.subagentsTitle"),
+        keywords:
+          "subagent subagents agent 子智能体 子代理 自定义 agent .zcode/agents markdown profile",
         isSection: true,
       },
       {

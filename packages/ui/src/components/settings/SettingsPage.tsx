@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import {
   Archive,
   ArrowLeft,
+  Bot,
   Boxes,
   Palette,
   Plug,
@@ -27,6 +28,7 @@ import { ArchivesSettingsSection } from "./ArchivesSettingsSection.js";
 import { ModelSettingsSection } from "./ModelSettingsSection.js";
 import { McpSettingsSection } from "./McpSettingsSection.js";
 import { SkillsSettingsSection } from "./SkillsSettingsSection.js";
+import { SubagentsSettingsSection } from "./SubagentsSettingsSection.js";
 
 const SECTIONS: Array<{
   id: SettingsSectionId;
@@ -39,6 +41,8 @@ const SECTIONS: Array<{
   { id: "mcp", labelId: "settings.mcpTitle", icon: Plug },
   // 位置照 ZCode `settingsPageConfig.ts:121-126`：MCP 之后、归档之前。
   { id: "skills", labelId: "settings.skillsTitle", icon: WandSparkles },
+  // 子智能体紧邻技能（ZCode 同一分组：技能 → 子智能体 → 钩子）。
+  { id: "subagents", labelId: "settings.subagentsTitle", icon: Bot },
   { id: "archives", labelId: "settings.archivesTitle", icon: Archive },
 ];
 
@@ -259,6 +263,9 @@ export function SettingsPage({ onBack }: { onBack(): void }) {
                 ) : null}
                 {activeSection === "mcp" ? <McpSettingsSection /> : null}
                 {activeSection === "skills" ? <SkillsSettingsSection /> : null}
+                {activeSection === "subagents" ? (
+                  <SubagentsSettingsSection />
+                ) : null}
                 {activeSection === "archives" ? (
                   <ArchivesSettingsSection />
                 ) : null}

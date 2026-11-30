@@ -1,4 +1,4 @@
-import { AGENT_TYPE } from "@vela/shared";
+import { AGENT_TYPE, type AgentSummary } from "@vela/shared";
 
 /**
  * 内建子代理 profile（逐字对齐 ZCode `core/src/subagent/profile.ts` +
@@ -112,20 +112,33 @@ const PROFILES: ReadonlyMap<string, AgentProfile> = new Map([
 ]);
 
 /** 按类型解析 profile（ZCode resolveAgentProfileByType 同语义：先精确、
- * 再 NFKC/小写/去分隔符归一化）。 */
-export function resolveAgentProfile(type: string | undefined): AgentProfile {
+ * 再 NFKC/小写/去分隔符归一化）。
+ *
+ * `candidates` 由调用方给（子代理服务传入"内置 + 用户 + 项目"的合并清单）：
+ * ZCode 的运行时清单同样来自 `AgentDefinitionsSnapshot.activeAgents`，
+ * 不是写死的两个内建——自定义 profile 必须能被 `subagent_type` 选中。
+ */
+export function resolveAgentProfile(
+  type: string | undefined,
+  candidates?: readonly AgentProfile[],
+): AgentProfile {
+  const pool = candidates && candidates.length > 0 ? candidates : [...PROFILES.values()];
   const wanted = (type ?? AGENT_TYPE.GeneralPurpose).trim();
-  const exact = PROFILES.get(wanted);
+  const exact = pool.find((profile) => profile.name === wanted);
   if (exact) return exact;
   const normalize = (value: string): string =>
     value.normalize("NFKC").toLowerCase().replace(/[\s_-]/g, "");
   const normalized = normalize(wanted);
-  for (const profile of PROFILES.values()) {
+  for (const profile of pool) {
     if (normalize(profile.name) === normalized) return profile;
   }
-  // **偏离**：ZCode 未知类型报 agent_unknown_type 让工具调用失败；Vela 当前
-  // 只有两个内建 profile，回落到 general-purpose 比整次派发失败更稳（记 AGENTS.md）。
-  return PROFILES.get(AGENT_TYPE.GeneralPurpose)!;
+  // **偏离**：ZCode 未知类型报 agent_unknown_type 让工具调用失败；Vela 回落
+  // 到 general-purpose（记 AGENTS.md 第 23 条）。用户自定义 profile 已被
+  // 禁用时也走这条回落路径。
+  return (
+    pool.find((profile) => profile.name === AGENT_TYPE.GeneralPurpose) ??
+    PROFILES.get(AGENT_TYPE.GeneralPurpose)!
+  );
 }
 
 /**
@@ -142,6 +155,38 @@ export function profileToolAllowlist(
  * `AgentDefinitionsSnapshot.activeAgents` 同职责）。 */
 export function listAgentProfiles(): AgentProfile[] {
   return [...PROFILES.values()];
+}
+
+/** 内建 profile 名集合（用户文件不得占用，ZCode `BUILT_IN_AGENT_NAMES`）。 */
+export function isBuiltInAgentName(name: string): boolean {
+  const normalize = (value: string): string =>
+    value.normalize("NFKC").toLowerCase().replace(/[\s_-]/g, "");
+  const wanted = normalize(name);
+  return [...PROFILES.keys()].some((key) => normalize(key) === wanted);
+}
+
+/**
+ * 把一条 `AgentSummary`（磁盘上的 Markdown profile）投影成运行时 profile。
+ *
+ * 字段映射照 ZCode `toAgentProfile`：
+ * - `tools` 缺席 = `["*"]`（不限制）；有值即 allowlist；
+ * - `disallowedTools` 作为**额外**剔除集，由 `profileToolAllowlist` 之外的
+ *   `createTurnToolPolicy` 统一处理——这里只把它并入 allowlist 之外的
+ *   拒绝面（Vela 的工具策略只有 allow / disallow 两面）。
+ *
+ * 返回 `undefined` 表示该 agent 不可用（未启用）。
+ */
+export function toRuntimeAgentProfile(
+  agent: AgentSummary,
+): AgentProfile | undefined {
+  if (!agent.enabled) return undefined;
+  return {
+    name: agent.name,
+    description: agent.description,
+    // systemPrompt 为空时退回内建同名 prompt（用户只改 description/tools 的场景）。
+    systemPrompt: agent.systemPrompt.trim() || (PROFILES.get(agent.name)?.systemPrompt ?? ""),
+    tools: agent.tools && agent.tools.length > 0 ? agent.tools : ["*"],
+  };
 }
 
 /** 给模型看的可用类型清单（ZCode `formatAgentProfilesForPrompt` 同职责，

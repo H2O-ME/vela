@@ -35,7 +35,13 @@ export type {
   SubagentRuntimeHost,
   SubagentServiceDeps,
 } from "#src/subagent/service.js";
-export { resolveAgentProfile } from "#src/subagent/profiles.js";
+export {
+  resolveAgentProfile,
+  toRuntimeAgentProfile,
+} from "#src/subagent/profiles.js";
+export { createSubagentsService } from "#src/subagent/agents-service.js";
+export type { SubagentsServiceDeps } from "#src/subagent/agents-service.js";
+export type { AgentStorageOptions } from "#src/subagent/storage.js";
 export { FileSystemService } from "#src/filesystem-service.js";
 export { GitService } from "#src/git-service.js";
 export { TerminalService } from "#src/terminal-service.js";
