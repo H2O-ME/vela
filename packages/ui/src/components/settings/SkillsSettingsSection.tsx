@@ -5,6 +5,7 @@ import {
   ChevronRight,
   RefreshCw,
   WandSparkles,
+  X,
 } from "lucide-react";
 import type {
   SkillDiagnostic,
@@ -70,6 +71,15 @@ export function SkillsSettingsSection() {
   const workspaceName = activeProject?.name ?? null;
 
   const [state, setState] = useState<SkillsLoadState>({ status: "loading" });
+  /**
+   * 写操作错误与列表状态分开（ZCode 的 `error` 也是独立状态）。
+   *
+   * 原因：早先 `setEnabled` 的 catch 直接 `setState({ status: "error" })`，
+   * 把「这一条开关失败」当成「整个技能列表不可用」——红色横幅和列表同时
+   * 出现，用户分不清是技能没了还是切换失败。现在失败只盖上一条可关闭提示，
+   * 清单照常可读可重试；下一次读成功自动清掉。
+   */
+  const [actionError, setActionError] = useState<string | null>(null);
   /** 详情弹窗：ZCode 用 Dialog；Vela 用行内展开（无 Dialog 原语依赖）。 */
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
@@ -100,6 +110,7 @@ export function SkillsSettingsSection() {
       const result = await services.skillsService.list({ workspacePath });
       if (seq !== requestSeq.current) return;
       setState({ status: "ready", result });
+      setActionError(null);
     } catch (error) {
       if (seq !== requestSeq.current) return;
       setState({
@@ -132,10 +143,7 @@ export function SkillsSettingsSection() {
       // 成功后重拉：开关状态以服务端回包为准（无乐观更新）。
       await load({ block: false });
     } catch (error) {
-      setState({
-        status: "error",
-        message: error instanceof Error ? error.message : String(error),
-      });
+      setActionError(error instanceof Error ? error.message : String(error));
     } finally {
       setTogglingIds((current) => {
         const next = new Set(current);
@@ -205,6 +213,24 @@ export function SkillsSettingsSection() {
         <p className="rounded-lg border border-[var(--color-border)] bg-[var(--color-card)] px-3 py-2 text-ui-base text-[var(--color-foreground-subtle)]">
           {t("skillsSettings.userScopeDesktopOnly")}
         </p>
+      ) : null}
+
+      {/* 写操作失败只盖一条提示，不动已有清单（ZCode `error` 独立于列表状态）。 */}
+      {actionError ? (
+        <div
+          role="alert"
+          className="flex items-start justify-between gap-3 rounded-lg border border-[color-mix(in_srgb,var(--color-destructive)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-destructive)_10%,transparent)] px-3 py-2 text-ui-base text-[var(--color-destructive)]"
+        >
+          <span className="min-w-0 break-words">{actionError}</span>
+          <Button
+            variant="ghost"
+            size="sm"
+            aria-label={t("common.close")}
+            onClick={() => setActionError(null)}
+          >
+            <X className="size-3.5" strokeWidth={1.8} />
+          </Button>
+        </div>
       ) : null}
 
       {diagnostics.length > 0 ? (

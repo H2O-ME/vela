@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { X } from "lucide-react";
 import type { AgentsListResult } from "@vela/shared";
 import { cn } from "../../lib/cn.js";
 import { t } from "../../i18n/messages.js";
@@ -50,6 +51,16 @@ export function SubagentsSettingsSection() {
   const workspacePath = activeProject?.rootPath ?? "";
 
   const [state, setState] = useState<LoadState>({ status: "loading" });
+  /**
+   * 写操作错误与列表状态**分开**（ZCode 的 `error` 也是独立状态）。
+   *
+   * 原因：早先 `toggle` / `remove` / `setModelOverride` 的 catch 直接
+   * `setState({ status: "error" })`，等于把「这个操作失败了」当成「整个列表
+   * 不可用」——用户会看到红色横幅的同时下面还写着「已安装 0 项」，
+   * 分不清是列表空了还是操作失败。现在失败只盖上一条提示，已有清单照常
+   * 可读可重试；重试成功后提示自动消失。
+   */
+  const [actionError, setActionError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [refreshing, setRefreshing] = useState(false);
   const [form, setForm] = useState<{ agent: AgentSummary | null } | null>(null);
@@ -79,6 +90,8 @@ export function SubagentsSettingsSection() {
         const result = await services.subagentsService.list({ workspacePath });
         if (seq !== requestSeq.current) return;
         setState({ status: "ready", result });
+        // 列表重新读成功即视为「这条写操作已经没有遗留问题」，清掉旧提示。
+        setActionError(null);
       } catch (error) {
         if (seq !== requestSeq.current) return;
         setState({
@@ -144,10 +157,7 @@ export function SubagentsSettingsSection() {
       if (form?.agent?.id === agent.id) closeForm();
       await load({ block: false });
     } catch (error) {
-      setState({
-        status: "error",
-        message: error instanceof Error ? error.message : String(error),
-      });
+      setActionError(errorMessage(error));
     } finally {
       markOperating(agent.id, false);
     }
@@ -159,10 +169,7 @@ export function SubagentsSettingsSection() {
       await services.subagentsService.setEnabled({ agentId: agent.id, enabled });
       await load({ block: false });
     } catch (error) {
-      setState({
-        status: "error",
-        message: error instanceof Error ? error.message : String(error),
-      });
+      setActionError(errorMessage(error));
     } finally {
       markOperating(agent.id, false);
     }
@@ -180,10 +187,7 @@ export function SubagentsSettingsSection() {
       });
       await load({ block: false });
     } catch (error) {
-      setState({
-        status: "error",
-        message: error instanceof Error ? error.message : String(error),
-      });
+      setActionError(errorMessage(error));
     } finally {
       markOperating(agent.id, false);
     }
@@ -275,6 +279,25 @@ export function SubagentsSettingsSection() {
         </div>
       ) : null}
 
+      {/* 写操作失败只盖一条提示，不动已有清单（ZCode `error` 独立于列表状态）。
+          可关闭：用户已经知道这条失败、只想继续看现有配置时不必等偏好写盘。 */}
+      {actionError ? (
+        <div
+          role="alert"
+          className="flex items-center justify-between gap-3 rounded-lg border border-[color-mix(in_srgb,var(--color-destructive)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-destructive)_10%,transparent)] px-3 py-2 text-ui-base text-[var(--color-destructive)]"
+        >
+          <span className="min-w-0 break-words">{actionError}</span>
+          <Button
+            variant="ghost"
+            size="sm"
+            aria-label={t("common.close")}
+            onClick={() => setActionError(null)}
+          >
+            <X className="size-3.5" strokeWidth={1.8} />
+          </Button>
+        </div>
+      ) : null}
+
       {state.status === "ready" && !state.result.capability.userScopeAvailable ? (
         <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2 text-ui-base text-[var(--color-foreground-subtle)]">
           {t("subagentsSettings.userScopeDesktopOnly")}
@@ -344,6 +367,11 @@ export function SubagentsSettingsSection() {
       />
     </div>
   );
+}
+
+/** 把未知 throw 值收成可展示的一句话（RPC 错误已由 `rebuildRemoteError` 还原）。 */
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }
 
 /** 删除确认框（列表与表单共用一份，避免两处描述文案漂移）。 */
