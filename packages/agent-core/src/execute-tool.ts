@@ -170,6 +170,8 @@ export async function dispatchToolCall(
       {
         requestId: [request.turnId, call.toolCallId].join(":"),
         sessionId: request.sessionId,
+        // turnId 供子代理 broker 填 origin.childTurnId（ZCode `request.turnId`）。
+        turnId: request.turnId,
         toolCallId: call.toolCallId,
         toolName: call.toolName,
         sideEffect: tool.sideEffect,

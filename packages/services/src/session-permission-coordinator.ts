@@ -3,6 +3,7 @@ import type {
   PermissionDecision,
   PermissionRuleValue,
   PermissionUpdate,
+  SubagentInteractionOrigin,
 } from "@vela/shared";
 import { nowMs } from "@vela/shared";
 import type { PermissionRequest as RuntimePermissionRequest } from "@vela/agent-core";
@@ -44,12 +45,20 @@ export class SessionPermissionCoordinator {
     signal: AbortSignal,
   ): Promise<PermissionDecision> {
     return new Promise<PermissionDecision>((resolve) => {
-      const active = this.deps.activeTurn(request.sessionId);
+      const origin = request.origin;
+      // 工时归属 = 真正执行工具的会话：子代理的请求在 broker 层已把
+      // `sessionId` 改写成父会话（ZCode `createSubagentInteractionBroker`），
+      // 但等待时长属于 child 那一轮（ZCode 在 child 的 tool executor 里计时）。
+      const active = this.deps.activeTurn(
+        origin?.childSessionId ?? request.sessionId,
+      );
       // 审批等待起点：allow/deny/abort 任一路径收口时累加，
       // 最终从 turnHeader.activeMs 中扣除（ZCode 同一口径）。
       if (active !== undefined && active.permissionWaitStartedAt === null) {
         active.permissionWaitStartedAt = nowMs();
       }
+      // 落点会话 = request.sessionId：子代理的请求已在 broker 层被改写成父会话，
+      // 这里不再做第二次改写（ZCode 同约定：sessionId 只由离客户端最近的一层写）。
       const settle = (decision: PermissionDecision): void => {
         if (active !== undefined && active.permissionWaitStartedAt !== null) {
           active.permissionWaitMs += Math.max(0, nowMs() - active.permissionWaitStartedAt);
@@ -70,8 +79,16 @@ export class SessionPermissionCoordinator {
       const interaction: PendingInteraction = {
         interactionId: request.requestId,
         kind: "permission",
-        anchorRowId: active?.projection.toolRowId(request.toolCallId) ?? null,
+        // 子代理的审批挂在父会话上，但工具行在 child 会话里（Vela 不把 child
+        // 的工具行镜像到父对话，见 AGENTS 第 23 条），父会话没有可锚定的行。
+        anchorRowId:
+          origin === undefined
+            ? (active?.projection.toolRowId(request.toolCallId) ?? null)
+            : null,
         createdAt: nowMs(),
+        // 子代理派生的请求在父会话里展示，带来源标注（ZCode
+        // `buildSubagentInteractionOrigin` 同职责）；普通请求不带该字段。
+        ...(origin ? { origin } : {}),
         payload: {
           kind: "permission",
           toolCallId: request.toolCallId,
@@ -117,15 +134,28 @@ export class SessionPermissionCoordinator {
       update.behavior === "allow" ? update.rules : [],
     );
     if (allowRules.length > 0) {
+      // 规则记在 `pending.sessionId` 上：子代理请求在 broker 层已被改写成父会话
+      // （ZCode `createSubagentInteractionBroker`），而 ZCode 的 sessionRules 也挂在
+      // **父子共享**的 PermissionService 上（child runtime 继承父的权限服务）。
+      // 记到 child 会话 id 会让"本会话始终允许"对后续请求完全失效。
       this.deps.applySessionRules(pending.sessionId, allowRules);
     }
     pending.resolve(decision);
   }
 
   /** 中止/删除会话时撤销全部挂起交互：不撤销会让审批条永远挂着、输入框禁用。
-   *  撤销通过状态 patch 下发，不需要额外通知通道。 */
+   *  撤销通过状态 patch 下发，不需要额外通知通道。
+   *  子代理的审批挂在父会话上，因此父会话取消/删除时也要连带撤销——
+   *  否则 child 轮已经结束、父会话还留着一条永远无法满足的审批。 */
   resolveAll(sessionId: string, decision: PermissionDecision): void {
     for (const entry of this.deps.state.pendingEntriesFor(sessionId)) {
+      this.deps.state.deletePending(entry.interaction.interactionId);
+      entry.resolve(decision);
+    }
+    // 反向：这条会话自己作为 child 挂在父会话上的交互（删除 child 会话时用）。
+    for (const entry of this.deps.state.pendingEntriesWithOrigin(
+      sessionId,
+    )) {
       this.deps.state.deletePending(entry.interaction.interactionId);
       entry.resolve(decision);
     }

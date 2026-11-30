@@ -19,6 +19,8 @@ import type { ToolSideEffect } from "./tool.js";
 export interface PermissionRequest {
   requestId: string;
   sessionId: string;
+  /** 本轮 turn id（子代理包装器拿它当 `origin.childTurnId`，ZCode 同字段）。 */
+  turnId?: string;
   toolCallId: string;
   toolName: string;
   sideEffect: ToolSideEffect;
@@ -32,6 +34,24 @@ export interface PermissionRequest {
   needsApproval: boolean;
   input: unknown;
   reason: string;
+  /**
+   * 子代理来源（逐字照 ZCode `PermissionBrokerRequest.origin`）。
+   *
+   * 由 `createSubagentInteractionBroker` 在 child 的 broker 链上写入；
+   * `sessionId` 同时被改写成父会话（ZCode 同做法：请求对外路由到父 session，
+   * origin 保留 child 归属）。父会话的 UI 据此标出来源。
+   */
+  origin?: {
+    kind: "subagent";
+    agentId: string;
+    agentType: string;
+    childSessionId: string;
+    childTurnId?: string;
+    description?: string;
+    parentSessionId: string;
+    parentToolCallId?: string;
+    parentTurnId?: string;
+  };
 }
 
 export interface PermissionBroker {
@@ -211,6 +231,68 @@ function wildcardToRegExp(pattern: string): RegExp {
     .map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
     .join(".*");
   return new RegExp(`^${escaped}$`);
+}
+
+/**
+ * 子代理交互代理 broker（逐字照 ZCode
+ * `runtime/helpers/subagent-interaction-broker.ts`）。
+ *
+ * 为什么在 broker 层而不是在会话状态层做改写：ZCode 的原注释写明了理由——
+ * 子 agent 的 permission 请求需要父会话的 UI 响应，因此**对外路由到父 session**，
+ * 同时 `origin` 保留 child 归属，便于 UI 与日志识别来源。
+ *
+ * 两条与 ZCode 一致的不变量：
+ * - `sessionId` 由**外层**（离客户端更近的一层）最后改写，任意深度最终都落到
+ *   根会话；本实现同样无条件改写为本层的 `parentSessionId`；
+ * - `origin` 反过来保留**内层**已有值（`request.origin ?? build(...)`），
+ *   归属永远是真正发起请求的那个子代理，不会被外层覆盖成中间层。
+ */
+export interface SubagentInteractionOriginContext {
+  agentId: string;
+  agentType: string;
+  childSessionId: string;
+  description?: string;
+  parentSessionId: string;
+  parentToolCallId?: string;
+  parentTurnId?: string;
+}
+
+/** ZCode `buildSubagentInteractionOrigin` 同形状（childTurnId 由本层轮次给出）。 */
+export function createSubagentInteractionBroker(
+  parentBroker: PermissionBroker,
+  context: SubagentInteractionOriginContext,
+): PermissionBroker {
+  return {
+    request(request, signal) {
+      return parentBroker.request(
+        {
+          ...request,
+          sessionId: context.parentSessionId,
+          origin: request.origin ?? {
+            kind: "subagent",
+            agentId: context.agentId,
+            agentType: context.agentType,
+            childSessionId: context.childSessionId,
+            // 内层已有 origin 时保留（上面 `??` 分支），归属永远是真正发起者。
+            ...(request.turnId !== undefined
+              ? { childTurnId: request.turnId }
+              : {}),
+            ...(context.description !== undefined
+              ? { description: context.description }
+              : {}),
+            parentSessionId: context.parentSessionId,
+            ...(context.parentToolCallId !== undefined
+              ? { parentToolCallId: context.parentToolCallId }
+              : {}),
+            ...(context.parentTurnId !== undefined
+              ? { parentTurnId: context.parentTurnId }
+              : {}),
+          },
+        },
+        signal,
+      );
+    },
+  };
 }
 
 function hasMatchingSessionRuleFor(

@@ -241,6 +241,7 @@ const coreMessages = {
 
   // ---- permission ----
   "chat.permission.title": "需要权限",
+  "chat.permission.subagentOrigin": "来自子代理",
   "chat.permission.fallbackSummary": "该工具可能修改工作区或执行命令。",
   "chat.permission.deny": "拒绝",
   "chat.permission.allowForSession": "允许本会话",

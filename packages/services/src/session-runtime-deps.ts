@@ -83,4 +83,18 @@ export interface StartTurnOptions {
   origin?: TurnHeaderOrigin;
   systemPromptAppend?: string;
   allowToolNames?: readonly string[];
+  /**
+   * 子代理会话的对外交互归属（ZCode `ChildClientPortsContext` 的 Vela 子集）。
+   *
+   * 只有 auxiliary 会话才允许出现：`parentSessionId` 刻意**不在**这里——
+   * 它由 runtime 从会话行读（ZCode 注释："parentSessionId 由父自己填，
+   * 调用方给不了错的值"）。
+   */
+  subagentInteraction?: {
+    agentId: string;
+    agentType: string;
+    description: string;
+    parentToolCallId?: string;
+    parentTurnId?: string;
+  };
 }

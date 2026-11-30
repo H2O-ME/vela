@@ -11,14 +11,22 @@ import type {
   SessionMetaState,
   TodoItem,
 } from "@vela/shared";
-import { createId, isAuxiliarySessionKind, nowMs, type WireConversationRow } from "@vela/shared";
+import {
+  createId,
+  isAuxiliarySessionKind,
+  nowMs,
+  type Session,
+  type WireConversationRow,
+} from "@vela/shared";
 import {
   SessionAgentListingAnnouncer,
   SessionSkillsAnnouncer,
 } from "./session-skills-announcer.js";
 import {
+  createSubagentInteractionBroker,
   PolicyPermissionBroker,
   runTurn,
+  type PermissionBroker,
   type ReadFileStateMap,
 } from "@vela/agent-core";
 import type { Event } from "@vela/rpc";
@@ -353,8 +361,7 @@ export class SessionRuntime {
         toolPolicy,
       );
 
-      await runTurn({
-        sessionId,
+      await runTurn({        sessionId,
         turnId,
         rootPath: project.rootPath,
         systemPrompt: buildSystemPrompt(
@@ -374,7 +381,7 @@ export class SessionRuntime {
               toolPolicy,
             ),
         ...(toolTable ? { refreshTools: toolTable.refreshTools } : {}),
-        permissions: this.permissionBroker,
+        permissions: this.permissionBrokerFor(session, turn),
         readFileState: this.readStateFor(sessionId),
         recordFileChange: (change) => fileChangeTracker.record(change),
         readTodos: () => this.todosBySession.get(sessionId) ?? [],
@@ -623,6 +630,39 @@ export class SessionRuntime {
 
   private readStateFor(sessionId: string): ReadFileStateMap {
     return ensureReadState(this.readFileStates, sessionId);
+  }
+
+  /**
+   * 本轮使用的权限 broker。
+   *
+   * 普通会话直接用共享 broker；**auxiliary 会话（子代理）**在它外面包一层
+   * `createSubagentInteractionBroker`（逐字照 ZCode `deriveChildClientPorts`）：
+   * 把 `sessionId` 改写成父会话、附 `origin` 标注来源。理由与 ZCode 相同——
+   * child 是只读辅助会话，用户看不到它的审批条，请求必须落到父会话；
+   * 而 `parentSessionId` 由 runtime 从会话行读，调用方给不了错的值。
+   *
+   * 拒绝把这一步放在 `SessionPermissionCoordinator` 里：那里是"挂起交互的
+   * 状态机"，改路由是**对外端口**的职责，放在状态层会让每个读 pending 的
+   * 地方都要再推一次落点。
+   */
+  private permissionBrokerFor(
+    session: Session,
+    turn: StartTurnOptions | undefined,
+  ): PermissionBroker {
+    if (!isAuxiliarySessionKind(session.sessionKind)) return this.permissionBroker;
+    const parentSessionId = session.parentSessionId;
+    if (!parentSessionId) return this.permissionBroker;
+    const interaction = turn?.subagentInteraction;
+    return createSubagentInteractionBroker(this.permissionBroker, {
+      agentId: interaction?.agentId ?? session.id,
+      agentType: interaction?.agentType ?? "general-purpose",
+      childSessionId: session.id,
+      description: interaction?.description ?? session.title,
+      parentSessionId,
+      ...(interaction?.parentToolCallId !== undefined
+        ? { parentToolCallId: interaction.parentToolCallId }
+        : {}),
+    });
   }
 
   /**

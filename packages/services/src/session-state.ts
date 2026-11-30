@@ -56,6 +56,23 @@ export class SessionStateStore {
     return this.pendingEntriesFor(sessionId).map((entry) => entry.interaction);
   }
 
+  /**
+   * 来源是某条子会话的挂起交互（反向查询）。
+   *
+   * 审批挂在父会话上（`entry.sessionId` 是父），因此按子会话删除/取消时要
+   * 靠 `interaction.origin.childSessionId` 找回它们，否则父会话里会留下
+   * 一条永远无法满足的审批条。
+   */
+  pendingEntriesWithOrigin(sessionId: string): PendingPermissionEntry[] {
+    const entries: PendingPermissionEntry[] = [];
+    for (const entry of this.pending.values()) {
+      if (entry.interaction.origin?.childSessionId === sessionId) {
+        entries.push(entry);
+      }
+    }
+    return entries;
+  }
+
   usageFor(sessionId: string): SessionUsageState {
     return this.usage.get(sessionId) ?? emptySessionUsage();
   }

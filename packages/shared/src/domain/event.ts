@@ -143,12 +143,48 @@ export type PermissionRequestPayload = z.infer<
   typeof permissionRequestPayloadSchema
 >;
 
+/**
+ * 子代理来源标注（逐字照 ZCode `SubagentInteractionRequestOrigin`，
+ * `contracts/src/interfaces/shared.ts:17-28`）。
+ *
+ * 为什么审批要带来源：child 会话是 auxiliary 会话，用户看不到它的审批条
+ * （它不占任务列表、也没有自己的输入区）。ZCode 在 broker 层把请求的
+ * `sessionId` 改写成 `parentSessionId` 并附 origin（`createSubagentInteractionBroker`），
+ * 于是请求出现在父会话、归属仍指向真正发起它的那个子代理。
+ */
+export const subagentInteractionOriginSchema = z.object({
+  kind: z.literal("subagent"),
+  agentId: z.string(),
+  agentType: z.string(),
+  /** 派生它的子会话（真正执行工具的那条会话）。 */
+  childSessionId: z.string(),
+  /** 子代理当前轮次（ZCode `childTurnId`，可缺席）。 */
+  childTurnId: z.string().optional(),
+  /** 子代理任务描述（ZCode 是同字段的可选值）。 */
+  description: z.string().optional(),
+  /** 请求对外路由到的会话（= 这条交互挂在哪条会话上）。 */
+  parentSessionId: z.string(),
+  /** 派生子代理的那次 Agent 工具调用（UI 可据此回指父会话的工具行）。 */
+  parentToolCallId: z.string().optional(),
+  /** 父会话当前轮次（ZCode `parentTurnId`，可缺席）。 */
+  parentTurnId: z.string().optional(),
+});
+
+export type SubagentInteractionOrigin = z.infer<
+  typeof subagentInteractionOriginSchema
+>;
+
 export const pendingInteractionSchema = z.object({
   interactionId: z.string(),
   kind: z.literal("permission"),
   /** 关联的工具行；null = 会话级交互（当前没有）。 */
   anchorRowId: z.number().nullable(),
   createdAt: timestampSchema,
+  /**
+   * 来源：普通会话缺省（字段缺席），子代理派生的请求带 `kind: "subagent"`。
+   * 落地在**父会话**的 `pendingInteractions` 里，`interactionId` 仍是 child 的。
+   */
+  origin: subagentInteractionOriginSchema.optional(),
   payload: permissionRequestPayloadSchema,
 });
 

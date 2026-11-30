@@ -229,6 +229,15 @@ export class SubagentService implements SubagentPort {
       {
         systemPromptAppend: systemPrompt,
         ...(allow ? { allowToolNames: allow } : {}),
+        // 审批代理到父会话时需要的归属信息（ZCode `deriveChildClientPorts`
+        // 的 context）：parentSessionId 由 runtime 从会话行读，这里只给
+        // "是谁派的、派的哪次调用"。
+        subagentInteraction: {
+          agentId: record.snapshot.agentId,
+          agentType: record.profileName,
+          description: record.snapshot.description,
+          parentToolCallId: record.parentToolCallId,
+        },
       },
     );
     if (!this.runtime) throw new Error("subagent.runtime-not-bound");
