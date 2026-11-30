@@ -10,4 +10,7 @@ export * from "./mcp.js";
 export * from "./skills-types.js";
 export * from "./skills-listing.js";
 export * from "./skills-port.js";
+// 子代理（Agent 工具）契约：agent-core 声明端口，services 注入实现。
+export * from "./subagent-port.js";
+export * from "./agent-tool-contract.js";
 export * from "./process-env.js";
