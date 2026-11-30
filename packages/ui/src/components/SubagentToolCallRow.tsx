@@ -1,7 +1,8 @@
-import { Bot, ExternalLink } from "lucide-react";
+import { ExternalLink } from "lucide-react";
 import { AGENT_TYPE } from "@vela/shared";
 import { cn } from "../lib/cn.js";
 import { t } from "../i18n/messages.js";
+import { WorkflowAgentFace, faceStateForToolStatus } from "./workflow/WorkflowAgentFace.js";
 import { ToolElapsedTime, isRunningStatus, type ToolRow } from "./toolRowShared.js";
 
 /**
@@ -14,8 +15,10 @@ import { ToolElapsedTime, isRunningStatus, type ToolRow } from "./toolRowShared.
  * 身份标签是 subagent_type（哪个 agent 在做事），摘要取 input.description；
  * 状态文字在非运行态补一句"已完成/已停止"，因为这一行没有轮状态行可依赖。
  *
- * 与 ZCode 的偏离：没有 WorkflowAgentFace 头像与身份色体系（Vela 无该组件族），
- * 用 Bot 图标 + 前景色代替。
+ * 头像照 ZCode 用 `WorkflowAgentFace`：机身色按 agent 名字散列，表情由工具
+ * 状态决定（运行 → 巡视、完成 → 开心、失败 → 沮丧、等待 → 省略号）。
+ * 偏离：Vela 没有 workflow 的身份色配置（`agentColor` capability），
+ * 也不显示完成徽标，状态区分只靠表情 + 行尾文字。
  */
 
 /** Agent/Task 的输入摘要就是调用方写的任务描述（ZCode primaryText 同来源）。 */
@@ -69,11 +72,11 @@ export function SubagentToolCallRow({
   return (
     <div className="flex w-full min-w-0 flex-col">
       <div className="group/tool-summary flex min-w-0 max-w-full items-center gap-2 self-start text-ui-base">
-        <Bot
-          data-tool-icon="true"
-          className="size-4 shrink-0 text-[var(--color-foreground-subtle)]"
-          strokeWidth={1.8}
-          aria-hidden="true"
+        <WorkflowAgentFace
+          name={subagentTypeLabel(row)}
+          avatarIndex={undefined}
+          state={faceStateForToolStatus(row.status)}
+          className="size-4 min-h-4! min-w-4!"
         />
         <span
           className={cn(

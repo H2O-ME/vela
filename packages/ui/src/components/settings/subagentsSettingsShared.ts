@@ -4,6 +4,7 @@ import type {
   AgentSummary,
   SubAgentConfig,
 } from "@vela/shared";
+import { FACE_COLORS } from "../workflow/WorkflowAgentFace.js";
 
 /**
  * 子智能体设置页的共用类型与纯函数。
@@ -18,6 +19,8 @@ export interface AgentFormDraft {
   description: string;
   systemPrompt: string;
   color: AgentColor | "";
+  /** `providerId/modelId`；空串 = 继承主对话模型（ZCode `INHERIT_MODEL_VALUE`）。 */
+  model: string;
   permissionMode: AgentPermissionMode | "";
   maxTurns: string;
   toolsMode: "all" | "custom";
@@ -26,16 +29,57 @@ export interface AgentFormDraft {
   injectAgentsMd: boolean;
 }
 
+/**
+ * 颜色选择器顺序（照 ZCode `subagentColors.ts` 的 `SUBAGENT_COLORS`）。
+ *
+ * 顺序决定选择器里每格的位置，色值与 workflow 头像共用色阶——选择器、头像
+ * 与名称不能各自维护一套颜色，否则同一个 agent 会显示两种色。
+ */
 export const COLOR_OPTIONS: AgentColor[] = [
-  "red",
-  "blue",
-  "green",
   "yellow",
-  "purple",
+  "red",
   "orange",
-  "pink",
+  "green",
   "cyan",
+  "blue",
+  "purple",
+  "pink",
 ];
+
+/** 身份色 → 头像机身色（照 ZCode `SUBAGENT_WORKFLOW_COLOR` 的同一组映射）。 */
+export const SUBAGENT_WORKFLOW_COLOR: Record<AgentColor, string> = {
+  yellow: FACE_COLORS[1],
+  red: FACE_COLORS[8],
+  orange: FACE_COLORS[5],
+  green: FACE_COLORS[7],
+  cyan: FACE_COLORS[0],
+  blue: FACE_COLORS[4],
+  purple: FACE_COLORS[3],
+  pink: FACE_COLORS[6],
+};
+
+/**
+ * 表单里的工具多选清单（照 ZCode `TOOL_OPTIONS`）。
+ *
+ * 只列 Vela 实际存在的工具；ZCode 另有 WebSearch，Vela 未实现，不放进来。
+ */
+export const TOOL_OPTIONS = [
+  "Read",
+  "Grep",
+  "Glob",
+  "Bash",
+  "Edit",
+  "Write",
+  "WebFetch",
+  "TodoWrite",
+  "Skill",
+  "Agent",
+] as const;
+
+export const TOOL_OPTION_SET = new Set<string>(TOOL_OPTIONS);
+
+/** 有副作用的工具在选择器里打一个红点（ZCode `RISKY_TOOLS`）。 */
+export const RISKY_TOOLS = new Set<string>(["Bash", "Edit", "Write"]);
 
 export const PERMISSION_MODE_OPTIONS: AgentPermissionMode[] = [
   "default",
@@ -45,12 +89,6 @@ export const PERMISSION_MODE_OPTIONS: AgentPermissionMode[] = [
   "bypassPermissions",
   "plan",
 ];
-
-/** 内置两项的身份色（ZCode `createBuiltInAgents`：general-purpose 蓝、Explore 青）。 */
-export const BUILT_IN_COLORS: Record<string, AgentColor> = {
-  "general-purpose": "blue",
-  Explore: "cyan",
-};
 
 export const COLOR_CLASS: Record<AgentColor, string> = {
   red: "bg-red-500",
@@ -63,12 +101,18 @@ export const COLOR_CLASS: Record<AgentColor, string> = {
   cyan: "bg-cyan-500",
 };
 
+/** 头像机身色：配置色优先，没有配置时按名字散列（ZCode 同回落）。 */
+export function agentFaceColor(agent: AgentSummary): string | undefined {
+  return agent.color ? SUBAGENT_WORKFLOW_COLOR[agent.color] : undefined;
+}
+
 export function emptyDraft(): AgentFormDraft {
   return {
     name: "",
     description: "",
     systemPrompt: "",
     color: "",
+    model: "",
     permissionMode: "",
     maxTurns: "",
     toolsMode: "all",
@@ -85,6 +129,9 @@ export function draftFromAgent(agent: AgentSummary): AgentFormDraft {
     description: agent.description,
     systemPrompt: agent.systemPrompt,
     color: agent.color ?? "",
+    model: agent.modelSelection
+      ? `${agent.modelSelection.providerId}/${agent.modelSelection.modelId}`
+      : "",
     permissionMode: agent.permissionMode ?? "",
     maxTurns: agent.maxTurns !== undefined ? String(agent.maxTurns) : "",
     toolsMode: allowsAll ? "all" : "custom",
@@ -110,6 +157,7 @@ export function draftToConfig(draft: AgentFormDraft): SubAgentConfig {
     description: draft.description.trim(),
     systemPrompt: draft.systemPrompt.trim(),
     ...(draft.color ? { color: draft.color } : {}),
+    ...(draft.model.trim() ? { model: draft.model.trim() } : {}),
     ...(draft.permissionMode ? { permissionMode: draft.permissionMode } : {}),
     ...(Number.isInteger(maxTurns) && maxTurns > 0 ? { maxTurns } : {}),
     tools,

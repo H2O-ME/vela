@@ -42,10 +42,12 @@ import {
  * - 重命名时把旧的禁用记录迁到新 id（ZCode `migrateDisabledAgentId`）。
  *
  * 偏离（ZCode 有、Vela 不做）：
- * - 无插件作用域、无内置模型覆盖、无 `getPrimaryUserAgentsDirectory`
+ * - 无插件作用域、无 `getPrimaryUserAgentsDirectory`
  *   （没有"在文件管理器中打开"入口需要它）；
  * - `list` 不接收 `provider` / `mode`：Vela 只有一个 provider，
- *   设置页也只有一种视图（没有"仅用户作用域"的远端同步场景）。
+ *   设置页也只有一种视图（没有"仅用户作用域"的远端同步场景）；
+ * - 内置模型的 per-type 覆盖只有 `modelSelection`，没有 ZCode 的
+ *   `builtInThoughtLevelOverrides`（Vela 的 ModelSelection 不含 reasoningLevel）。
  */
 
 const logger = createServiceLogger("vela-subagents");

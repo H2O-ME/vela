@@ -205,15 +205,25 @@ export function SubagentsSettingsSection() {
 
   if (form) {
     return (
-      <AgentFormView
-        editing={form.agent}
-        draft={draft}
-        error={formError}
-        saving={saving}
-        onDraftChange={setDraft}
-        onCancel={closeForm}
-        onSave={() => void save()}
-      />
+      <>
+        <AgentFormView
+          editing={form.agent}
+          draft={draft}
+          error={formError}
+          saving={saving}
+          providers={providers}
+          onDraftChange={setDraft}
+          onCancel={closeForm}
+          onSave={() => void save()}
+          onDelete={form.agent ? () => setDeleteTarget(form.agent) : undefined}
+        />
+        {/* 表单内的删除入口也要能弹确认框：早退分支里列表的确认框不在树上。 */}
+        <DeleteConfirm
+          target={deleteTarget}
+          onCancel={() => setDeleteTarget(null)}
+          onConfirm={(agent) => void remove(agent)}
+        />
+      </>
     );
   }
 
@@ -327,20 +337,39 @@ export function SubagentsSettingsSection() {
         </div>
       )}
 
-      <ConfirmDialog
-        open={deleteTarget !== null}
-        titleId="subagentsSettings.delete.title"
-        title={t("subagentsSettings.delete.title")}
-        description={t("subagentsSettings.delete.description", {
-          name: deleteTarget?.name ?? "",
-        })}
-        confirmLabel={t("common.delete")}
-        destructive
-        onConfirm={() => {
-          if (deleteTarget) void remove(deleteTarget);
-        }}
+      <DeleteConfirm
+        target={deleteTarget}
         onCancel={() => setDeleteTarget(null)}
+        onConfirm={(agent) => void remove(agent)}
       />
     </div>
+  );
+}
+
+/** 删除确认框（列表与表单共用一份，避免两处描述文案漂移）。 */
+function DeleteConfirm({
+  target,
+  onCancel,
+  onConfirm,
+}: {
+  target: AgentSummary | null;
+  onCancel(): void;
+  onConfirm(agent: AgentSummary): void;
+}) {
+  return (
+    <ConfirmDialog
+      open={target !== null}
+      titleId="subagentsSettings.delete.title"
+      title={t("subagentsSettings.delete.title")}
+      description={t("subagentsSettings.delete.description", {
+        name: target?.name ?? "",
+      })}
+      confirmLabel={t("common.delete")}
+      destructive
+      onConfirm={() => {
+        if (target) onConfirm(target);
+      }}
+      onCancel={onCancel}
+    />
   );
 }

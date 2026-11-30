@@ -5,9 +5,9 @@ import { cn } from "../../lib/cn.js";
 import { t } from "../../i18n/messages.js";
 import { Button } from "../ui/button.js";
 import { SettingsGroupCard, Toggle, settingsSelectClass } from "./SettingsControls.js";
+import { WorkflowAgentFace } from "../workflow/WorkflowAgentFace.js";
 import {
-  BUILT_IN_COLORS,
-  COLOR_CLASS,
+  agentFaceColor,
   allowsAllTools,
   isEditableUserAgent,
   supportsEnabledToggle,
@@ -159,11 +159,12 @@ function AgentRow({
   const editable = isEditableUserAgent(agent);
   const showToggle = supportsEnabledToggle(agent);
   const showModelControl = supportsModelOverride(agent) && onModelOverride !== undefined;
+  // 有覆盖控件的行由控件本身表达模型，不再重复显示模型徽标（ZCode 同规则）。
+  const showModelBadge = !showModelControl;
   const toolsLabel = allowsAllTools(agent.tools)
     ? t("subagentsSettings.tools.all")
     : t("subagentsSettings.toolsCount", { count: String(agent.tools?.length ?? 0) });
-  const initial = agent.name.slice(0, 1).toUpperCase();
-  const color = agent.color ?? BUILT_IN_COLORS[agent.name];
+  const modelLabel = agent.modelSelection ? agent.modelSelection.modelId : null;
 
   return (
     <div
@@ -173,16 +174,19 @@ function AgentRow({
       )}
       onClick={editable ? onEdit : undefined}
     >
+      {/* 头像：36px 中性底座 + 20px 瓦片脸（ZCode `AgentListRow` 同尺寸）。 */}
       <div
-        className={cn(
-          "flex size-9 shrink-0 items-center justify-center rounded-xl text-ui-base font-semibold transition-colors",
-          color
-            ? cn(COLOR_CLASS[color], "text-white")
-            : "bg-[var(--color-background)] text-[var(--color-foreground-subtle)]",
-        )}
+        className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-[var(--color-background)]"
         aria-hidden="true"
       >
-        {initial}
+        <WorkflowAgentFace
+          avatarIndex={undefined}
+          name={agent.name}
+          state="idle"
+          idle
+          color={agentFaceColor(agent)}
+          className="size-5"
+        />
       </div>
 
       <div className="min-w-0">
@@ -190,6 +194,7 @@ function AgentRow({
           <span className="truncate text-ui-base font-medium text-[var(--color-foreground)]">
             {agent.name}
           </span>
+          {showModelBadge && modelLabel ? <AgentBadge>{modelLabel}</AgentBadge> : null}
           <AgentBadge>{toolsLabel}</AgentBadge>
           {agent.scope === "workspace" ? (
             <AgentBadge>{t("subagentsSettings.scope.workspace")}</AgentBadge>

@@ -9,6 +9,7 @@
  */
 
 import { conversationMessages } from "./messagesConversation.js";
+import { subagentsMessages } from "./messagesSubagents.js";
 
 const coreMessages = {
   // ---- common ----
@@ -280,70 +281,6 @@ const coreMessages = {
   "settings.skillsTitle": "技能",
   "settings.subagentsTitle": "子智能体",
   "settings.archivesTitle": "归档管理",
-  // ---- 子智能体设置（照 ZCode `settings.subagents.*` 的 zh-CN 文案）----
-  "subagentsSettings.count": "子智能体",
-  "subagentsSettings.loading": "加载中...",
-  "subagentsSettings.refresh": "刷新",
-  "subagentsSettings.noDescription": "暂无描述",
-  "subagentsSettings.empty": "没有找到子智能体",
-  "subagentsSettings.emptyTitle": "还没有自定义子智能体",
-  "subagentsSettings.emptyDescription":
-    "填写子智能体名称、工具和系统提示词，保存后返回列表。",
-  "subagentsSettings.searchPlaceholder": "搜索子智能体...",
-  "subagentsSettings.addNew": "新建子智能体",
-  "subagentsSettings.backToList": "返回",
-  "subagentsSettings.edit": "编辑子智能体",
-  "subagentsSettings.addDescription":
-    "填写子智能体名称、工具和系统提示词，保存后返回列表。",
-  "subagentsSettings.editDescription": "修改子智能体配置，保存后返回列表。",
-  "subagentsSettings.userScopeDesktopOnly": "当前阶段用户级子智能体仅支持桌面端。",
-  "subagentsSettings.scope.device": "本机",
-  "subagentsSettings.scope.user": "用户",
-  "subagentsSettings.scope.workspace": "工作区",
-  "subagentsSettings.group.user": "已安装",
-  "subagentsSettings.group.builtIn": "内置子智能体",
-  "subagentsSettings.group.count": "{count} 项",
-  "subagentsSettings.toggleAria": "切换 {name}",
-  "subagentsSettings.tools.all": "全部工具",
-  "subagentsSettings.toolsCount": "{count} 个工具",
-  "subagentsSettings.model.select": "选择模型",
-  "subagentsSettings.model.inherit": "继承默认",
-  "subagentsSettings.form.name": "名称",
-  "subagentsSettings.form.nameHint": "长度 3–50，仅允许字母、数字和连字符",
-  "subagentsSettings.form.color": "颜色标记",
-  "subagentsSettings.form.colorDefault": "默认",
-  "subagentsSettings.color.red": "红色",
-  "subagentsSettings.color.blue": "蓝色",
-  "subagentsSettings.color.green": "绿色",
-  "subagentsSettings.color.yellow": "黄色",
-  "subagentsSettings.color.purple": "紫色",
-  "subagentsSettings.color.orange": "橙色",
-  "subagentsSettings.color.pink": "粉色",
-  "subagentsSettings.color.cyan": "青色",
-  "subagentsSettings.form.description": "描述",
-  "subagentsSettings.form.descriptionPlaceholder": "展示给模型的简短说明",
-  "subagentsSettings.form.systemPrompt": "系统提示词",
-  "subagentsSettings.form.systemPromptPlaceholder":
-    "描述这个子智能体的角色、边界和规则...",
-  "subagentsSettings.form.toolsMode": "工具范围",
-  "subagentsSettings.toolsMode.all": "默认所有权限",
-  "subagentsSettings.toolsMode.custom": "自定义可用工具",
-  "subagentsSettings.form.tools": "可用工具",
-  "subagentsSettings.form.toolsHint": "用逗号分隔，例如 Read, Grep, Glob",
-  "subagentsSettings.form.disallowedTools": "禁用工具",
-  "subagentsSettings.form.permissionMode": "权限模式",
-  "subagentsSettings.form.permissionInherit": "继承会话",
-  "subagentsSettings.permissionMode.default": "默认",
-  "subagentsSettings.permissionMode.acceptEdits": "接受编辑",
-  "subagentsSettings.permissionMode.auto": "自动",
-  "subagentsSettings.permissionMode.bypassPermissions": "绕过权限",
-  "subagentsSettings.permissionMode.dontAsk": "不询问",
-  "subagentsSettings.permissionMode.plan": "计划模式",
-  "subagentsSettings.form.maxTurns": "最大轮数",
-  "subagentsSettings.form.maxTurnsPlaceholder": "继承默认",
-  "subagentsSettings.form.injectAgentsMd": "注入 AGENTS.md",
-  "subagentsSettings.delete.title": "删除子智能体",
-  "subagentsSettings.delete.description": "确定要删除子智能体「{name}」吗？此操作无法撤销。",
   // ---- 技能设置（照 ZCode `settings.skills.*`，zh-CN 文案逐字）----
   "skillsSettings.description":
     "管理项目级与用户级技能。启用后可在聊天里通过 $skill-name 使用。",
@@ -571,9 +508,13 @@ const coreMessages = {
   "vela.settings.hideApiKey": "隐藏密钥",
 } as const;
 
-// 会话时间线分组拆在 messagesConversation.ts（架构 600 行上限）；
+// 会话时间线与子智能体分组拆到独立文件（架构 600 行上限）；
 // 合并后仍保持单一 messages 表，调用点与 MessageId 推断不变。
-export const messages = { ...coreMessages, ...conversationMessages } as const;
+export const messages = {
+  ...coreMessages,
+  ...conversationMessages,
+  ...subagentsMessages,
+} as const;
 
 export type MessageId = keyof typeof messages;
 
