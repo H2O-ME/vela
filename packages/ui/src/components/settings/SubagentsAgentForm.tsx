@@ -245,6 +245,56 @@ export function AgentFormView({
         />
       </Field>
 
+      {/* 高级项：ZCode 的 `SubagentForm` 不在主表单里暴露这三项（它只在保存时
+          原样回传 initial 的值），Vela 把它们显式做出来——否则用户无法解除
+          一条早先写进 Markdown 的禁用工具/权限模式/轮数上限。 */}
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Field label={t("subagentsSettings.form.permissionMode")}>
+          <SelectShell>
+            <select
+              value={draft.permissionMode}
+              onChange={(event) =>
+                update(
+                  "permissionMode",
+                  event.target.value as AgentFormDraft["permissionMode"],
+                )
+              }
+              className={settingsSelectClass}
+            >
+              <option value="">{t("subagentsSettings.form.permissionInherit")}</option>
+              {PERMISSION_MODE_OPTIONS.map((mode) => (
+                <option key={mode} value={mode}>
+                  {t(`subagentsSettings.permissionMode.${mode}` as Parameters<typeof t>[0])}
+                </option>
+              ))}
+            </select>
+          </SelectShell>
+        </Field>
+        <Field label={t("subagentsSettings.form.maxTurns")}>
+          <input
+            value={draft.maxTurns}
+            onChange={(event) => update("maxTurns", event.target.value.replace(/[^\d]/g, ""))}
+            className={settingsInputClass}
+            inputMode="numeric"
+            placeholder={t("subagentsSettings.form.maxTurnsPlaceholder")}
+            autoComplete="off"
+          />
+        </Field>
+      </div>
+
+      <Field
+        label={t("subagentsSettings.form.disallowedTools")}
+        hint={t("subagentsSettings.form.disallowedToolsHint")}
+      >
+        <input
+          value={draft.disallowedToolsText}
+          onChange={(event) => update("disallowedToolsText", event.target.value)}
+          className={settingsInputClass}
+          autoComplete="off"
+          placeholder="Bash(git:*), Write"
+        />
+      </Field>
+
       {/* 整行开关（ZCode 同布局：左标题、右开关）。 */}
       <div className="flex items-center justify-between gap-4 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2.5">
         <p className="min-w-0 text-ui-base font-medium text-[var(--color-foreground)]">

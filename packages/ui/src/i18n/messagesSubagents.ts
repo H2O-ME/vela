@@ -61,6 +61,7 @@ export const subagentsMessages = {
   "subagentsSettings.form.toolsHint": "勾选允许该子智能体使用的工具",
   "subagentsSettings.form.toolsAllHint": "使用全部工具",
   "subagentsSettings.form.disallowedTools": "禁用工具",
+  "subagentsSettings.form.disallowedToolsHint": "工具名或带内容前缀的规则，用逗号分隔",
   "subagentsSettings.form.permissionMode": "权限模式",
   "subagentsSettings.form.permissionInherit": "继承会话",
   "subagentsSettings.permissionMode.default": "默认",

@@ -236,9 +236,16 @@ export function SubagentsSettingsSection() {
 
   return (
     <div className="space-y-6">
-      {/* 作用域条 + 计数 + 搜索（ZCode 顶部工具行）。 */}
+      {/* 作用域条 + 计数 + 搜索（ZCode 顶部工具行）。
+          作用域条在 Vela 是**静态标识**（单机单窗口只有一个作用域），
+          但照 ZCode 的 `PluginScopeMenu` 触发器外观渲染，并补上 `aria`
+          说明它不可切换——否则用户会像点菜单一样反复点它。 */}
       <div className="flex min-w-0 flex-wrap items-center gap-3">
-        <div className="flex h-8 items-center gap-2 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-2.5 text-ui-base text-[var(--color-foreground)]">
+        <div
+          role="group"
+          aria-label={t("subagentsSettings.scope.label")}
+          className="flex h-8 items-center gap-2 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-2.5 text-ui-base text-[var(--color-foreground)]"
+        >
           <span
             className="size-1.5 rounded-full bg-[var(--color-foreground-subtle)]"
             aria-hidden="true"
