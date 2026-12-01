@@ -76,6 +76,28 @@ export interface SubagentRuntimeHost {
     turn?: StartTurnOptions,
   ): Promise<void>;
   cancel(sessionId: string): void;
+  /**
+   * 在父会话写一条 subagent 行（照 ZCode subagent 镜像事件进事件日志）。
+   * 返回行号供终态更新；实现方（SessionRuntime）从 activeTurns 取父轮 turnId 并广播帧。
+   */
+  recordSubagentRow(input: {
+    parentSessionId: string;
+    parentToolCallId: string;
+    subagentType: string;
+    status: "running" | "success" | "failed" | "cancelled";
+    summaryText: string;
+    childSessionId: string;
+    startedAt: number;
+    endedAt?: number;
+  }): number | null;
+  /** 更新已写的 subagent 行终态（按 rowId 精确更新，不依赖 turn 是否还在跑）。 */
+  updateSubagentRow(input: {
+    parentSessionId: string;
+    rowId: number;
+    status: "running" | "success" | "failed" | "cancelled";
+    summaryText: string;
+    endedAt?: number;
+  }): void;
 }
 
 interface TaskRecord {
@@ -96,6 +118,8 @@ interface TaskRecord {
   stoppedBy?: "user" | "model";
   /** waitForTask 的等待者，finishTask 时逐个唤醒。 */
   waiters: Set<() => void>;
+  /** 父会话 subagent 行号（ZCode subagent 镜像事件的行）；终态据此精确更新。 */
+  subagentRowId?: number;
 }
 
 /** metadata.json 的终态字段（ZCode `SubagentRunMetadata` 的 Vela 子集）。 */
@@ -214,6 +238,21 @@ export class SubagentService implements SubagentPort {
       },
     };
     this.tasks.set(agentId, record);
+
+    // 父会话写 subagent 行（ZCode 把 subagent 镜像事件进事件日志，投影成独立行）。
+    // 与 Agent 工具行靠 parentToolCallId 配对；终态由 finishTask 按 rowId 更新。
+    const subagentRowId = this.runtime?.recordSubagentRow({
+      parentSessionId: request.parentSessionId,
+      parentToolCallId: request.parentToolCallId,
+      subagentType: profile.name,
+      status: "running",
+      summaryText: request.description,
+      childSessionId: child.id,
+      startedAt,
+    });
+    if (subagentRowId !== undefined && subagentRowId !== null) {
+      record.subagentRowId = subagentRowId;
+    }
 
     const identity: SubagentIdentity = {
       agentId,
@@ -354,6 +393,25 @@ export class SubagentService implements SubagentPort {
       ...(error !== undefined ? { error } : {}),
       ...(stoppedBy !== undefined ? { stoppedBy } : {}),
     })}`;
+
+    // 更新父会话 subagent 行终态（ZCode 镜像事件把 subagent 行翻成终态）。
+    // status 映射：completed→success / failed→failed / killed→cancelled。
+    if (task.subagentRowId !== undefined) {
+      const rowStatus =
+        status === "completed"
+          ? "success"
+          : status === "failed"
+            ? "failed"
+            : "cancelled";
+      this.runtime?.updateSubagentRow({
+        parentSessionId: task.parentSessionId,
+        rowId: task.subagentRowId,
+        status: rowStatus,
+        summaryText: summary,
+        endedAt: completedAt,
+      });
+    }
+
     const text = formatLocalAgentTaskNotification({
       taskId,
       toolUseId: task.parentToolCallId,

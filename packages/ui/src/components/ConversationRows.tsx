@@ -21,10 +21,14 @@ import {
   type ConversationRowOf,
 } from "@vela/shared";
 import { cn } from "../lib/cn.js";
+import type { OpenSubagentSideTabRequest } from "../lib/sidePaneTabs.js";
 import { useBottomFollowingScroll } from "../lib/scrollMask.js";
 import { t, type MessageId } from "../i18n/messages.js";
 import { CollapsiblePanel } from "./ui/collapsible.js";
-import { SubagentToolCallRow } from "./SubagentToolCallRow.js";
+import {
+  SubagentRowStandalone,
+  SubagentToolCallRow,
+} from "./SubagentToolCallRow.js";
 import {
   ToolElapsedTime,
   isRunningStatus,
@@ -61,10 +65,13 @@ export {
 export const ConversationRowView = memo(function ConversationRowView({
   row,
   onOpenChildSession,
+  subagentRow,
 }: {
   row: ConversationRow;
   /** Agent/Task 行"在侧边面板查看"入口（ZCode agentSummaryAction 同职责）。 */
-  onOpenChildSession?: (childSessionId: string) => void;
+  onOpenChildSession?: (request: OpenSubagentSideTabRequest) => void;
+  /** 配对的 subagent 行（ZCode agentToolCall item 同职责）；仅 Agent 工具行有。 */
+  subagentRow?: ConversationRowOf<"subagent">;
 }) {
   switch (row.kind) {
     case "userInput":
@@ -80,9 +87,18 @@ export const ConversationRowView = memo(function ConversationRowView({
         />
       );
     case "toolCall":
-      return <ToolCallRow row={row} onOpenChildSession={onOpenChildSession} />;
+      return (
+        <ToolCallRow
+          row={row}
+          onOpenChildSession={onOpenChildSession}
+          subagentRow={subagentRow}
+        />
+      );
     case "timelineMarker":
       return <TimelineMarker row={row} />;
+    // 孤立 subagent 行（未配对到 Agent 工具行的历史数据）：独立呈现，不丢数据。
+    case "subagent":
+      return <SubagentRowStandalone row={row} onOpenChildSession={onOpenChildSession} />;
     case "unreadable":
       // 逐行降级：读不懂的行只影响它自己，不影响整份快照（ZCode 同规则）。
       return (
@@ -227,15 +243,21 @@ function usePersistedToolOpen(
 export function ToolCallRow({
   row,
   onOpenChildSession,
+  subagentRow,
 }: {
   row: ToolRow;
-  onOpenChildSession?: (childSessionId: string) => void;
+  onOpenChildSession?: (request: OpenSubagentSideTabRequest) => void;
+  subagentRow?: ConversationRowOf<"subagent">;
 }) {
   // Agent/Task 走单行分支：ZCode 产品边界是"父对话只有摘要，完整子会话在侧面板"。
   // 必须在 useState 之前分流，否则两条渲染路径共用展开状态会互相污染。
   if (isSubagentDispatchToolName(row.toolName)) {
     return (
-      <SubagentToolCallRow row={row} onOpenChildSession={onOpenChildSession} />
+      <SubagentToolCallRow
+        row={row}
+        onOpenChildSession={onOpenChildSession}
+        subagentRow={subagentRow}
+      />
     );
   }
   return <ExpandableToolCallRow row={row} />;
@@ -430,7 +452,7 @@ export const ToolGroupRow = memo(
     onOpenChildSession,
   }: {
     rows: ToolGroupRowItem[];
-    onOpenChildSession?: (childSessionId: string) => void;
+    onOpenChildSession?: (request: OpenSubagentSideTabRequest) => void;
   }) {
     const first = rows[0];
     const [open, setOpen] = usePersistedToolOpen(

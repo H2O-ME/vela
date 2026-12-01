@@ -1,5 +1,8 @@
 import { useRef, useState } from "react";
 import { FileDiff, FolderOpen, Plus, SquareTerminal, X } from "lucide-react";
+import { WorkflowAgentFace } from "../workflow/WorkflowAgentFace.js";
+import { SUBAGENT_WORKFLOW_COLOR } from "../settings/subagentsSettingsShared.js";
+import { useToolPresentationCapabilities } from "../workflow/toolPresentationCapabilities.js";
 import { cn } from "../../lib/cn.js";
 import type { SidePaneTab } from "../../lib/sidePaneTabs.js";
 import { ContextMenu, type ContextMenuPoint } from "../ui/context-menu.js";
@@ -227,6 +230,22 @@ function SidePaneTabButton({
 }
 
 function SidePaneTabIcon({ tab }: { tab: SidePaneTab }) {
+  // 照 ZCode `SubagentTabAvatar`：子会话 tab 用瓦片脸头像，按 subagentType 取配置色。
+  // hook 在组件顶层无条件调用，符合 React 规则。
+  const capabilities = useToolPresentationCapabilities();
+  if (tab.kind === "session") {
+    const configured = capabilities.agentColor?.(tab.subagentType);
+    return (
+      <WorkflowAgentFace
+        avatarIndex={undefined}
+        name={tab.subagentType}
+        color={configured ? SUBAGENT_WORKFLOW_COLOR[configured] : undefined}
+        state="idle"
+        idle
+        className="size-3.5 min-h-3.5! min-w-3.5!"
+      />
+    );
+  }
   if (tab.kind === "terminal") {
     return <SquareTerminal className="size-3.5" strokeWidth={1.8} />;
   }

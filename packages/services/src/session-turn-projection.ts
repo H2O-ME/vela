@@ -61,6 +61,18 @@ export type NewRowPartial =
       source: ConversationRowOf<"systemReminder">["source"];
       text: string;
       skillsListingDelta?: ConversationRowOf<"systemReminder">["skillsListingDelta"];
+    }
+  | {
+      kind: "subagent";
+      parentToolCallId?: string;
+      subagentType: string;
+      status: ConversationRowOf<"subagent">["status"];
+      summaryText: string;
+      childSessionId?: string;
+      backgrounded?: true;
+      workId?: string;
+      startedAt?: number;
+      endedAt?: number;
     };
 
 export interface TurnProjectionWriter {

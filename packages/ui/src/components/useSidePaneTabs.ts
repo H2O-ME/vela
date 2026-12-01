@@ -71,11 +71,16 @@ export function useSidePaneTabs(activeProjectId: string | null) {
    * Agent/Task 行「在侧边面板查看」：按会话复用 tab 并展开面板。
    * 与 openFile 同形（ZCode 的 agent side pane 也从消息区打开）。
    */
-  const openSession = useCallback((sessionId: string, title: string) => {
-    const id = createId();
-    setState((current) => openSessionInSidePane(current, sessionId, title, () => id));
-    setOpen(true);
-  }, []);
+  const openSession = useCallback(
+    (sessionId: string, title: string, subagentType: string) => {
+      const id = createId();
+      setState((current) =>
+        openSessionInSidePane(current, sessionId, title, subagentType, () => id),
+      );
+      setOpen(true);
+    },
+    [],
+  );
 
   const activate = useCallback((tabId: string) => {
     setState((current) => activateSidePaneTab(current, tabId));

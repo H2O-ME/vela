@@ -165,6 +165,26 @@ test("subagent runs in a real child session and notifies the parent", async () =
     // 标题 = description（ZCode lifecycle 同语义）。
     assert.equal(child.title, "find matches");
 
+    // 照 ZCode：父会话写 subagent 行（镜像事件进事件日志），按 parentToolCallId
+    // 与 Agent 工具行配对；start 时为 running，终态由 finishTask 更新。
+    await waitFor(
+      () =>
+        harness.sessions
+          .readRows(harness.parentSessionId)
+          .some((row) => row.kind === "subagent" && row.parentToolCallId === "call_1"),
+      "subagent row in parent",
+    );
+    const startedSubagentRow = harness.sessions
+      .readRows(harness.parentSessionId)
+      .find(
+        (row): row is ConversationRowOf<"subagent"> =>
+          row.kind === "subagent" && row.parentToolCallId === "call_1",
+      );
+    assert.ok(startedSubagentRow);
+    assert.equal(startedSubagentRow.subagentType, "Explore");
+    assert.equal(startedSubagentRow.childSessionId, identity.childSessionId);
+    assert.equal(startedSubagentRow.status, "running");
+
     // 侧栏列表不出现 auxiliary 会话。
     const listed = harness.sessions.list({ projectId: child.projectId });
     assert.equal(
@@ -187,6 +207,20 @@ test("subagent runs in a real child session and notifies the parent", async () =
     assert.match(notification.text, /<status>completed<\/status>/);
     assert.match(notification.text, /"find matches" finished/);
     assert.match(notification.text, /Found 3 matches in src\/index\.ts\./);
+
+    // subagent 行终态由 finishTask 更新为 success（ZCode 镜像事件翻终态）。
+    await waitFor(
+      () =>
+        harness.sessions
+          .readRows(harness.parentSessionId)
+          .some(
+            (row) =>
+              row.kind === "subagent" &&
+              row.parentToolCallId === "call_1" &&
+              row.status === "success",
+          ),
+      "subagent row settled to success",
+    );
 
     // 输出目录：output.txt + metadata.json（ZCode 同布局）。
     const agentDir = join(

@@ -500,6 +500,61 @@ export class SessionRuntime {
     );
   }
 
+  /**
+   * 在父会话写 subagent 行（照 ZCode subagent 镜像事件进事件日志）。
+   * start 时父轮一定在 activeTurns（Agent 工具正在执行）；取不到时用子会话 id
+   * 作 turn 标签，保证行仍可展示。返回 rowId 供终态精确更新。
+   */
+  recordSubagentRow(input: {
+    parentSessionId: string;
+    parentToolCallId: string;
+    subagentType: string;
+    status: "running" | "success" | "failed" | "cancelled";
+    summaryText: string;
+    childSessionId: string;
+    startedAt: number;
+    endedAt?: number;
+  }): number | null {
+    const turnId = this.activeTurns.get(input.parentSessionId)?.turnId ?? input.childSessionId;
+    const row = this.frames.appendRow(input.parentSessionId, turnId, {
+      kind: "subagent",
+      parentToolCallId: input.parentToolCallId,
+      subagentType: input.subagentType,
+      status: input.status,
+      summaryText: input.summaryText,
+      childSessionId: input.childSessionId,
+      backgrounded: true,
+      startedAt: input.startedAt,
+      ...(input.endedAt !== undefined ? { endedAt: input.endedAt } : {}),
+    });
+    return row?.rowId ?? null;
+  }
+
+  /** 更新父会话 subagent 行终态（按 rowId，不依赖父轮是否还活跃）。 */
+  updateSubagentRow(input: {
+    parentSessionId: string;
+    rowId: number;
+    status: "running" | "success" | "failed" | "cancelled";
+    summaryText: string;
+    endedAt?: number;
+  }): void {
+    const rows = this.deps.sessions.readRows(input.parentSessionId);
+    const row = rows.find(
+      (candidate) => candidate.rowId === input.rowId && candidate.kind === "subagent",
+    );
+    if (!row) return;
+    const next = {
+      ...row,
+      status: input.status,
+      summaryText: input.summaryText,
+      ...(input.endedAt !== undefined ? { endedAt: input.endedAt } : {}),
+    } as ConversationRowOf<"subagent">;
+    this.frames.updateRow(input.parentSessionId, next, {
+      op: "row.upserted",
+      row: next,
+    });
+  }
+
   /** 提交一条用户输入，按权威路由处理（ZCode `inputRouting`）：运行中入队
    * （不写行、不报 session.busy），空闲立即开始；startNow 抢占 / queue 强制入队。 */
   submit(

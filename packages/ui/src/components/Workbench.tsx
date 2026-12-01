@@ -21,6 +21,7 @@ import { WorkspaceTerminalPanel } from "./WorkspaceTerminalPanel.js";
 import { DraftGreeting } from "./DraftGreeting.js";
 import { WorkspaceSidePane } from "./WorkspaceSidePane.js";
 import { useSidePaneTabs } from "./useSidePaneTabs.js";
+import type { OpenSubagentSideTabRequest } from "../lib/sidePaneTabs.js";
 import {
   WorkspaceHeader,
   ErrorBanner,
@@ -46,8 +47,7 @@ import {
 } from "../lib/sidebarPreferences.js";
 import { t } from "../i18n/messages.js";
 import { Button } from "./ui/button.js";
-import { ToolPresentationCapabilitiesProvider } from "./workflow/toolPresentationCapabilities.js";
-import { useAgentPresentationCapabilities } from "./workflow/useAgentPresentationCapabilities.js";
+import { AgentPresentationProvider } from "./workflow/AgentPresentationProvider.js";
 
 /**
  * 工作台外壳。
@@ -204,11 +204,6 @@ export function Workbench() {
 
   const activeProject =
     projects.find((project) => project.id === activeProjectId) ?? null;
-  // 工具行展示能力（照 ZCode SessionPane 的 agentColor）：从 subagents 清单
-  // 给 Agent 工具行的头像/身份名提供配置色，内置 Explore 才显示为青绿。
-  const agentPresentation = useAgentPresentationCapabilities(
-    activeProject?.rootPath ?? null,
-  );
   const activeSession =
     sessions.find((session) => session.id === activeSessionId) ?? null;
   // `titleSource === "default"` 表示标题尚未生成：即使旧库里残留英文
@@ -276,11 +271,12 @@ export function Workbench() {
   // Agent/Task 行 → 子会话只读 tab（ZCode agentSummaryAction 同职责：
   // 父对话只留摘要，完整 child timeline 从右侧面板看）。
   const openChildSession = useCallback(
-    (childSessionId: string) => {
-      const child = sessions.find((session) => session.id === childSessionId);
+    (request: OpenSubagentSideTabRequest) => {
+      const child = sessions.find((session) => session.id === request.childSessionId);
       sidePane.openSession(
-        childSessionId,
-        child?.title?.trim() || t("chat.toolCall.agent.launched"),
+        request.childSessionId,
+        request.title || child?.title?.trim() || t("chat.toolCall.agent.launched"),
+        request.subagentType.trim() || "general-purpose",
       );
     },
     [sessions, sidePane],
@@ -292,7 +288,7 @@ export function Workbench() {
   useScrollbarReveal(shellRef);
 
   return (
-    <ToolPresentationCapabilitiesProvider value={agentPresentation}>
+    <AgentPresentationProvider workspacePath={activeProject?.rootPath ?? null}>
     <div
       ref={shellRef}
       className="flex h-full w-full overflow-hidden bg-[var(--color-background-win-alt)] animate-in fade-in-0 duration-200 motion-reduce:animate-none"
@@ -593,6 +589,6 @@ export function Workbench() {
         </div>
       ) : null}
     </div>
-    </ToolPresentationCapabilitiesProvider>
+    </AgentPresentationProvider>
   );
 }

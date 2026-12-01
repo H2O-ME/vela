@@ -1,5 +1,31 @@
 import type { ConversationRow } from "@vela/shared";
 
+/** 工作项是否处于运行中（照 ZCode conversationTurnRenderUnits 的 running 判定）。 */
+export function isRowRunning(row: ConversationRow): boolean {
+  switch (row.kind) {
+    case "assistantText":
+    case "reasoning":
+      return row.state === "streaming";
+    case "toolCall":
+      return (
+        row.status === "inputStreaming" ||
+        row.status === "pendingApproval" ||
+        row.status === "running"
+      );
+    case "timelineMarker":
+      return row.marker.status === "running";
+    // 同轮仍在运行的 subagent 行算运行中（ZCode conversationTurnRenderUnits）。
+    case "subagent":
+      return row.status === "running";
+    case "unreadable":
+    // turnHeader / userInput / systemReminder 是容器/隐藏行，不算"运行中工作项"。
+    case "turnHeader":
+    case "userInput":
+    case "systemReminder":
+      return false;
+  }
+}
+
 /**
  * 工作项可见性：空白正文段不算一行。
  *

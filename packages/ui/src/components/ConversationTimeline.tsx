@@ -6,8 +6,10 @@ import type {
   TurnHeaderRow,
 } from "@vela/shared";
 import { cn } from "../lib/cn.js";
+import type { OpenSubagentSideTabRequest } from "../lib/sidePaneTabs.js";
+import { pairSubagentRows } from "../lib/subagentRowPairing.js";
 import { CONVERSATION_CONTENT_WIDTH_CLASS_NAME } from "../lib/conversationLayout.js";
-import { isVisibleWorkRow } from "../lib/conversationRowVisibility.js";
+import { isRowRunning, isVisibleWorkRow } from "../lib/conversationRowVisibility.js";
 import { useStickToBottom } from "../lib/useStickToBottom.js";
 import { usePrependHistory } from "../lib/usePrependHistory.js";
 import { timelineScrollRequests } from "../lib/timelineScrollRequests.js";
@@ -103,7 +105,7 @@ export function ConversationTimeline({
   /** 文件变更行点击 → 打开右侧预览面板（ZCode onOpenCodeViewer 同职责）。 */
   onOpenFilePreview?: (relativePath: string) => void;
   /** Agent/Task 行 → 打开子会话只读时间线（ZCode agentSummaryAction 同职责）。 */
-  onOpenChildSession?: (childSessionId: string) => void;
+  onOpenChildSession?: (request: OpenSubagentSideTabRequest) => void;
 }) {
   const {
     ref: scroller,
@@ -312,7 +314,7 @@ const TurnSection = memo(
     sessionId: string | null;
     showWorking: boolean;
     onOpenFilePreview?: (relativePath: string) => void;
-    onOpenChildSession?: (childSessionId: string) => void;
+    onOpenChildSession?: (request: OpenSubagentSideTabRequest) => void;
   }) {
     const header = turn.header;
     const userRows = turn.rows.filter(
@@ -495,32 +497,31 @@ const TurnSection = memo(
     prev.turn.rows.every((row, index) => row === next.turn.rows[index]),
 );
 
-function isRowRunning(row: WorkRow): boolean {
-  switch (row.kind) {
-    case "assistantText":
-    case "reasoning":
-      return row.state === "streaming";
-    case "toolCall":
-      return (
-        row.status === "inputStreaming" ||
-        row.status === "pendingApproval" ||
-        row.status === "running"
-      );
-    case "timelineMarker":
-      return row.marker.status === "running";
-    case "unreadable":
-      return false;
-  }
-}
-
 function WorkItems({
   rows,
   onOpenChildSession,
 }: {
   rows: WorkRow[];
-  onOpenChildSession?: (childSessionId: string) => void;
+  onOpenChildSession?: (request: OpenSubagentSideTabRequest) => void;
 }) {
-  const entries = useMemo(() => groupWorkRows(rows), [rows]);
+  // 照 ZCode `buildAssistantWorkRenderItems`：先按 parentToolCallId 精确配对
+  // Agent 工具行与 subagent 行；被配对的 subagent 行不再单独成行（它的身份、
+  // childSessionId、终态与摘要合并进 Agent 工具行）。
+  const pairing = useMemo(() => pairSubagentRows(rows), [rows]);
+  const visibleRows = useMemo(
+    () => rows.filter((row) => !(row.kind === "subagent" && pairing.claimedRowIds.has(row.rowId))),
+    [rows, pairing],
+  );
+  // 配对的 Agent 工具行是分组边界（ZCode `groupConsecutiveAssistantSummaries`：
+  // agentToolCall item 不进统计组），单独成行以展示 subagent 身份与打开入口。
+  const agentToolRowIds = useMemo(
+    () => new Set(pairing.byToolRowId.keys()),
+    [pairing],
+  );
+  const entries = useMemo(
+    () => groupWorkRows(visibleRows, agentToolRowIds),
+    [visibleRows, agentToolRowIds],
+  );
   return (
     <div className="flex w-full flex-col gap-1" data-conversation-work-items="">
       {entries.map((entry) =>
@@ -535,6 +536,11 @@ function WorkItems({
             key={entry.row.rowId}
             row={entry.row}
             onOpenChildSession={onOpenChildSession}
+            subagentRow={
+              entry.row.kind === "toolCall"
+                ? pairing.byToolRowId.get(entry.row.rowId)
+                : undefined
+            }
           />
         ),
       )}
@@ -543,7 +549,7 @@ function WorkItems({
 }
 
 /** 连续工具调用折叠成统计行（ZCode `ConsecutiveSummaryGroup` 同构）。 */
-function groupWorkRows(rows: WorkRow[]): WorkEntry[] {
+function groupWorkRows(rows: WorkRow[], agentToolRowIds: ReadonlySet<number> = new Set()): WorkEntry[] {
   const entries: WorkEntry[] = [];
   let pending: ToolGroupRowItem[] = [];
 
@@ -565,6 +571,12 @@ function groupWorkRows(rows: WorkRow[]): WorkEntry[] {
   };
 
   for (const row of rows) {
+    // 配对的 Agent 工具行单独成行（ZCode 把它当分组边界，不折叠进统计组）。
+    if (row.rowId !== undefined && agentToolRowIds.has(row.rowId)) {
+      flush();
+      entries.push({ kind: "row", row });
+      continue;
+    }
     // 组成员 = reasoning + 可归类工具（ZCode `groupConsecutiveAssistantSummaries`）；
     // 思考-工具交替时只有一个组，模型"想一下调一下"不再被拆散。
     // 审批中的工具不进组、单独提行——审批是关键交互，不能被折叠进统计组。

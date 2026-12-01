@@ -51,6 +51,8 @@ export interface SessionSidePaneTab extends SidePaneTabBase {
   kind: "session";
   /** 被查看的子会话 id（`subagent_child`）。 */
   sessionId: string;
+  /** 子智能体身份（ZCode `SubagentSessionSidePaneTab.subagentType`）：tab 头像着色用。 */
+  subagentType: string;
 }
 
 export type SidePaneTab =
@@ -58,6 +60,16 @@ export type SidePaneTab =
   | TerminalSidePaneTab
   | NewTabSidePaneTab
   | SessionSidePaneTab;
+
+/**
+ * 从会话 Agent 行打开子会话 tab 的请求（照 ZCode `OpenSubagentSideTabRequest`）。
+ * 用单个对象而不是散装位置参数，与 ZCode 保持一致且便于后续加 parentSessionId 等字段。
+ */
+export interface OpenSubagentSideTabRequest {
+  childSessionId: string;
+  subagentType: string;
+  title?: string;
+}
 
 export interface SidePaneTabState {
   tabs: SidePaneTab[];
@@ -179,6 +191,7 @@ export function openSessionInSidePane(
   state: SidePaneTabState | null,
   sessionId: string,
   title: string,
+  subagentType: string,
   createId: () => string,
 ): SidePaneTabState {
   const existing = state?.tabs.find(
@@ -199,6 +212,7 @@ export function openSessionInSidePane(
     title,
     openedAt: Date.now(),
     sessionId,
+    subagentType,
   };
   return prependSidePaneTab(state, tab);
 }

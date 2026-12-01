@@ -12,9 +12,9 @@ import { chatAttachmentRefSchema } from "./attachment.js";
  *
  * 行类型集合是 ZCode 的**子集**，不是自造集合：
  * - 已实现：`turnHeader` / `userInput` / `assistantText` / `reasoning` / `toolCall` /
- *   `timelineMarker`。
- * - ZCode 另有 `artifact` / `subagent` / `hookInvocation`，对应能力（产物、子代理、
- *   hooks）在 Vela 尚未实现，落地时按 ZCode 的形状追加，不要新造行类型。
+ *   `timelineMarker` / `systemReminder` / `subagent`。
+ * - ZCode 另有 `artifact` / `hookInvocation`，对应能力（产物、hooks）在 Vela
+ *   尚未实现，落地时按 ZCode 的形状追加，不要新造行类型。
  *
  * 曾经的 `turnDivider` / `notice` 是自造类型，已按 ZCode 替换：
  * - turn 边界与终态属于 `turnHeader`（`state` 闭集 `completedSuccess` /
@@ -29,6 +29,7 @@ export const rowKindSchema = z.enum([
   "toolCall",
   "timelineMarker",
   "systemReminder",
+  "subagent",
 ]);
 
 export type RowKind = z.infer<typeof rowKindSchema>;
@@ -309,6 +310,32 @@ export const systemReminderRowSchema = rowBaseSchema.extend({
 export type SystemReminderRow = z.infer<typeof systemReminderRowSchema>;
 
 /**
+ * 子智能体执行行（照 ZCode `subagentRowSchema` 逐字）。
+ *
+ * 与 Agent/Task 工具行**分开**：工具行表达"发起了一次工具调用"，subagent 行表达
+ * "派生了一个子智能体生命周期"。两者靠 `parentToolCallId` 精确配对——并发
+ * spawn 时工具行按模型输出顺序到达，subagent 行按调度顺序到达，FIFO 会错配。
+ *
+ * 存在 `childSessionId` → UI 可下钻订阅对应子会话（不内嵌 child rows）。
+ * Vela 的 child session 已是真实会话行（sessionKind=subagent_child）。
+ */
+export const subagentRowSchema = rowBaseSchema.extend({
+  kind: z.literal("subagent"),
+  /** 触发该子智能体的 Agent/Task 工具调用（并发 spawn 的配对依据）。 */
+  parentToolCallId: z.string().optional(),
+  subagentType: z.string(),
+  status: z.enum(["running", "success", "failed", "cancelled"]),
+  summaryText: z.string(),
+  childSessionId: z.string().optional(),
+  backgrounded: z.literal(true).optional(),
+  workId: z.string().optional(),
+  startedAt: timestampSchema.optional(),
+  endedAt: timestampSchema.optional(),
+});
+
+export type SubagentRow = z.infer<typeof subagentRowSchema>;
+
+/**
  * wire 上的行。deltas（`row.appended` / `row.upserted`）用它，
  * 解析失败必须拒帧——丢一条行变更会让客户端投影与权威发散。
  */
@@ -320,6 +347,7 @@ export const conversationRowSchema = z.discriminatedUnion("kind", [
   toolCallRowSchema,
   timelineMarkerRowSchema,
   systemReminderRowSchema,
+  subagentRowSchema,
 ]);
 
 export type WireConversationRow = z.infer<typeof conversationRowSchema>;

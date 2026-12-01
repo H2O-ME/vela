@@ -1,5 +1,5 @@
 import { SquareIcon, XIcon } from "lucide-react";
-import { AGENT_TYPE } from "@vela/shared";
+import { AGENT_TYPE, type ConversationRowOf } from "@vela/shared";
 import { cn } from "../lib/cn.js";
 import { t } from "../i18n/messages.js";
 import {
@@ -7,7 +7,9 @@ import {
   agentColor,
   faceStateForToolStatus,
 } from "./workflow/WorkflowAgentFace.js";
+import type { FaceState } from "./workflow/workflowFaceMotion.js";
 import { SUBAGENT_WORKFLOW_COLOR } from "./settings/subagentsSettingsShared.js";
+import type { OpenSubagentSideTabRequest } from "../lib/sidePaneTabs.js";
 import { useToolPresentationCapabilities } from "./workflow/toolPresentationCapabilities.js";
 import { ToolElapsedTime, type ToolRow } from "./toolRowShared.js";
 
@@ -38,6 +40,17 @@ function agentFaceStatus(row: ToolRow): AgentFaceStatus {
   if (row.status === "success") return "done";
   if (row.status === "error") return "failed";
   return "stopped";
+}
+
+/** 照 ZCode `faceState`：running→scanning、done→content、failed→sad，其余 waiting。 */
+function faceStateForAgentStatus(status: AgentFaceStatus): FaceState {
+  return status === "running"
+    ? "scanning"
+    : status === "done"
+      ? "content"
+      : status === "failed"
+        ? "sad"
+        : "waiting";
 }
 
 function readInputString(row: ToolRow, key: string): string | undefined {
@@ -87,23 +100,36 @@ function statusText(row: ToolRow, status: AgentFaceStatus): string {
 export function SubagentToolCallRow({
   row,
   onOpenChildSession,
+  subagentRow,
 }: {
   row: ToolRow;
-  onOpenChildSession?: (childSessionId: string) => void;
+  onOpenChildSession?: (request: OpenSubagentSideTabRequest) => void;
+  /** 配对的 subagent 行（ZCode `ConversationAgentToolCallRow` 的 item.subagentRow）。 */
+  subagentRow?: ConversationRowOf<"subagent">;
 }) {
-  const status = agentFaceStatus(row);
-  const name = subagentType(row);
+  // 照 ZCode：身份、childSessionId、终态、活动摘要优先取配对的 subagent 行；
+  // 历史数据（没有 subagent 行）回退到工具行 input/output（ZCode 同样兼容旧数据）。
+  const name = subagentRow?.subagentType ?? subagentType(row);
   const label = agentNameText(name);
-  const primary = primaryText(row);
+  const primary = subagentRow?.summaryText || primaryText(row);
+  const status: AgentFaceStatus = subagentRow
+    ? subagentRow.status === "running"
+      ? "running"
+      : subagentRow.status === "success"
+        ? "done"
+        : subagentRow.status === "failed"
+          ? "failed"
+          : "stopped"
+    : agentFaceStatus(row);
+  const childSessionId =
+    subagentRow?.childSessionId ??
+    row.output?.text.match(/childSessionId:\s*(\S+)/)?.[1];
   // 照 ZCode `agent.tsx`：显式配置色优先（内置 Explore=cyan → 青绿），
   // 未配置时按名字取 workflow 色；身份未就绪时保持中性。
   const configuredColor = useToolPresentationCapabilities().agentColor?.(name);
   const identityColor = configuredColor
     ? SUBAGENT_WORKFLOW_COLOR[configuredColor]
     : agentColor(undefined, name);
-  // childSessionId 来自启动回执（AgentBackgroundedOutput 的同一份事实）；
-  // 行上没有结构化字段，按文本取一次即可，取不到就只是不可跳转。
-  const childSessionId = row.output?.text.match(/childSessionId:\s*(\S+)/)?.[1];
   const canOpen = childSessionId !== undefined && onOpenChildSession !== undefined;
 
   // 照 ZCode：摘要与身份名重复时不再显示，等待态用状态词替换重复摘要。
@@ -126,7 +152,11 @@ export function SubagentToolCallRow({
     ) : null;
 
   const activate = (): void => {
-    if (canOpen && childSessionId) onOpenChildSession?.(childSessionId);
+    // 照 ZCode `openSubagentSessionFromSummary`：用单个 request 对象传身份，
+    // 右侧 tab 头像据此取配置色（内置 Explore 青绿）。
+    if (canOpen && childSessionId) {
+      onOpenChildSession?.({ childSessionId, subagentType: name, title: primary });
+    }
   };
 
   return (
@@ -158,7 +188,7 @@ export function SubagentToolCallRow({
           name={name}
           avatarIndex={undefined}
           color={identityColor}
-          state={faceStateForToolStatus(row.status)}
+          state={subagentRow ? faceStateForAgentStatus(status) : faceStateForToolStatus(row.status)}
           showCompletionMark={status === "done"}
           className="size-4 min-h-4! min-w-4!"
         />
@@ -181,6 +211,83 @@ export function SubagentToolCallRow({
         </span>
       ) : null}
       {status === "running" ? <ToolElapsedTime startedAt={row.startedAt} /> : null}
+    </div>
+  );
+}
+
+/**
+ * 孤立的 subagent 行渲染出口（历史数据：没有配对到 Agent 工具行时）。
+ * ZCode 的 subagent 行未 claimed 时独立成行（`buildAssistantWorkRenderItems`），
+ * 这里用同一套身份色/头像呈现，避免数据静默丢失。
+ */
+export function SubagentRowStandalone({
+  row,
+  onOpenChildSession,
+}: {
+  row: ConversationRowOf<"subagent">;
+  onOpenChildSession?: (request: OpenSubagentSideTabRequest) => void;
+}) {
+  const configuredColor = useToolPresentationCapabilities().agentColor?.(row.subagentType);
+  const identityColor = configuredColor
+    ? SUBAGENT_WORKFLOW_COLOR[configuredColor]
+    : agentColor(undefined, row.subagentType);
+  const label = agentNameText(row.subagentType);
+  const faceStatus: FaceState =
+    row.status === "running"
+      ? "scanning"
+      : row.status === "success"
+        ? "content"
+        : row.status === "failed"
+          ? "sad"
+          : "waiting";
+  const canOpen = row.childSessionId !== undefined && onOpenChildSession !== undefined;
+  const activate = (): void => {
+    if (canOpen && row.childSessionId) {
+      onOpenChildSession?.({
+        childSessionId: row.childSessionId,
+        subagentType: row.subagentType,
+        title: row.summaryText,
+      });
+    }
+  };
+  return (
+    <div
+      role={canOpen ? "button" : undefined}
+      tabIndex={canOpen ? 0 : undefined}
+      onClick={canOpen ? activate : undefined}
+      onKeyDown={
+        canOpen
+          ? (event) => {
+              if (event.key === "Enter" || event.key === " ") {
+                event.preventDefault();
+                activate();
+              }
+            }
+          : undefined
+      }
+      className={cn(
+        "group/tool-summary inline-flex max-w-full items-center gap-2 self-start text-ui-base",
+        canOpen && "cursor-pointer",
+      )}
+    >
+      <span className="flex items-center gap-2" style={{ color: identityColor }}>
+        <WorkflowAgentFace
+          name={row.subagentType}
+          avatarIndex={undefined}
+          color={identityColor}
+          state={faceStatus}
+          showCompletionMark={row.status === "success"}
+          className="size-4 min-h-4! min-w-4!"
+        />
+        <span className="inline-flex max-w-36 items-center truncate text-ui-base font-normal leading-[1.5]">
+          {label}
+        </span>
+      </span>
+      {row.summaryText ? (
+        <span className="min-w-0 max-w-full truncate text-[var(--color-foreground-subtlest)]">
+          {row.summaryText}
+        </span>
+      ) : null}
     </div>
   );
 }
