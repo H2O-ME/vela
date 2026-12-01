@@ -1,47 +1,85 @@
-import { ExternalLink } from "lucide-react";
+import { SquareIcon, XIcon } from "lucide-react";
 import { AGENT_TYPE } from "@vela/shared";
 import { cn } from "../lib/cn.js";
 import { t } from "../i18n/messages.js";
-import { WorkflowAgentFace, faceStateForToolStatus } from "./workflow/WorkflowAgentFace.js";
-import { ToolElapsedTime, isRunningStatus, type ToolRow } from "./toolRowShared.js";
+import {
+  WorkflowAgentFace,
+  agentColor,
+  faceStateForToolStatus,
+} from "./workflow/WorkflowAgentFace.js";
+import { ToolElapsedTime, type ToolRow } from "./toolRowShared.js";
 
 /**
- * Agent/Task 工具行（照 ZCode `ToolCallBlocks/renderers/agent.tsx` 的产品边界）。
+ * Agent/Task 工具行（照 ZCode `ToolCallBlocks/renderers/agent.tsx` 逐条对齐）。
  *
- * 与普通工具行的区别（ZCode 原注释同结论）：父对话里只保留**单行摘要**，
- * 不提供展开入口——完整 child timeline 从右侧面板 tab 查看
- * （`SubagentSessionPane`）。所以这一行没有 `usePersistedToolOpen`。
+ * 产品边界同 ZCode：父对话里只保留**单行摘要**，不提供展开入口——完整 child
+ * timeline 从右侧面板查看。因此这一行没有 `usePersistedToolOpen`，也不放来源
+ * badge（agent.tsx 把 sourceLabel 设为 undefined，避免与身份名重复）。
  *
- * 身份标签是 subagent_type（哪个 agent 在做事），摘要取 input.description；
- * 状态文字在非运行态补一句"已完成/已停止"，因为这一行没有轮状态行可依赖。
+ * 可见呈现照 ZCode：
+ * - 头像机身色取身份色；完成时显示绿色勾徽标（`showCompletionMark`）；
+ * - 身份名把连字符换空格并对每个单词首字母大写（`AgentNameText`）；
+ * - 摘要取 description，与身份名重复时不再显示（等待态用状态词替换）；
+ * - 运行/完成不显示状态文字（靠表情与勾区分），等待/失败/停止才显示；
+ * - 整行是"在右侧打开"入口（ZCode `summaryAction` 的 role=button 形态）。
  *
- * 头像照 ZCode 用 `WorkflowAgentFace`：机身色按 agent 名字散列，表情由工具
- * 状态决定（运行 → 巡视、完成 → 开心、失败 → 沮丧、等待 → 省略号）。
- * 偏离：Vela 没有 workflow 的身份色配置（`agentColor` capability），
- * 也不显示完成徽标，状态区分只靠表情 + 行尾文字。
+ * 偏离 ZCode：Vela 的 ToolRow 没有子工具调用树（`childToolCalls`），因此运行
+ * 态拿不到"最新子工具活动摘要"；耗时 `ToolElapsedTime` 是 Vela 补充的反馈。
  */
 
-/** Agent/Task 的输入摘要就是调用方写的任务描述（ZCode primaryText 同来源）。 */
-function subagentDescription(row: ToolRow): string {
-  if (typeof row.input === "object" && row.input !== null) {
-    const value = (row.input as Record<string, unknown>).description;
-    if (typeof value === "string" && value.trim().length > 0) return value.trim();
-  }
-  return "";
+type AgentFaceStatus = "pending" | "running" | "done" | "failed" | "stopped";
+
+/** Vela 工具状态 → ZCode faceStatus（pending/running/done/failed/stopped）。 */
+function agentFaceStatus(row: ToolRow): AgentFaceStatus {
+  if (row.status === "inputStreaming" || row.status === "pendingApproval") return "pending";
+  if (row.status === "running") return "running";
+  if (row.status === "success") return "done";
+  if (row.status === "error") return "failed";
+  return "stopped";
 }
 
-/**
- * 身份标签：subagent_type 缺省为 general-purpose（ZCode `getAgentKindLabel`
- * 同语义）。连字符换成空格以便展示（ZCode `AgentNameText` 同做法）。
- */
-function subagentTypeLabel(row: ToolRow): string {
+function readInputString(row: ToolRow, key: string): string | undefined {
   if (typeof row.input === "object" && row.input !== null) {
-    const value = (row.input as Record<string, unknown>).subagent_type;
-    if (typeof value === "string" && value.trim().length > 0) {
-      return value.trim().replace(/-/g, " ");
-    }
+    const value = (row.input as Record<string, unknown>)[key];
+    if (typeof value === "string" && value.trim().length > 0) return value.trim();
   }
-  return AGENT_TYPE.GeneralPurpose.replace(/-/g, " ");
+  return undefined;
+}
+
+/** 身份标签：subagent_type 缺省 general-purpose（ZCode `getAgentKindLabel` 同语义）。 */
+function subagentType(row: ToolRow): string {
+  return readInputString(row, "subagent_type") ?? AGENT_TYPE.GeneralPurpose;
+}
+
+/** 照 ZCode `AgentNameText`：连字符换空格 + 每个单词首字母大写。 */
+function agentNameText(name: string): string {
+  return name.replace(/-/g, " ").replace(/\b\p{L}/gu, (letter) => letter.toUpperCase());
+}
+
+/** 照 ZCode `getAgentPrimaryText`：description → subagent_type → 通用兜底。 */
+function primaryText(row: ToolRow): string {
+  const description = readInputString(row, "description");
+  if (description) return description;
+  const type = readInputString(row, "subagent_type");
+  if (type) return agentNameText(type);
+  return t("chat.toolCall.agent.fallback");
+}
+
+function statusText(row: ToolRow, status: AgentFaceStatus): string {
+  switch (status) {
+    case "pending":
+      return row.status === "pendingApproval"
+        ? t("chat.toolCall.status.pendingApproval")
+        : t("chat.toolCall.status.inputStreaming");
+    case "running":
+      return t("chat.toolCall.status.running");
+    case "done":
+      return t("chat.toolCall.status.success");
+    case "failed":
+      return t("chat.toolCall.status.error");
+    case "stopped":
+      return t("chat.toolCall.status.cancelled");
+  }
 }
 
 export function SubagentToolCallRow({
@@ -51,73 +89,92 @@ export function SubagentToolCallRow({
   row: ToolRow;
   onOpenChildSession?: (childSessionId: string) => void;
 }) {
-  const running = isRunningStatus(row.status);
-  const failed = row.status === "error";
-  const cancelled = row.status === "cancelled";
-  const summary = subagentDescription(row);
+  const status = agentFaceStatus(row);
+  const name = subagentType(row);
+  const label = agentNameText(name);
+  const primary = primaryText(row);
+  // ZCode 未显式配置颜色时按名字取 workflow 色；Vela 入参没有 color，走同一兜底。
+  const identityColor = agentColor(undefined, name);
   // childSessionId 来自启动回执（AgentBackgroundedOutput 的同一份事实）；
   // 行上没有结构化字段，按文本取一次即可，取不到就只是不可跳转。
   const childSessionId = row.output?.text.match(/childSessionId:\s*(\S+)/)?.[1];
-  const openable =
-    childSessionId !== undefined && onOpenChildSession !== undefined;
+  const canOpen = childSessionId !== undefined && onOpenChildSession !== undefined;
 
-  const statusLabel = cancelled
-    ? t("chat.toolCall.status.cancelled")
-    : failed
-      ? t("chat.toolCall.failed")
-      : running
-        ? t("chat.toolCall.agent.running")
-        : t("chat.toolCall.agent.finished");
+  // 照 ZCode：摘要与身份名重复时不再显示，等待态用状态词替换重复摘要。
+  const hasDuplicateSummary = primary.trim() === label.trim();
+  const showPendingInSummary = hasDuplicateSummary && status === "pending";
+  const summaryText = hasDuplicateSummary
+    ? showPendingInSummary
+      ? statusText(row, status)
+      : ""
+    : primary;
+
+  // 照 ZCode：运行/完成不显示状态文字（完成靠头像勾、运行靠表情），
+  // 只有等待/失败/停止保留状态词与图标。
+  const showStatusLabel = !showPendingInSummary && status !== "running" && status !== "done";
+  const statusIndicator =
+    status === "failed" ? (
+      <XIcon aria-hidden className="size-3.5" />
+    ) : status === "stopped" ? (
+      <SquareIcon aria-hidden className="size-3.5" />
+    ) : null;
+
+  const activate = (): void => {
+    if (canOpen && childSessionId) onOpenChildSession?.(childSessionId);
+  };
 
   return (
-    <div className="flex w-full min-w-0 flex-col">
-      <div className="group/tool-summary flex min-w-0 max-w-full items-center gap-2 self-start text-ui-base">
+    <div
+      role={canOpen ? "button" : undefined}
+      tabIndex={canOpen ? 0 : undefined}
+      aria-label={canOpen ? t("chat.toolCall.agent.openInSidePane") : undefined}
+      onClick={canOpen ? activate : undefined}
+      onKeyDown={
+        canOpen
+          ? (event) => {
+              if (event.key === "Enter" || event.key === " ") {
+                event.preventDefault();
+                activate();
+              }
+            }
+          : undefined
+      }
+      title={primary}
+      className={cn(
+        "group/tool-summary inline-flex max-w-full items-center gap-2 self-start text-ui-base transition-colors",
+        canOpen &&
+          "cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-input-border-focused)]",
+      )}
+    >
+      {/* 用块级 flex，避免名字行盒的基线留白使头像与名字高于摘要。 */}
+      <span className="flex items-center gap-2" style={{ color: identityColor }}>
         <WorkflowAgentFace
-          name={subagentTypeLabel(row)}
+          name={name}
           avatarIndex={undefined}
+          color={identityColor}
           state={faceStateForToolStatus(row.status)}
+          showCompletionMark={status === "done"}
           className="size-4 min-h-4! min-w-4!"
         />
         <span
-          className={cn(
-            "shrink-0 whitespace-nowrap font-normal capitalize",
-            running && !failed
-              ? "animated-gradient-text text-[var(--color-foreground-subtle)]"
-              : failed
-                ? "text-[var(--color-danger)]"
-                : "text-[var(--color-foreground-subtle)]",
-          )}
+          className="inline-flex max-w-36 items-center truncate text-ui-base font-normal leading-[1.5]"
+          title={name}
         >
-          {subagentTypeLabel(row)}
+          {label}
         </span>
-        {summary.length > 0 ? (
-          <span className="min-w-0 max-w-full truncate text-[var(--color-foreground-subtlest)]">
-            {summary}
-          </span>
-        ) : null}
-        {running && !failed ? (
-          <ToolElapsedTime startedAt={row.startedAt} />
-        ) : (
-          <span className="shrink-0 text-ui-sm text-[var(--color-foreground-subtlest)]">
-            {statusLabel}
-          </span>
-        )}
-        {openable ? (
-          <button
-            type="button"
-            onClick={() => onOpenChildSession?.(childSessionId)}
-            title={t("chat.toolCall.agent.open")}
-            aria-label={t("chat.toolCall.agent.open")}
-            className="shrink-0 rounded p-0.5 text-[var(--color-foreground-subtlest)] opacity-0 transition-opacity hover:text-[var(--color-foreground)] group-hover/tool-summary:opacity-100"
-          >
-            <ExternalLink
-              className="size-3.5"
-              strokeWidth={2}
-              aria-hidden="true"
-            />
-          </button>
-        ) : null}
-      </div>
+      </span>
+      {summaryText.length > 0 ? (
+        <span className="min-w-0 max-w-full truncate text-[var(--color-foreground-subtlest)]">
+          {summaryText}
+        </span>
+      ) : null}
+      {showStatusLabel && statusIndicator ? (
+        <span className="inline-flex shrink-0 items-center gap-1.5 text-[var(--color-foreground-subtle)]">
+          {statusIndicator}
+          <span className="whitespace-nowrap">{statusText(row, status)}</span>
+        </span>
+      ) : null}
+      {status === "running" ? <ToolElapsedTime startedAt={row.startedAt} /> : null}
     </div>
   );
 }

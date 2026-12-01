@@ -43,6 +43,63 @@ export function agentColor(avatarIndex: number | undefined, name: string): strin
   ]!;
 }
 
+/**
+ * Agent 终态徽标（照 ZCode `WorkflowAgentFace.tsx` 的 `AgentResultBadge` 移植）。
+ *
+ * 修复原因：ZCode 的 Agent 工具行在完成时给头像右下角加绿色勾，失败/停止给
+ * 叉与方块；Vela 之前没有这层，导致会话里的子代理行只能靠行尾文字区分终态，
+ * 与 ZCode 的可见呈现不一致。徽标是内联 SVG，不依赖额外 CSS。
+ *
+ * 偏离：ZCode 用 `--color-success-foreground` / `--color-destructive-foreground`
+ * 作为勾色，Vela 没有这两个 token，改用 `--color-background`——它在这两套主题
+ * 下分别是近白与近黑，与 ZCode 的前景色等价且对比度更稳。
+ */
+export type AgentResult = "completed" | "stopped" | "failed";
+
+export function AgentResultBadge({ result }: { result: AgentResult }) {
+  const fill =
+    result === "completed"
+      ? "var(--color-success)"
+      : result === "failed"
+        ? "var(--color-danger)"
+        : "var(--color-foreground-subtle)";
+  const foreground = "var(--color-background)";
+  return (
+    <g
+      data-agent-result-badge={result}
+      data-subagent-completion-badge={result === "completed" ? "" : undefined}
+    >
+      {/* 次要前景 token 含透明度；先垫背景，避免灰底透出头像颜色。 */}
+      <circle cx={3} cy={17} r={5.5} fill="var(--color-background)" />
+      <circle
+        cx={3}
+        cy={17}
+        r={5.5}
+        fill={fill}
+        stroke="var(--color-background)"
+        strokeWidth={1.5}
+      />
+      {result === "completed" ? (
+        <path
+          d="m0.5 17 1.7 1.7 3.3-3.4"
+          fill="none"
+          stroke={foreground}
+          strokeWidth={1.5}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      ) : result === "stopped" ? (
+        <rect x={1} y={15} width={4} height={4} rx={0.5} fill={foreground} />
+      ) : (
+        <g fill={foreground}>
+          <rect x={2.25} y={13.7} width={1.5} height={4} rx={0.75} />
+          <circle cx={3} cy={19.4} r={0.8} />
+        </g>
+      )}
+    </g>
+  );
+}
+
 const EXPRESSIONS = ["pill", "happy", "sleepy", "focused", "sad", "confused"] as const;
 
 // 直接在 20 格内绘制参考眼型；共享左右起点，换脸时保持底部和视线位置。
@@ -104,6 +161,8 @@ export function WorkflowAgentFace({
   state,
   idle = false,
   motionPaused = false,
+  showCompletionMark = false,
+  result,
   color,
 }: {
   avatarIndex: number | undefined;
@@ -113,15 +172,21 @@ export function WorkflowAgentFace({
   state: FaceState;
   idle?: boolean;
   motionPaused?: boolean;
+  /** 完成时显示右下角勾徽标（照 ZCode `showCompletionMark`）。 */
+  showCompletionMark?: boolean;
+  /** 终态徽标类型；缺席时由 `showCompletionMark` 推导为 completed。 */
+  result?: AgentResult;
   /** 机身色（内置/用户 agent 的配置色）；缺席时按名字散列。 */
   color?: string;
 }) {
   const ref = useRef<SVGSVGElement>(null);
   const resolvedState: FaceState = idle ? "idle" : state;
+  // 照 ZCode：终态徽标一旦出现就停掉表情动画，避免在勾上继续眨眼/巡视。
+  const badgeResult = result ?? (showCompletionMark ? "completed" : undefined);
   useEffect(() => {
     const face = ref.current;
     if (!face) return;
-    if (motionPaused) {
+    if (badgeResult || motionPaused) {
       // 静止态必须在清理后恢复当前表情，避免上一条 motion 的 outline 留在脸上。
       face.dataset.expression = BASE_EXPRESSION[resolvedState];
       face.dataset.motion = "idle";
@@ -130,7 +195,7 @@ export function WorkflowAgentFace({
       return;
     }
     return startFaceMotion(face, resolvedState);
-  }, [resolvedState, motionPaused]);
+  }, [resolvedState, motionPaused, badgeResult]);
   const style = { "--wf-face-body": color ?? agentColor(avatarIndex, name) } as CSSProperties;
   return (
     <svg
@@ -153,6 +218,7 @@ export function WorkflowAgentFace({
         width={20}
       />
       <Eyes />
+      {badgeResult ? <AgentResultBadge result={badgeResult} /> : null}
     </svg>
   );
 }
