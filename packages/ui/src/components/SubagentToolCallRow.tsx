@@ -7,6 +7,8 @@ import {
   agentColor,
   faceStateForToolStatus,
 } from "./workflow/WorkflowAgentFace.js";
+import { SUBAGENT_WORKFLOW_COLOR } from "./settings/subagentsSettingsShared.js";
+import { useToolPresentationCapabilities } from "./workflow/toolPresentationCapabilities.js";
 import { ToolElapsedTime, type ToolRow } from "./toolRowShared.js";
 
 /**
@@ -93,8 +95,12 @@ export function SubagentToolCallRow({
   const name = subagentType(row);
   const label = agentNameText(name);
   const primary = primaryText(row);
-  // ZCode 未显式配置颜色时按名字取 workflow 色；Vela 入参没有 color，走同一兜底。
-  const identityColor = agentColor(undefined, name);
+  // 照 ZCode `agent.tsx`：显式配置色优先（内置 Explore=cyan → 青绿），
+  // 未配置时按名字取 workflow 色；身份未就绪时保持中性。
+  const configuredColor = useToolPresentationCapabilities().agentColor?.(name);
+  const identityColor = configuredColor
+    ? SUBAGENT_WORKFLOW_COLOR[configuredColor]
+    : agentColor(undefined, name);
   // childSessionId 来自启动回执（AgentBackgroundedOutput 的同一份事实）；
   // 行上没有结构化字段，按文本取一次即可，取不到就只是不可跳转。
   const childSessionId = row.output?.text.match(/childSessionId:\s*(\S+)/)?.[1];

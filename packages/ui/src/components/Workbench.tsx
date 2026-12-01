@@ -46,6 +46,8 @@ import {
 } from "../lib/sidebarPreferences.js";
 import { t } from "../i18n/messages.js";
 import { Button } from "./ui/button.js";
+import { ToolPresentationCapabilitiesProvider } from "./workflow/toolPresentationCapabilities.js";
+import { useAgentPresentationCapabilities } from "./workflow/useAgentPresentationCapabilities.js";
 
 /**
  * 工作台外壳。
@@ -202,6 +204,11 @@ export function Workbench() {
 
   const activeProject =
     projects.find((project) => project.id === activeProjectId) ?? null;
+  // 工具行展示能力（照 ZCode SessionPane 的 agentColor）：从 subagents 清单
+  // 给 Agent 工具行的头像/身份名提供配置色，内置 Explore 才显示为青绿。
+  const agentPresentation = useAgentPresentationCapabilities(
+    activeProject?.rootPath ?? null,
+  );
   const activeSession =
     sessions.find((session) => session.id === activeSessionId) ?? null;
   // `titleSource === "default"` 表示标题尚未生成：即使旧库里残留英文
@@ -285,6 +292,7 @@ export function Workbench() {
   useScrollbarReveal(shellRef);
 
   return (
+    <ToolPresentationCapabilitiesProvider value={agentPresentation}>
     <div
       ref={shellRef}
       className="flex h-full w-full overflow-hidden bg-[var(--color-background-win-alt)] animate-in fade-in-0 duration-200 motion-reduce:animate-none"
@@ -585,5 +593,6 @@ export function Workbench() {
         </div>
       ) : null}
     </div>
+    </ToolPresentationCapabilitiesProvider>
   );
 }
