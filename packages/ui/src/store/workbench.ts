@@ -16,6 +16,7 @@ import {
   EMPTY_INPUT_ROUTING,
   EMPTY_META,
   EMPTY_QUEUE,
+  EMPTY_SUBAGENTS,
   emptySessionProjection,
 } from "./projection.js";
 import {
@@ -24,6 +25,7 @@ import {
 } from "./listChanges.js";
 import { queueActions } from "./queueActions.js";
 import { sendMessageAction } from "./sendActions.js";
+import { subagentActions } from "./subagentActions.js";
 import {
   applySessionChangeAction,
   patchSessionAction,
@@ -99,6 +101,7 @@ export const useWorkbench = create<WorkbenchState & WorkbenchActions>(
     inputRouting: EMPTY_INPUT_ROUTING,
     queue: EMPTY_QUEUE,
     todos: [],
+    subagents: EMPTY_SUBAGENTS,
     queueEditing: null,
     revision: 0,
     seq: 0,
@@ -525,6 +528,9 @@ export const useWorkbench = create<WorkbenchState & WorkbenchActions>(
       if (!sessionId) return;
       await services.agentService.cancel({ sessionId }).catch(() => undefined);
     },
+
+    // 子智能体动作（停止）在 subagentActions.ts。
+    ...subagentActions(set, get, requireServices),
 
     async loadOlder() {
       const sessionId = get().activeSessionId;

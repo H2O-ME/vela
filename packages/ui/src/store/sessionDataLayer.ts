@@ -7,6 +7,7 @@ import { describeError } from "../lib/errors.js";
 import {
   applyDelta,
   emptySessionProjection,
+  EMPTY_SUBAGENTS,
   hasOlderRows,
   mergeOlderRows,
   type ProjectionState,
@@ -195,6 +196,8 @@ function handleFrame(entry: SessionEntry, frame: ConversationFrame): void {
       inputRouting: snapshot.inputRouting,
       queue: snapshot.queue,
       todos: snapshot.todos,
+      // 投影缺席（从未派生过子代理）按空投影处理，界面三处消费者不必各自兜底。
+      subagents: snapshot.subagents ?? EMPTY_SUBAGENTS,
       // 行日志代际：loadOlder 结果用它拒绝跨代拼接（ZCode atLogEpoch 校验）。
       logEpoch: snapshot.logEpoch,
       revision: snapshot.revision,

@@ -89,6 +89,13 @@ export interface SubagentRuntimeHost {
     childSessionId: string;
     startedAt: number;
     endedAt?: number;
+    /**
+     * 停止所需的执行代次（照 ZCode `stopControl`）。
+     *
+     * 带进投影后，UI 的活动胶囊才有「停止」按钮：`taskId` 是 agentId，
+     * `executionId` 防止迟到的 Stop 停掉恢复后的新执行。
+     */
+    stopControl?: { taskId: string; executionId: string };
   }): number | null;
   /** 更新已写的 subagent 行终态（按 rowId 精确更新，不依赖 turn 是否还在跑）。 */
   updateSubagentRow(input: {
@@ -249,6 +256,9 @@ export class SubagentService implements SubagentPort {
       summaryText: request.description,
       childSessionId: child.id,
       startedAt,
+      // 活动胶囊的停止按钮靠这两个值：taskId 是 agentId，
+      // executionId 防止迟到 Stop 停掉重新执行的同一 agentId。
+      stopControl: { taskId: agentId, executionId },
     });
     if (subagentRowId !== undefined && subagentRowId !== null) {
       record.subagentRowId = subagentRowId;

@@ -96,9 +96,10 @@ export const ConversationRowView = memo(function ConversationRowView({
       );
     case "timelineMarker":
       return <TimelineMarker row={row} />;
-    // 孤立 subagent 行（未配对到 Agent 工具行的历史数据）：独立呈现，不丢数据。
+    // 孤立 subagent 行（未配对到 Agent 工具行的历史数据）：照 ZCode 只给
+    // 一行兜底摘要，不再生成第二套头像行与下钻入口。
     case "subagent":
-      return <SubagentRowStandalone row={row} onOpenChildSession={onOpenChildSession} />;
+      return <SubagentRowStandalone row={row} />;
     case "unreadable":
       // 逐行降级：读不懂的行只影响它自己，不影响整份快照（ZCode 同规则）。
       return (

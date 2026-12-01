@@ -1,11 +1,16 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { LoaderCircle } from "lucide-react";
 import type {
   ConversationFrame,
   ConversationRow,
   SessionControl,
 } from "@vela/shared";
-import { EMPTY_CONTROL, applyDelta, emptySessionProjection } from "../store/projection.js";
+import {
+  EMPTY_CONTROL,
+  EMPTY_SUBAGENTS,
+  applyDelta,
+  emptySessionProjection,
+} from "../store/projection.js";
 import type { ProjectionState } from "../store/projection.js";
 import { useVelaServices } from "../store/StoreProvider.js";
 import { ConversationTimeline } from "./ConversationTimeline.js";
@@ -27,10 +32,8 @@ import { t } from "../i18n/messages.js";
  */
 export function SubagentSessionPane({
   sessionId,
-  title,
 }: {
   sessionId: string;
-  title: string;
 }) {
   const services = useVelaServices();
   const [rows, setRows] = useState<ConversationRow[]>([]);
@@ -68,6 +71,7 @@ export function SubagentSessionPane({
             inputRouting: snapshot.inputRouting,
             queue: snapshot.queue,
             todos: snapshot.todos,
+            subagents: snapshot.subagents ?? EMPTY_SUBAGENTS,
             logEpoch: snapshot.logEpoch,
             revision: snapshot.revision,
             seq: frame.toSeq,
@@ -109,16 +113,11 @@ export function SubagentSessionPane({
     };
   }, [services, sessionId]);
 
-  // 子会话不渲染 composer：底部只有一句只读说明（ZCode 同一边界）。
-  const dock = useMemo(
-    () => (
-      <div className="mx-auto w-full max-w-6xl px-4 py-3 text-center text-ui-sm text-[var(--color-foreground-subtlest)]">
-        {t("subagent.pane.readOnly")}
-      </div>
-    ),
-    [],
-  );
-
+  // 子会话不渲染 composer（ZCode readOnly pane 的 `composerNode = null` 同边界）：
+  // 底部不再放"只读说明"条——ZCode 的 readOnly 分支只有状态胶囊与
+  // workspaceReadOnlyReason，观察视图两者都缺席。
+  // 照 ZCode `SubagentSessionSidePane`：只读 pane 不渲染标题头（tab 已带
+  // 头像与标题，`ConversationHeader` 在 ZCode 里本身就是 sr-only）。
   if (status === "error") {
     return (
       <div className="flex h-full items-center justify-center px-6 text-center text-ui-sm text-[var(--color-foreground-subtle)]">
@@ -136,23 +135,21 @@ export function SubagentSessionPane({
   }
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="shrink-0 border-b border-[var(--color-border)] px-4 py-2">
-        <div className="truncate text-ui-sm font-medium text-[var(--color-foreground)]" title={title}>
-          {title}
+      {/* 只读视图仍要能看到自己的失败原因（照 ZCode `v4-subagent-readonly-error`）：
+          子会话出错时轮次不会在父会话里留横幅，不在这里呈现就只剩一行"已完成"。 */}
+      {control.lastError ? (
+        <div
+          role="alert"
+          className="mx-4 mt-3 shrink-0 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-hover)] px-3 py-2 text-ui-base text-[var(--color-danger)]"
+        >
+          {control.lastError.message}
         </div>
-        {/* 子会话只读：control.phase 是它自己的运行态，与父会话无关。 */}
-        <div className="text-ui-caption text-[var(--color-foreground-subtlest)]">
-          {control.phase === "running"
-            ? t("chat.toolCall.agent.running")
-            : t("chat.toolCall.agent.finished")}
-        </div>
-      </div>
+      ) : null}
       <div className="min-h-0 flex-1">
         <ConversationTimeline
           rows={rows}
           sessionId={sessionId}
           running={control.phase === "running"}
-          bottomDock={dock}
         />
       </div>
     </div>

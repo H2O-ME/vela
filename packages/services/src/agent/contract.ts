@@ -90,6 +90,22 @@ export interface IAgentService {
     sessionId: string;
     autoDrain: boolean;
   }): Promise<{ ok: true }>;
+  /**
+   * 停止一个后台子智能体（ZCode `stopSubagent` 命令）。
+   *
+   * 参数取自会话投影 `subagents.running[].stopControl`，原样带回：
+   * - `taskId` = runner 的 agentId；
+   * - `executionId` = 那次执行的代次。迟到的停止（UI 按旧投影点击）必须被
+   *   runner 拒绝，否则会停掉同一 taskId 恢复后的新执行。
+   *
+   * 返回 `stopped: false` 表示代次已过期 / 任务不存在 / 已结束——
+   * UI 不应把这种情况渲染成"已停止"。
+   */
+  stopSubagent(input: {
+    sessionId: string;
+    taskId: string;
+    executionId: string;
+  }): Promise<{ stopped: boolean }>;
   respondPermission(input: {
     sessionId: string;
     /**

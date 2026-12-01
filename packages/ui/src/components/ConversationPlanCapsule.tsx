@@ -41,60 +41,59 @@ export function ConversationPlanCapsule() {
     // 照 ZCode `ConversationStatusPanel` 的 todo StatusCapsule：居中的紧凑
     // 药丸（h-8 rounded-full、0.5px input 边框、input 底色 + backdrop-blur、
     // composer 软阴影），不是通栏卡片；图标 + 状态文案 + N/M 计数。
-    // 胶囊行下方 pb-4（ZCode ComposerStatusRow 同款）：与输入卡之间留
-    // 状态行的标准间距，不做顶部 padding。
-    <div className="mx-auto w-full max-w-6xl px-4 pb-4 @md/conversation:px-6">
-      <div className="flex flex-col items-center">
-        <button
-          ref={triggerRef}
-          type="button"
-          aria-expanded={open}
-          onClick={() => setOpen((value) => !value)}
-          className="flex h-8 min-w-min max-w-64 items-center gap-1.5 rounded-full border-[0.5px] border-[var(--color-input-border)] bg-[var(--color-input)] pl-2 pr-2.5 text-ui-base text-[var(--color-foreground)] shadow-[var(--shadow-composer-soft)] backdrop-blur-md transition-colors hover:bg-[var(--color-surface-hover)]"
-        >
-          <Icon
-            className={cn(
-              "size-4 shrink-0",
-              completed
-                ? "text-[var(--color-success)]"
-                : "text-[var(--color-foreground-subtle)]",
-            )}
-            strokeWidth={1.8}
-            aria-hidden="true"
-          />
-          <span className="min-w-0 truncate">
-            {t(`chat.capsule.todo.${status}`)}
-          </span>
-          <span className="shrink-0 text-ui-sm tabular-nums text-[var(--color-foreground-subtle)]">
-            {summary.completed}/{summary.total}
-          </span>
-          <ChevronDown
-            className={cn(
-              "size-3.5 shrink-0 text-[var(--color-foreground-subtlest)] transition-transform",
-              open && "rotate-180",
-            )}
-            strokeWidth={2}
-            aria-hidden="true"
-          />
-        </button>
-        {/* 内容类照 ZCode PopoverContent：w-80、圆角 xl、p-2、状态面板投影、
-            限高滚动（collisionPadding 的 12px 视口夹取由 MenuPopover 的 8px 承担）。 */}
-        <MenuPopover
-          open={open}
-          onClose={() => setOpen(false)}
-          anchorRef={triggerRef}
-          align="center"
-          side="top"
-          className="w-80 max-h-[min(60dvh,60vh)] max-w-[calc(100vw-1.5rem)] overflow-y-auto rounded-xl p-2 shadow-[var(--shadow-status-panel)]"
-        >
-          <div className="flex flex-col gap-0.5">
-            {todos.map((todo, index) => (
-              <TodoRow key={`${index}:${todo.content}`} todo={todo} />
-            ))}
-          </div>
-        </MenuPopover>
-      </div>
-    </div>
+    // 外层不再自带行容器：胶囊是 `ComposerStatusRow` 里的一个 flex 兄弟
+    // （ZCode todo / activity 同排），行距由那一层统一承担。
+    <>
+      <button
+        ref={triggerRef}
+        type="button"
+        aria-expanded={open}
+        data-status-capsule="todo"
+        onClick={() => setOpen((value) => !value)}
+        className="flex h-8 min-w-min max-w-64 items-center gap-1.5 rounded-full border-[0.5px] border-[var(--color-input-border)] bg-[var(--color-input)] pl-2 pr-2.5 text-ui-base text-[var(--color-foreground)] shadow-[var(--shadow-composer-soft)] backdrop-blur-md transition-colors hover:bg-[var(--color-surface-hover)]"
+      >
+        <Icon
+          className={cn(
+            "size-4 shrink-0",
+            completed
+              ? "text-[var(--color-success)]"
+              : "text-[var(--color-foreground-subtle)]",
+          )}
+          strokeWidth={1.8}
+          aria-hidden="true"
+        />
+        <span className="min-w-0 truncate">
+          {t(`chat.capsule.todo.${status}`)}
+        </span>
+        <span className="shrink-0 text-ui-sm tabular-nums text-[var(--color-foreground-subtle)]">
+          {summary.completed}/{summary.total}
+        </span>
+        <ChevronDown
+          className={cn(
+            "size-3.5 shrink-0 text-[var(--color-foreground-subtlest)] transition-transform",
+            open && "rotate-180",
+          )}
+          strokeWidth={2}
+          aria-hidden="true"
+        />
+      </button>
+      {/* 内容类照 ZCode PopoverContent：w-80、圆角 xl、p-2、状态面板投影、
+          限高滚动（collisionPadding 的 12px 视口夹取由 MenuPopover 的 8px 承担）。 */}
+      <MenuPopover
+        open={open}
+        onClose={() => setOpen(false)}
+        anchorRef={triggerRef}
+        align="center"
+        side="top"
+        className="w-80 max-h-[min(60dvh,60vh)] max-w-[calc(100vw-1.5rem)] overflow-y-auto rounded-xl p-2 shadow-[var(--shadow-status-panel)]"
+      >
+        <div className="flex flex-col gap-0.5">
+          {todos.map((todo, index) => (
+            <TodoRow key={`${index}:${todo.content}`} todo={todo} />
+          ))}
+        </div>
+      </MenuPopover>
+    </>
   );
 }
 

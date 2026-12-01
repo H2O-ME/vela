@@ -54,6 +54,7 @@ import {
   toChatHistory,
 } from "./session-turn-input.js";
 import { TurnProjection } from "./session-turn-projection.js";
+import { SessionSubagentProjection } from "./session-subagent-projection.js";
 import { finalizeTurnRow } from "./session-turn-finalize.js";
 import {
   buildToolRegistry,
@@ -138,6 +139,14 @@ export class SessionRuntime {
         origin: BACKGROUND_RESULT_ORIGIN,
       }),
   );
+  /**
+   * 子智能体运行态投影（ZCode `materializeSubagentProjection` 同职责）。
+   *
+   * 与 `subagent` 行分工：行是 append-only 事实（随历史折叠），投影是"现在
+   * 有几个在跑"——composer 状态胶囊与右侧 tab 回收读它。构造必须在 frames
+   * 之后（它要经 frames 广播 `state.updated`）。
+   */
+  private readonly subagents: SessionSubagentProjection;
 
   constructor(private readonly deps: SessionRuntimeDeps) {
     this.queue = new SessionInputQueue({
@@ -160,8 +169,11 @@ export class SessionRuntime {
         inputRouting: projectInputRouting(this.activeTurns.has(sessionId)),
         queue: this.queue.stateFor(sessionId),
         todos: this.todosBySession.get(sessionId) ?? [],
+        subagents: this.subagents.stateFor(sessionId),
       }),
     });
+    // 投影要经 frames 广播 state.updated，构造顺序必须在 frames 之后。
+    this.subagents = new SessionSubagentProjection(this.frames);
     // 公告钩子依赖 frames（落行），必须排在它之后构造。
     this.skillsAnnouncer = new SessionSkillsAnnouncer(
       deps.skills?.announcerFactory,
@@ -501,6 +513,23 @@ export class SessionRuntime {
   }
 
   /**
+   * 停止一个后台子代理（ZCode `stopSubagent` 命令）。
+   *
+   * 服务层不持有 runner，停止实现由装配层注入（AGENTS.md 记录的构造环：
+   * SubagentService 与 runtime 互引，装配后 bindRuntime 打破）。
+   * `executionId` 由 UI 从投影的 `stopControl` 原样带回，防止迟到请求停掉
+   * 恢复后的新执行——这是 ZCode 该命令的核心约束。
+   */
+  async stopSubagent(
+    taskId: string,
+    executionId: string,
+  ): Promise<{ stopped: boolean }> {
+    const stop = this.deps.stopSubagent;
+    if (!stop) return { stopped: false };
+    return stop(taskId, executionId);
+  }
+
+  /**
    * 在父会话写 subagent 行（照 ZCode subagent 镜像事件进事件日志）。
    * start 时父轮一定在 activeTurns（Agent 工具正在执行）；取不到时用子会话 id
    * 作 turn 标签，保证行仍可展示。返回 rowId 供终态精确更新。
@@ -514,6 +543,8 @@ export class SessionRuntime {
     childSessionId: string;
     startedAt: number;
     endedAt?: number;
+    /** 停止所需的执行代次（照 ZCode `stopControl`）：随投影下发给状态面板。 */
+    stopControl?: { taskId: string; executionId: string };
   }): number | null {
     const turnId = this.activeTurns.get(input.parentSessionId)?.turnId ?? input.childSessionId;
     const row = this.frames.appendRow(input.parentSessionId, turnId, {
@@ -527,6 +558,20 @@ export class SessionRuntime {
       startedAt: input.startedAt,
       ...(input.endedAt !== undefined ? { endedAt: input.endedAt } : {}),
     });
+    // 投影与行同批写入：行给历史，投影给"现在有几个在跑"（composer 胶囊读它）。
+    // 终态行（恢复时直接落终态）不进 running，只登记身份。
+    if (input.status === "running") {
+      this.subagents.reportRunning(input.parentSessionId, {
+        childSessionId: input.childSessionId,
+        // 状态面板靠它把投影行与 Agent 工具行对上（ZCode `toolCallId` 同职责）。
+        toolCallId: input.parentToolCallId,
+        subagentType: input.subagentType,
+        title: input.summaryText,
+        summary: input.summaryText,
+        startedAt: input.startedAt,
+        ...(input.stopControl ? { stopControl: input.stopControl } : {}),
+      });
+    }
     return row?.rowId ?? null;
   }
 
@@ -553,6 +598,16 @@ export class SessionRuntime {
       op: "row.upserted",
       row: next,
     });
+    // 终态同步到投影（行与投影是同一事实的两个投影，不能只翻一边）。
+    const childSessionId = row.kind === "subagent" ? row.childSessionId : undefined;
+    if (childSessionId && input.status !== "running") {
+      this.subagents.reportEnded(input.parentSessionId, {
+        childSessionId,
+        status: input.status,
+        summary: input.summaryText,
+        ...(input.endedAt !== undefined ? { endedAt: input.endedAt } : {}),
+      });
+    }
   }
 
   /** 提交一条用户输入，按权威路由处理（ZCode `inputRouting`）：运行中入队

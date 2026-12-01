@@ -1,9 +1,10 @@
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowDown, LoaderCircle } from "lucide-react";
-import type {
-  ConversationRow,
-  ConversationRowOf,
-  TurnHeaderRow,
+import {
+  isSubagentDispatchToolName,
+  type ConversationRow,
+  type ConversationRowOf,
+  type TurnHeaderRow,
 } from "@vela/shared";
 import { cn } from "../lib/cn.js";
 import type { OpenSubagentSideTabRequest } from "../lib/sidePaneTabs.js";

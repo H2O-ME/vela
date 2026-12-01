@@ -27,6 +27,7 @@ import {
   ServiceChannels,
 } from "@vela/shared";
 import { z } from "zod";
+import { okResult, schemas } from "./host-schemas.js";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { IAgentService } from "#src/agent/contract.js";
@@ -56,6 +57,7 @@ import { listAgentProfiles } from "#src/subagent/profiles.js";
 import { ISubagentsService } from "#src/subagent/contract.js";
 import { createSubagentWiring } from "#src/subagent/wiring.js";
 import { SubagentService } from "#src/subagent/service.js";
+import { createSubagentStopWiring } from "#src/subagent/stop-wiring.js";
 import { ITerminalService } from "#src/terminal/contract.js";
 import { TerminalServiceImpl } from "#src/terminal/service.js";
 import { ServiceCollection } from "#src/collection.js";
@@ -118,144 +120,9 @@ export interface VelaHost {
   dispose(): void;
 }
 
-// ---------------------------------------------------------------------------
-// 参数校验 schema
-//
-// 照 ZCode 的分工：interface 负责编译期，Zod 负责运行期。
-// renderer 是不可信边界——只靠类型无法阻止被注入的脚本发送形状错误的请求。
-// ---------------------------------------------------------------------------
-
-const id = z.string().min(1);
-const okResult = z.object({ ok: z.literal(true) }).strict();
-
-const schemas = {
-  projectAdd: z
-    .object({ rootPath: id, name: z.string().min(1).optional() })
-    .strict(),
-  projectUpdate: z
-    .object({
-      projectId: id,
-      name: z.string().min(1).optional(),
-      pinned: z.boolean().optional(),
-    })
-    .strict(),
-  projectId: z.object({ projectId: id }).strict(),
-
-  // 会话输入直接复用 `@vela/shared` 的协议 schema：Host 手里再写一份，
-  // 新增字段（例如 permissionMode）时就会漏掉 RPC 校验，表现为 UI 调用被
-  // "Unrecognized key" 拒绝而服务层其实已经支持。
-  sessionList: sessionListQuerySchema,
-  sessionCreate: sessionCreateInputSchema,
-  sessionPatch: sessionPatchInputSchema,
-  sessionId: z.object({ sessionId: id }).strict(),
-
-  agentSend: z
-    .object({
-      sessionId: id,
-      // 附件可脱离文本发送（ZCode 同款），空文本 + 附件的组合由 runtime 校验。
-      text: z.string(),
-      // ZCode `sendText.requestedDelivery`：修饰键发送只覆盖本次提交。
-      requestedDelivery: requestedDeliverySchema.optional(),
-      // 附件引用由 attachment.put 换得；Host 发送时按引用读回文件内容。
-      attachments: z.array(chatAttachmentRefSchema).optional(),
-    })
-    .strict(),
-  agentEditQueued: z
-    .object({ sessionId: id, queueItemId: id, text: z.string().min(1) })
-    .strict(),
-  agentReorderQueued: z
-    .object({
-      sessionId: id,
-      queueItemId: id,
-      beforeQueueItemId: id.nullable(),
-    })
-    .strict(),
-  agentQueueItem: z.object({ sessionId: id, queueItemId: id }).strict(),
-  agentAutoDrain: z.object({ sessionId: id, autoDrain: z.boolean() }).strict(),
-  agentPermission: z
-    .object({
-      sessionId: id,
-      interactionId: id,
-      decision: permissionDecisionSchema,
-      sessionPermissionUpdates: z.array(permissionUpdateSchema).optional(),
-    })
-    .strict(),
-
-  providerUpsert: z
-    .object({
-      id: id.optional(),
-      name: z.string().min(1),
-      kind: z.string().min(1),
-      baseUrl: z.string().nullable().optional(),
-      apiKey: z.string().optional(),
-      models: z.array(providerModelSchema).optional(),
-      enabled: z.boolean().optional(),
-    })
-    .strict(),
-  providerId: z.object({ providerId: id }).strict(),
-
-  fileReaddir: z
-    .object({
-      rootPath: id,
-      relativePath: z.string(),
-      includeHidden: z.boolean().optional(),
-    })
-    .strict(),
-  fileText: z
-    .object({
-      rootPath: id,
-      relativePath: z.string().min(1),
-      offset: z.number().int().nonnegative().optional(),
-      length: z.number().int().positive().optional(),
-    })
-    .strict(),
-  fileListWorkspace: z
-    .object({ rootPath: id, limit: z.number().int().positive().optional() })
-    .strict(),
-
-  attachmentPut: z
-    .object({
-      name: z.string().min(1),
-      mediaType: z.string().min(1),
-      dataBase64: z.string().min(1),
-    })
-    .strict(),
-  attachmentRead: z
-    .object({ attachmentId: id, mediaType: z.string().min(1) })
-    .strict(),
-
-  gitStatus: z.object({ rootPath: id }).strict(),
-  gitDiff: z.object({ rootPath: id, path: z.string().optional() }).strict(),
-
-  terminalCreate: z
-    .object({
-      rootPath: id,
-      cols: z.number().int().positive(),
-      rows: z.number().int().positive(),
-    })
-    .strict(),
-  terminalWrite: z.object({ terminalId: id, data: z.string() }).strict(),
-  terminalResize: z
-    .object({
-      terminalId: id,
-      cols: z.number().int().positive(),
-      rows: z.number().int().positive(),
-    })
-    .strict(),
-  terminalId: z.object({ terminalId: id }).strict(),
-
-  skillsList: z.object({ workspacePath: id }).strict(),
-  skillsSetEnabled: z
-    .object({ workspacePath: id, skillId: id, enabled: z.boolean() })
-    .strict(),
-
-  subagentsList: z.object({ workspacePath: z.string() }).strict(),
-  subagentsSetEnabled: z
-    .object({ agentId: id, enabled: z.boolean() })
-    .strict(),
-} as const;
-
+/** 变更类方法的统一返回值（频道边界对结果也做校验）。 */
 export const hostSchemas = { okResult } as const;
+
 
 // ---------------------------------------------------------------------------
 
@@ -404,6 +271,9 @@ export async function createHost(
     },
     subagentPort: subagentService,
     subagent: { announcerFactory: agentListingAnnouncer },
+    // 用户从状态面板停止子代理（ZCode `stopSubagent` 命令）。
+    // 代次校验在 runner 内部：过期请求返回原快照，不会停掉恢复后的新执行。
+    stopSubagent: createSubagentStopWiring(subagentService).stopSubagent,
   });
   subagentService.bindRuntime(runtime);
   // 完成通知注入父会话（ZCode `enqueueParentTaskNotification` → runtime command
@@ -475,6 +345,10 @@ export async function createHost(
       reorderQueued: { params: schemas.agentReorderQueued, result: okResult },
       sendQueuedNow: { params: schemas.agentQueueItem, result: okResult },
       setAutoDrain: { params: schemas.agentAutoDrain, result: okResult },
+      stopSubagent: {
+        params: schemas.agentStopSubagent,
+        result: z.object({ stopped: z.boolean() }).strict(),
+      },
       respondPermission: { params: schemas.agentPermission, result: okResult },
     })
     .register(IMcpService, new McpServiceImpl(paths.mcpFile, mcp), {

@@ -145,7 +145,7 @@ function SidePaneTabContent({
     // 子会话 tab：只读时间线（ZCode 从 Agent 行打开右侧 panel 的同一边界）。
     const session = tab as SessionSidePaneTab;
     return (
-      <SubagentSessionPane sessionId={session.sessionId} title={session.title} />
+      <SubagentSessionPane sessionId={session.sessionId} />
     );
   }
   return (

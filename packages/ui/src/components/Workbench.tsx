@@ -13,6 +13,8 @@ import { ConversationTimeline } from "./ConversationTimeline.js";
 import { Composer } from "./Composer.js";
 import { PermissionBar } from "./PermissionBar.js";
 import { ConversationPlanCapsule } from "./ConversationPlanCapsule.js";
+import { ConversationActivityCapsule } from "./ConversationActivityCapsule.js";
+import { ComposerStatusRow } from "./ComposerStatusRow.js";
 import { ConversationQueuePanel } from "./ConversationQueuePanel.js";
 import { ScopedErrorBoundary } from "./ErrorBoundary.js";
 import { SessionErrorBanner } from "./SessionErrorBanner.js";
@@ -35,16 +37,8 @@ import {
 } from "./ui/resizable.js";
 import { usePresence } from "../lib/usePresence.js";
 import { useScrollbarReveal } from "../lib/useScrollbarReveal.js";
+import { useSidebarResize } from "./useSidebarResize.js";
 import { hasOlderRows } from "../store/projection.js";
-import {
-  MAX_SIDEBAR_WIDTH_RATIO,
-  MIN_SIDEBAR_WIDTH_PX,
-  normalizeSidebarWidth,
-  readSidebarCollapsed,
-  readSidebarWidthPx,
-  writeSidebarCollapsed,
-  writeSidebarWidthPx,
-} from "../lib/sidebarPreferences.js";
 import { t } from "../i18n/messages.js";
 import { Button } from "./ui/button.js";
 import { AgentPresentationProvider } from "./workflow/AgentPresentationProvider.js";
@@ -89,6 +83,9 @@ export function Workbench() {
   const loadOlder = useVelaStore((state) => state.loadOlder);
   // 快照尾部窗口之上还有更早历史（ZCode hasOlderRows 的 firstRowId 判定）。
   const hasOlder = hasOlderRows(rows, firstRowId);
+  // 子智能体投影：活动胶囊与右侧 tab 回收共用（ZCode SessionPane 取
+  // `snapshot.subagents` 后同时喂给状态面板与 tab 同步）。
+  const subagents = useVelaStore((state) => state.subagents);
 
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [terminalOpen, setTerminalOpen] = useState(false);
@@ -106,18 +103,20 @@ export function Workbench() {
    * （ZCode 同职责放 `useAppPanels`）。首个 files tab 在首次打开面板时创建，
    * 避免一进应用就出现一个空面板。
    */
-  const sidePane = useSidePaneTabs(activeProjectId);
+  const sidePane = useSidePaneTabs(activeProjectId, subagents);
   const terminalPanelRef = usePanelRef();
   const sidePanePanelRef = usePanelRef();
 
-  // 侧栏宽度 / 折叠状态：ZCode 用 CSS 变量驱动专用 split，宽度上限 50%。
-  const [sidebarWidth, setSidebarWidth] = useState(readSidebarWidthPx);
-  const [sidebarCollapsed, setSidebarCollapsed] =
-    useState(readSidebarCollapsed);
-  const [sidebarResizing, setSidebarResizing] = useState(false);
-  const sidebarDragRef = useRef<{ startX: number; startWidth: number } | null>(
-    null,
-  );
+  // 侧栏宽度 / 折叠 / 拖拽（状态机在 useSidebarResize，Workbench 触到行数上限）。
+  const {
+    sidebarWidth,
+    sidebarCollapsed,
+    sidebarResizing,
+    toggleSidebar,
+    startSidebarResize,
+    moveSidebarResize,
+    endSidebarResize,
+  } = useSidebarResize();
 
   // 设置页退出也保留一帧：ZCode 的 Dialog 关闭是 100ms 淡出，
   // 直接卸载会让整页设置"啪"地消失。
@@ -146,14 +145,6 @@ export function Workbench() {
     );
   }, [bannerError]);
 
-  function toggleSidebar(): void {
-    setSidebarCollapsed((collapsed) => {
-      const next = !collapsed;
-      writeSidebarCollapsed(next);
-      return next;
-    });
-  }
-
   // Ctrl/Cmd+B 与 ZCode 的 toggleSidebar 快捷键一致。
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
@@ -167,40 +158,6 @@ export function Workbench() {
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [settingsOpen]);
-
-  function startSidebarResize(event: React.PointerEvent<HTMLDivElement>): void {
-    if (event.button !== 0) return;
-    event.preventDefault();
-    event.currentTarget.setPointerCapture(event.pointerId);
-    sidebarDragRef.current = {
-      startX: event.clientX,
-      startWidth: sidebarWidth,
-    };
-    setSidebarResizing(true);
-  }
-
-  function moveSidebarResize(event: React.PointerEvent<HTMLDivElement>): void {
-    const drag = sidebarDragRef.current;
-    if (!drag) return;
-    const maxWidth = Math.max(
-      MIN_SIDEBAR_WIDTH_PX,
-      window.innerWidth * MAX_SIDEBAR_WIDTH_RATIO,
-    );
-    const next = normalizeSidebarWidth(
-      Math.min(maxWidth, drag.startWidth + event.clientX - drag.startX),
-    );
-    setSidebarWidth(next);
-  }
-
-  function endSidebarResize(event: React.PointerEvent<HTMLDivElement>): void {
-    if (!sidebarDragRef.current) return;
-    sidebarDragRef.current = null;
-    setSidebarResizing(false);
-    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-      event.currentTarget.releasePointerCapture(event.pointerId);
-    }
-    writeSidebarWidthPx(sidebarWidth);
-  }
 
   const activeProject =
     projects.find((project) => project.id === activeProjectId) ?? null;
@@ -430,7 +387,14 @@ export function Workbench() {
                             />
                             {t("common.loading")}
                           </div>
-                          <ConversationPlanCapsule />
+                          <ComposerStatusRow>
+                            <ConversationPlanCapsule />
+                            {/* 快照未到（connecting）时胶囊按空投影自渲染为空，
+                                与 composer 的禁用态一致，不伪造运行态。 */}
+                            <ConversationActivityCapsule
+                              onOpenChildSession={openChildSession}
+                            />
+                          </ComposerStatusRow>
                           <PermissionBar />
                           <Composer onOpenSettings={openSettings} />
                         </>
@@ -454,7 +418,15 @@ export function Workbench() {
                           onOpenChildSession={openChildSession}
                           bottomDock={
                             <>
-                              <ConversationPlanCapsule />
+                              <ComposerStatusRow>
+                                <ConversationPlanCapsule />
+                                {/* 子智能体活动胶囊（ZCode ConversationStatusPanel 的
+                                    activity 胶囊）：运行中/已结束的派生 Agent 汇总，
+                                    点击展开可停止或打开右侧只读时间线。 */}
+                                <ConversationActivityCapsule
+                                  onOpenChildSession={openChildSession}
+                                />
+                              </ComposerStatusRow>
                               <PermissionBar />
                               {/* 队列面板紧贴 composer 上沿；审批条在它上方，
                                 与 ZCode「阻塞交互只隐藏编辑器、队列仍可管理」一致。 */}

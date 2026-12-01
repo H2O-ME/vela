@@ -255,6 +255,69 @@ export const queueStateSchema = z.object({
 
 export type QueueState = z.infer<typeof queueStateSchema>;
 
+// ── subagents（本会话派生的子智能体运行态投影）─────────────────────────────
+//
+// 逐字照 ZCode `zcode-protocol-v4/snapshot.ts` 的 `subagentProjectionStateSchema`。
+//
+// **为什么单独有这份投影，而不只靠父会话里的 `subagent` 行**：
+// 行是"发生过什么"（append-only 事件流，随轮次折叠进历史），投影是"现在怎样"
+// （running / ended 的可变更集合）。ZCode 的 composer 状态胶囊、右侧 tab 回收、
+// 打开子会话入口全都读这份投影；只读行的话，用户收起历史后子代理就"消失"了。
+//
+// `childSessionIds` 是本会话**全部**派生过的 child 会话（含已结束），
+// 右侧 tab 按它判定哪些 tab 还有效；`endedTotal = childSessionIds.length - running.length`
+// 由生产侧计算（ZCode `product-projection.ts` 同式）。
+
+/** 运行中的子智能体摘要（ZCode `runningSubagentSummarySchema`）。 */
+export const runningSubagentSummarySchema = z.object({
+  childSessionId: z.string(),
+  agentId: z.string().optional(),
+  /** 触发它的 Agent/Task 工具调用；UI 据此与工具行配对。 */
+  toolCallId: z.string().optional(),
+  subagentType: z.string(),
+  /** 打开右侧 tab 时用的可见标题（描述 / 任务名）。 */
+  title: z.string(),
+  summary: z.string().optional(),
+  /**
+   * `waiting` / `blocked` 是 ZCode 的进一步细分（等待子模型 / 等待授权）；
+   * Vela 目前只产出 `running`，枚举保留 ZCode 原样以免以后再加形状。
+   */
+  status: z.enum(["running", "waiting", "blocked"]),
+  /** 停止所需的执行代次；缺席 = 不可停（已结束或停止入口不可用）。 */
+  stopControl: z
+    .object({ taskId: z.string().min(1), executionId: z.string().min(1) })
+    .strict()
+    .optional(),
+  startedAt: timestampSchema.optional(),
+});
+
+export type RunningSubagentSummary = z.infer<typeof runningSubagentSummarySchema>;
+
+/** 已结束的子智能体摘要（ZCode 同 schema 的 ended 分支）。 */
+export const endedSubagentSummarySchema = runningSubagentSummarySchema
+  .omit({ status: true, stopControl: true })
+  .extend({
+    status: z.enum(["success", "failed", "cancelled"]),
+    endedAt: timestampSchema.optional(),
+  });
+
+export type EndedSubagentSummary = z.infer<typeof endedSubagentSummarySchema>;
+
+export const subagentProjectionStateSchema = z.object({
+  /** 本投影的版本号（与帧 seq 不同源：ZCode 同样两个计数器）。 */
+  revision: z.number().int().nonnegative(),
+  childSessionIds: z.array(z.string()),
+  running: z.array(runningSubagentSummarySchema),
+  endedTotal: z.number().int().nonnegative(),
+  /**
+   * 本批已结束摘要（尾部窗口）。完整历史目录走 cursor query，
+   * 快照只带最近这批，避免长会话把每帧撑大。
+   */
+  ended: z.array(endedSubagentSummarySchema).optional(),
+});
+
+export type SubagentProjectionState = z.infer<typeof subagentProjectionStateSchema>;
+
 // ── state.updated ───────────────────────────────────────────────────────────
 
 /**
@@ -272,6 +335,8 @@ export const statePatchSchema = z.object({
   queue: queueStateSchema.optional(),
   /** 会话任务清单（TodoWrite 的整体替换结果）。 */
   todos: z.array(todoItemSchema).optional(),
+  /** 子智能体运行态投影（整体替换，不做集合合并）。 */
+  subagents: subagentProjectionStateSchema.optional(),
 });
 
 export type StatePatch = z.infer<typeof statePatchSchema>;
@@ -359,6 +424,8 @@ export const conversationSnapshotSchema = z.object({
   inputRouting: inputRoutingSchema,
   queue: queueStateSchema,
   todos: z.array(todoItemSchema),
+  /** 子智能体运行态投影；缺席 = 本会话从未派生过（客户端按空投影处理）。 */
+  subagents: subagentProjectionStateSchema.optional(),
   rows: rowsWindowSchema,
 });
 
@@ -388,6 +455,8 @@ export interface ConversationProjection {
   inputRouting: InputRouting;
   queue: QueueState;
   todos: TodoItem[];
+  /** 子智能体运行态投影（空投影 = 从未派生）。 */
+  subagents: SubagentProjectionState;
   totalCount: number;
   firstRowId: number | null;
   seq: number;

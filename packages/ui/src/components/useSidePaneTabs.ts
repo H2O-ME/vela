@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { SubagentProjectionState } from "@vela/shared";
 import { t } from "../i18n/messages.js";
 import {
   activateSidePaneTab,
@@ -8,6 +9,7 @@ import {
   openFileInSidePane,
   openSessionInSidePane,
   patchSidePaneTab,
+  syncSessionSidePaneTabs,
   type FilesSidePaneTab,
   type SidePaneTab,
   type SidePaneTabState,
@@ -21,7 +23,11 @@ import {
  * ZCode 按 workspace 记忆并持久化 side pane 状态，Vela 单窗口单项目，
  * 切换项目直接丢弃（旧项目的相对路径与终端 cwd 不能带过去）。
  */
-export function useSidePaneTabs(activeProjectId: string | null) {
+export function useSidePaneTabs(
+  activeProjectId: string | null,
+  /** 当前会话的子智能体投影；用它回收失效的子会话 tab（ZCode 同职责）。 */
+  subagents?: SubagentProjectionState,
+) {
   const [open, setOpen] = useState(false);
   const [state, setState] = useState<SidePaneTabState | null>(null);
   const nextIdRef = useRef(1);
@@ -35,6 +41,22 @@ export function useSidePaneTabs(activeProjectId: string | null) {
     setOpen(false);
     setState(null);
   }, [activeProjectId]);
+
+  /**
+   * 按投影回收子会话 tab（ZCode `syncSubagentSessionSidePaneTabs` 同语义）。
+   *
+   * 只在投影 revision 推进时比对：没有子代理活动时不产生额外计算。
+   * 关到空时面板一并收起，避免留下一个空壳侧栏。
+   */
+  useEffect(() => {
+    if (!subagents) return;
+    setState((current) => {
+      const next = syncSessionSidePaneTabs(current, subagents.childSessionIds);
+      if (next === current) return current;
+      if (!next) setOpen(false);
+      return next;
+    });
+  }, [subagents?.revision, subagents?.childSessionIds]);
 
   /** 顶栏开关：没有 tab 时先建一个 files tab，再切换显隐。 */
   const toggle = useCallback(() => {

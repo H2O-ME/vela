@@ -8,6 +8,7 @@ import type {
   SessionControl,
   SessionMetaState,
   SessionUsageState,
+  SubagentProjectionState,
   TodoItem,
 } from "@vela/shared";
 
@@ -33,6 +34,8 @@ export interface ProjectionState {
   queue: QueueState;
   /** 会话任务清单（TodoWrite 整体替换）。 */
   todos: TodoItem[];
+  /** 子智能体运行态投影（整体替换，不做集合合并）。 */
+  subagents: SubagentProjectionState;
   /** 行日志代际（快照携带）；loadOlder 用它拒绝跨代拼接。 */
   logEpoch: string;
   revision: number;
@@ -55,6 +58,13 @@ export const EMPTY_META: SessionMetaState = {
 /** 空闲会话的路由与队列初值；快照到达后整体替换。 */
 export const EMPTY_INPUT_ROUTING: InputRouting = { mode: "startNow" };
 export const EMPTY_QUEUE: QueueState = { items: [], autoDrain: true };
+/** 空子代理投影：无 child、无运行项、结束数为 0（revision 0）。 */
+export const EMPTY_SUBAGENTS: SubagentProjectionState = {
+  revision: 0,
+  childSessionIds: [],
+  running: [],
+  endedTotal: 0,
+};
 
 /**
  * 清空当前会话投影，保留项目选择。
@@ -74,6 +84,7 @@ export function emptySessionProjection(): ProjectionState & { seq: number } {
     inputRouting: EMPTY_INPUT_ROUTING,
     queue: EMPTY_QUEUE,
     todos: [],
+    subagents: EMPTY_SUBAGENTS,
     logEpoch: "",
     revision: 0,
     seq: 0,
@@ -141,6 +152,7 @@ export function applyDelta(
         inputRouting: patch.inputRouting ?? state.inputRouting,
         queue: patch.queue ?? state.queue,
         todos: patch.todos ?? state.todos,
+        subagents: patch.subagents ?? state.subagents,
         revision: patch.revision ?? state.revision,
       };
     }

@@ -62,6 +62,48 @@ export type SidePaneTab =
   | SessionSidePaneTab;
 
 /**
+ * 子会话 tab 的展示标题（照 ZCode `getSidePaneTabTitle` 的 subagent-session 分支）：
+ * `title?.trim() || 通用「子智能体」`——绝不留空白 tab。
+ */
+export function sessionTabTitle(tabTitle: string | undefined, fallback: string): string {
+  const trimmed = tabTitle?.trim();
+  return trimmed && trimmed.length > 0 ? trimmed : fallback;
+}
+
+/**
+ * 按投影回收子会话 tab（照 ZCode `syncSubagentSessionSidePaneTabs`）。
+ *
+ * 为什么必须回收：`subagents.childSessionIds` 是本会话**派生过**的 child 全集；
+ * 子会话被清理（宿主重启、输出目录回收）后 id 会从投影消失，tab 若继续留着，
+ * 用户点进去只能看到一句"会话不可用"。ZCode 同样在投影到达时做这件事。
+ *
+ * 关闭语义照 ZCode：
+ * - 还有其它 kind 的 tab（文件/终端）时激活被删 tab 的**前一个**；
+ * - 没有其它 tab 时返回 null（面板收起）；
+ * - 被删的不是 active tab 时不动 active。
+ */
+export function syncSessionSidePaneTabs(
+  state: SidePaneTabState | null,
+  validChildSessionIds: readonly string[],
+): SidePaneTabState | null {
+  if (!state) return state;
+  const valid = new Set(validChildSessionIds);
+  const removed = state.tabs.filter(
+    (tab) => tab.kind === "session" && !valid.has(tab.sessionId),
+  );
+  if (removed.length === 0) return state;
+  const removedIds = new Set(removed.map((tab) => tab.id));
+  const tabs = state.tabs.filter((tab) => !removedIds.has(tab.id));
+  if (tabs.length === 0) return null;
+  if (!removedIds.has(state.activeTabId)) return { ...state, tabs };
+  const removedIndex = state.tabs.findIndex((tab) => tab.id === state.activeTabId);
+  // ZCode 用 `Math.max(0, Math.min(removedIndex - 1, tabs.length - 1))`：
+  // 向前找邻位而不是向后，因为用户刚从这个 tab 离开，视线还停在它的左侧。
+  const previous = tabs[Math.max(0, Math.min(removedIndex - 1, tabs.length - 1))];
+  return { tabs, activeTabId: previous?.id ?? tabs[tabs.length - 1]!.id };
+}
+
+/**
  * 从会话 Agent 行打开子会话 tab 的请求（照 ZCode `OpenSubagentSideTabRequest`）。
  * 用单个对象而不是散装位置参数，与 ZCode 保持一致且便于后续加 parentSessionId 等字段。
  */

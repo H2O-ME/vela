@@ -126,6 +126,17 @@ export class AgentService implements IAgentService {
     return Promise.resolve({ ok: true } as const);
   }
 
+  async stopSubagent(input: {
+    sessionId: string;
+    taskId: string;
+    executionId: string;
+  }): Promise<{ stopped: boolean }> {
+    // sessionId 只做归属说明：runner 按 taskId + executionId 定位执行代次，
+    // 不按会话猜（停止是跨会话安全的单点操作，ZCode 同契约）。
+    void input.sessionId;
+    return this.runtime.stopSubagent(input.taskId, input.executionId);
+  }
+
   respondPermission(input: {
     sessionId: string;
     interactionId: string;

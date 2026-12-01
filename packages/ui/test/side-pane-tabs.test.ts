@@ -10,6 +10,8 @@ import {
   openSessionInSidePane,
   patchSidePaneTab,
   prependSidePaneTab,
+  sessionTabTitle,
+  syncSessionSidePaneTabs,
   type FilesSidePaneTab,
   type SessionSidePaneTab,
   type SidePaneTab,
@@ -174,4 +176,54 @@ test("openSessionInSidePane 不同子会话各开一个 tab，新 tab 在最前�
   assert.equal((second.tabs[0] as SessionSidePaneTab).sessionId, "ses_child_2");
   assert.equal((second.tabs[0] as SessionSidePaneTab).subagentType, "general-purpose");
   assert.equal((second.tabs[1] as SessionSidePaneTab).sessionId, "ses_child_1");
+});
+
+test("syncSessionSidePaneTabs 回收投影里已消失的子会话 tab", () => {
+  // 照 ZCode `syncSubagentSessionSidePaneTabs`：childSessionIds 是权威全集，
+  // 不在其中的 session tab 必须删除（否则点进去只剩一句"会话不可用"）。
+  const current = openSessionInSidePane(
+    openSessionInSidePane(null, "ses_child_1", "a", "Explore", () => "t1"),
+    "ses_child_2",
+    "b",
+    "general-purpose",
+    () => "t2",
+  );
+  const next = syncSessionSidePaneTabs(current, ["ses_child_2"]);
+  assert.deepEqual(
+    next?.tabs.map((entry) => entry.id),
+    ["t2"],
+  );
+  assert.equal(next?.activeTabId, "t2");
+});
+
+test("syncSessionSidePaneTabs 关闭激活 tab 时接前一个非 session tab", () => {
+  const current: SidePaneTabState = {
+    tabs: [
+      openSessionInSidePane(null, "ses_child_1", "a", "Explore", () => "t1").tabs[0]!,
+      tab("files"),
+    ],
+    activeTabId: "t1",
+  };
+  const next = syncSessionSidePaneTabs(current, []);
+  assert.deepEqual(
+    next?.tabs.map((entry) => entry.id),
+    ["files"],
+  );
+  assert.equal(next?.activeTabId, "files");
+});
+
+test("syncSessionSidePaneTabs 没有可保留 tab 时返回 null（面板收起）", () => {
+  const current = openSessionInSidePane(null, "ses_child_1", "a", "Explore", () => "t1");
+  assert.equal(syncSessionSidePaneTabs(current, []), null);
+});
+
+test("syncSessionSidePaneTabs 无变化时返回原引用", () => {
+  const current = openSessionInSidePane(null, "ses_child_1", "a", "Explore", () => "t1");
+  assert.equal(syncSessionSidePaneTabs(current, ["ses_child_1"]), current);
+});
+
+test("sessionTabTitle 空标题回退通用文案（ZCode getSidePaneTabTitle 同判据）", () => {
+  assert.equal(sessionTabTitle("研究ZCode Agent", "子智能体"), "研究ZCode Agent");
+  assert.equal(sessionTabTitle("   ", "子智能体"), "子智能体");
+  assert.equal(sessionTabTitle(undefined, "子智能体"), "子智能体");
 });

@@ -70,6 +70,13 @@ const coreMessages = {
   "chat.capsule.todo.running": "处理中",
   "chat.capsule.todo.completed": "已完成",
   "chat.capsule.todo.pending": "待处理",
+  // 活动胶囊（文案照 ZCode chat.capsule.activity.*）：子智能体运行态汇总。
+  "chat.capsule.activity.running": "活跃中",
+  "chat.capsule.activity.completed": "已完成",
+  "chat.capsule.activity.stopped": "已停止",
+  "chat.capsule.activity.failed": "失败",
+  // 活动面板的「停止」按钮（ZCode chat.statusPanel.runningStop）。
+  "chat.statusPanel.runningStop": "停止",
   "workspaceFileTree.showChangedFiles": "仅显示变更文件",
   "workspaceFileTree.showAllFiles": "显示全部文件",
   "workspaceFileTree.searchLabel": "搜索文件",
@@ -221,6 +228,8 @@ const coreMessages = {
   "sidePane.closeCurrentTab": "关闭标签页",
   "sidePane.closeOtherTabs": "关闭其他标签页",
   "sidePane.closeAllTabs": "关闭全部标签页",
+  // 子会话 tab 的通用标题（照 ZCode sidePane.subagent）。
+  "sidePane.subagent": "子智能体",
   "sidePane.launcher.files": "从目录中选择一个文件",
   "sidePane.launcher.terminal": "运行命令和查看输出",
   "common.open": "打开",

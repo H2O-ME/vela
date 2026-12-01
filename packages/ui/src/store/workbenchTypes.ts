@@ -16,6 +16,7 @@ import type {
   SessionMetaState,
   SessionPermissionMode,
   SessionUsageState,
+  SubagentProjectionState,
   TodoItem,
 } from "@vela/shared";
 
@@ -72,6 +73,13 @@ export interface WorkbenchState {
   queue: QueueState;
   /** 会话任务清单（TodoWrite 整体替换）。 */
   todos: TodoItem[];
+  /**
+   * 子智能体运行态投影（ZCode `SubagentProjectionState`）。
+   *
+   * 与 `subagent` 行分工：行是"发生过什么"（随历史折叠），投影是"现在有几个在跑"
+   * —— composer 状态胶囊、右侧子会话 tab 回收、打开子会话入口都读它。
+   */
+  subagents: SubagentProjectionState;
   /** 正在编辑的队列项（ZCode 编辑锁的 Vela 单窗口简化）：发送 = 原地替换。 */
   queueEditing: { queueItemId: string } | null;
   revision: number;
@@ -180,6 +188,13 @@ export interface WorkbenchActions {
     },
   ): Promise<boolean>;
   cancelRun(): Promise<void>;
+  /**
+   * 停止一个后台子智能体（ZCode `stopSubagent` 命令）。
+   *
+   * 参数来自投影 `subagents.running[].stopControl`，`executionId` 阻止迟到
+   * 请求停掉恢复后的新执行。返回 false = 代次过期 / 已结束（非错误）。
+   */
+  stopSubagent(taskId: string, executionId: string): Promise<boolean>;
   /**
    * 向上补拉一页历史（ZCode loadOlder）：单飞、epoch/游标校验都在会话数据层。
    * 时间线滚到顶部时触发；失败不进错误态（query 只读可重发）。

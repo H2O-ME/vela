@@ -54,6 +54,17 @@ export interface SessionRuntimeDeps {
    */
   subagentPort?: SubagentPort;
   /**
+   * 停止一个后台子代理（ZCode `stopSubagent` 命令的宿主化）。
+   *
+   * 与 `subagentPort` 分开声明：端口是 agent-core 的契约（工具层调用），
+   * 而"用户从状态面板停掉"是 UI 意图，装配层注入实现后由 AgentService 调用。
+   * 缺席时 `stopSubagent` 返回 `stopped: false`，UI 不伪造成功。
+   */
+  stopSubagent?: (
+    taskId: string,
+    executionId: string,
+  ) => Promise<{ stopped: boolean }>;
+  /**
    * Agent 类型清单公告（ZCode `subagent/listing.ts`）：与技能公告同一时机，
    * 把"当前可用的子代理类型"写进一条 systemReminder 行。
    */

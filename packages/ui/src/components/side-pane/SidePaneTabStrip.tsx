@@ -5,6 +5,7 @@ import { SUBAGENT_WORKFLOW_COLOR } from "../settings/subagentsSettingsShared.js"
 import { useToolPresentationCapabilities } from "../workflow/toolPresentationCapabilities.js";
 import { cn } from "../../lib/cn.js";
 import type { SidePaneTab } from "../../lib/sidePaneTabs.js";
+import { sessionTabTitle } from "../../lib/sidePaneTabs.js";
 import { ContextMenu, type ContextMenuPoint } from "../ui/context-menu.js";
 import { MenuItem } from "../ui/menu-popover.js";
 import { t } from "../../i18n/messages.js";
@@ -204,7 +205,11 @@ function SidePaneTabButton({
           <SidePaneTabIcon tab={tab} />
         </span>
         <span className="min-w-0 shrink truncate text-ui-base">
-          {tab.title}
+          {tab.kind === "session"
+            ? // 照 ZCode `getSidePaneTabTitle` 的 subagent-session 分支：
+              // 空标题回退通用文案，不留空白 tab。
+              sessionTabTitle(tab.title, t("sidePane.subagent"))
+            : tab.title}
         </span>
       </span>
       <button
