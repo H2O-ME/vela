@@ -182,6 +182,11 @@ function ModelEditor({
     initial.contextWindow === null ? "" : String(initial.contextWindow),
   );
   const [supportsTools, setSupportsTools] = useState(initial.supportsTools);
+  // 照 ZCode `optionSpecs.reasoningLevel.values`：模型声明的可选推理档位，
+  // 逗号分隔录入；留空 = 能力未知（子智能体设置页据此隐藏档位控件）。
+  const [thoughtLevels, setThoughtLevels] = useState(
+    (initial.thoughtLevels ?? []).join(", "),
+  );
   const [enabled, setEnabled] = useState(initial.enabled);
   const [error, setError] = useState<string | null>(null);
 
@@ -195,12 +200,19 @@ function ModelEditor({
       setError(t("settings.modelProvider.modelMetadata.invalid.contextWindow"));
       return;
     }
+    const levels = thoughtLevels
+      .split(/[,\s]+/u)
+      .map((item) => item.trim())
+      .filter(Boolean);
     const nextError = onSubmit({
       id,
       name,
       contextWindow: parsedContext,
       supportsTools,
       enabled,
+      // 空数组 = 已知没有档位；undefined = 能力未知。这里按用户是否填过区分
+      // （照 ZCode `values === undefined` 与 `[]` 的语义差异）。
+      ...(thoughtLevels.trim().length > 0 ? { thoughtLevels: levels } : {}),
     });
     setError(nextError);
   }
@@ -252,6 +264,17 @@ function ModelEditor({
             inputMode="numeric"
             onChange={(event) => setContextWindow(event.target.value)}
             placeholder="128000"
+            className={settingsInputClass}
+          />
+        </Field>
+        <Field
+          label={t("chat.toolbar.thoughtLevel.label")}
+          hint={t("vela.settings.thoughtLevelsPlaceholder")}
+        >
+          <input
+            value={thoughtLevels}
+            onChange={(event) => setThoughtLevels(event.target.value)}
+            placeholder="minimal, low, medium, high, xhigh"
             className={settingsInputClass}
           />
         </Field>

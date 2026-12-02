@@ -482,6 +482,7 @@ const coreMessages = {
   "vela.settings.modelsCount": "{count} 个模型",
   "vela.settings.modelIdPlaceholder": "如：gpt-5",
   "vela.settings.contextWindowPlaceholder": "留空表示未知；如 128000",
+  "vela.settings.thoughtLevelsPlaceholder": "逗号分隔；留空表示未知，不提供推理档位",
   "vela.settings.keySavedHint": "已保存密钥，留空保持不变",
   "vela.settings.providerDeleted": "供应商已删除",
   "settings.modelProvider.providerSaveSuccess": "{provider} 保存成功",
