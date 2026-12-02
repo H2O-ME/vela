@@ -166,8 +166,6 @@ export const conversationMessages = {
   // 照 ZCode `chat.toolCall.agent.fallback` / `openInSidePane`。
   "chat.toolCall.agent.fallback": "子智能体",
   "chat.toolCall.agent.openInSidePane": "在右侧打开",
-  "chat.backgroundResult.title": "后台任务结果",
-  "subagent.pane.readOnly": "子代理会话为只读视图，消息由 Agent 工具代为发起",
   "subagent.pane.notFound": "子代理会话不可用（可能已被清理）",
   "chat.contextCompaction.started": "正在压缩上下文",
   "chat.contextCompaction.completed": "上下文已压缩",

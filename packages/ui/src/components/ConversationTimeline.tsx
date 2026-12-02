@@ -9,6 +9,8 @@ import {
 import { cn } from "../lib/cn.js";
 import type { OpenSubagentSideTabRequest } from "../lib/sidePaneTabs.js";
 import { pairSubagentRows } from "../lib/subagentRowPairing.js";
+import { splitPinnedAgentRows } from "../lib/agentRowPinning.js";
+import { PinnedAgentRowsView } from "./PinnedAgentRowsView.js";
 import { CONVERSATION_CONTENT_WIDTH_CLASS_NAME } from "../lib/conversationLayout.js";
 import { isRowRunning, isVisibleWorkRow } from "../lib/conversationRowVisibility.js";
 import { useStickToBottom } from "../lib/useStickToBottom.js";
@@ -337,18 +339,13 @@ const TurnSection = memo(
     const visibleRows = contentRows.filter(isVisibleWorkRow);
     const running =
       header?.state === "running" || contentRows.some(isRowRunning);
-
-    // 只有「轮内最后一行就是正文」才把它当作最终正文；最后一行是工具调用时，
-    // ZCode 会把整轮历史默认展开（否则用户看不到任何内容，只剩一条状态行）。
+    // 轮末正文才算最终正文（工具行结尾时 ZCode 默认展开整轮）。
     const lastWorkRow = visibleRows.at(-1);
     const finalText =
-      !running && lastWorkRow?.kind === "assistantText"
-        ? lastWorkRow
-        : undefined;
-    const historyRows = finalText ? visibleRows.slice(0, -1) : visibleRows;
-    // ZCode 的 forced-open 轮（无最终正文 / 运行中 / 中断 / 失败）不允许收起：
-    // 这些轮没有折叠区之外的内容，一旦收起整轮就只剩一条状态行，用户会以为内容丢了。
-    // `assistantHistoryDefaultOpen` 在 ZCode 里同样是 OR 进 open 的硬门。
+      !running && lastWorkRow?.kind === "assistantText" ? lastWorkRow : undefined;
+    // Agent 工具行 pin 到折叠区外（ZCode 独立 render item），始终可见。
+    const { pinned: pinnedAgentItems, history: historyRows } = splitPinnedAgentRows(visibleRows, finalText);
+    // forced-open 轮（无最终正文 / 运行中 / 异常终态）不允许收起（ZCode assistantHistoryDefaultOpen）。
     const forcedOpen =
       header === undefined ||
       running ||
@@ -363,11 +360,9 @@ const TurnSection = memo(
     }, [defaultOpen, turn.key]);
 
     // forcedOpen 必须直接进可见性判定，不能只依赖 historyOpen 的初始值：
-    // 用户先收起、轮状态随后变成中断/失败，或 HMR 保活了旧 state 时，
-    // 仅靠 useEffect 复位会让内容永久隐藏且没有可点的入口。
+    // 收起后转异常态或 HMR 保活旧 state 时，必须让 forcedOpen 直接生效。
     const showHistory = running || forcedOpen || historyOpen;
-    // ZCode 的显示条件是 workStatus，而不是"有工作行"：一轮只有耗时、没有
-    // 可渲染行时也应该给"已工作 N"；冷快照缺 header 的情况暂不伪造状态行。
+    // ZCode 按 workStatus 显示：只有耗时没有可渲染行时也给"已工作 N"。
     const showStatus =
       !running &&
       header !== undefined &&
@@ -424,11 +419,16 @@ const TurnSection = memo(
                 />
               </CollapsiblePanel>
             ) : null}
+            <PinnedAgentRowsView
+              rows={pinnedAgentItems}
+              hasLeadingContent={showStatus || historyRows.length > 0}
+              onOpenChildSession={onOpenChildSession}
+            />
             {finalText ? (
               <div
                 className={cn(
                   "group/text-actions flex flex-col",
-                  (showStatus || historyRows.length > 0) && "mt-5",
+                  (showStatus || historyRows.length > 0 || pinnedAgentItems.length > 0) && "mt-5",
                 )}
               >
                 <ConversationRowView

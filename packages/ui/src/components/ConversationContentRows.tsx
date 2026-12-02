@@ -13,7 +13,6 @@ import { t } from "../i18n/messages.js";
 import { CollapsiblePanel } from "./ui/collapsible.js";
 import { MarkdownMessage } from "./MarkdownMessage.js";
 import { UserInputAttachments } from "./UserInputAttachments.js";
-import { WorkflowAgentFace } from "./workflow/WorkflowAgentFace.js";
 
 /**
  * 对话流的内容行（用户气泡 / 助手正文 / 思考 / 时间线标记）。
@@ -44,72 +43,39 @@ export function UserMessage({ row }: { row: ConversationRowOf<"userInput"> }) {
 }
 
 /**
- * 后台结果轮的输入行（ZCode `ConversationBackgroundResultWork` 的 Vela 子集）。
+ * 后台结果轮的输入行（照 ZCode `ConversationBackgroundResultWork` 的可见语言）。
  *
  * `backgroundResult` 轮的 userInput 不是用户写的消息，是子代理完成的
- * `<task-notification>` XML——直接渲染成右对齐气泡会让人以为是自己发的。
- * 这里改为中性卡片：标题 + `<summary>` 原文 + 可展开的完整通知（模型可见原文）。
+ * `<task-notification>` XML——ZCode 不把它渲染成任何卡片或气泡，只在轮内留
+ * 一行淡色标题（`originMeta.title`，即派发时的任务描述），正文继续走正常的
+ * 助手段落。Vela 的 turnHeader 还没有 originMeta，这里从通知的 `<summary>`
+ * （`Agent "任务描述" finished`）还原同一个标题。
  *
- * 与 ZCode 的偏离：ZCode 的标题来自 `header.originMeta.title`（结构化字段），
- * Vela 的 turnHeader 还没有 originMeta，标题从通知 XML 的 `<summary>` 取。
+ * 修复依据：ZCode `conversation-message-projection-policy.ts` 把这段通知文本
+ * 判为 providerContextOnly（只喂模型、不进 UI），`parseZCodeBackgroundTaskNotifications`
+ * 只把标签拆成结构化字段，E2E 也断言时间线不得出现 `<task-notification>`。
+ * 之前自造的「后台任务结果」卡片（头像 + taskId + XML 展开）不在 ZCode 的
+ * 呈现里，已删除，避免同一事实出现两套 UI。
  */
 export function BackgroundResultMessage({
   row,
 }: {
   row: ConversationRowOf<"userInput">;
 }) {
-  const [expanded, setExpanded] = useState(false);
   const summary = row.text.match(/<summary>([\s\S]*?)<\/summary>/)?.[1]?.trim();
-  const taskId = row.text.match(/<task-id>([\s\S]*?)<\/task-id>/)?.[1]?.trim();
+  // summary 的固定形状是 `Agent "<description>" finished|failed|...`；
+  // 取不到引号部分时退回整句，至少不把这一轮变成没有来源的空白。
+  const title = summary?.match(/^Agent "(.*?)"/)?.[1]?.trim() || summary;
+  if (!title) return null;
   return (
     <div
-      className="flex min-w-0 max-w-full flex-col gap-1 rounded-xl border border-[var(--color-border)] bg-[var(--color-panel)] px-4 py-3 text-ui-base"
+      className="flex w-full"
       data-row-id={row.rowId}
       data-background-result=""
     >
-      <div className="flex min-w-0 items-center gap-2">
-        {/* 身份头像：子代理的结果卡不带头像时，与普通助手消息难以区分
-            （ZCode 后台结果卡同样用身份头像区分来源）。 */}
-        <WorkflowAgentFace
-          avatarIndex={undefined}
-          name={taskId ?? "general-purpose"}
-          state="content"
-          idle
-          className="size-4 min-h-4! min-w-4!"
-        />
-        <span className="shrink-0 font-medium text-[var(--color-foreground)]">
-          {t("chat.backgroundResult.title")}
-        </span>
-        {taskId ? (
-          <code className="min-w-0 truncate font-mono text-ui-sm text-[var(--color-foreground-subtlest)]">
-            {taskId}
-          </code>
-        ) : null}
+      <div className="min-w-0 whitespace-pre-wrap break-words text-left text-ui-base text-[var(--color-foreground-subtle)]">
+        {title}
       </div>
-      {summary ? (
-        <div className="text-[var(--color-foreground-subtle)]">{summary}</div>
-      ) : null}
-      <button
-        type="button"
-        aria-expanded={expanded}
-        onClick={() => setExpanded((value) => !value)}
-        className="flex w-fit items-center gap-1 text-ui-sm text-[var(--color-foreground-subtlest)] transition-colors hover:text-[var(--color-foreground)]"
-      >
-        <ChevronRight
-          className={cn(
-            "size-3.5 shrink-0 transition-transform duration-200",
-            expanded ? "rotate-90" : "rotate-0",
-          )}
-          strokeWidth={2}
-          aria-hidden="true"
-        />
-        {t("chat.toolCall.output")}
-      </button>
-      <CollapsiblePanel open={expanded}>
-        <pre className="mt-1 max-h-80 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2 font-mono text-ui-xs leading-relaxed text-[var(--color-foreground-subtle)]">
-          {row.text}
-        </pre>
-      </CollapsiblePanel>
     </div>
   );
 }
