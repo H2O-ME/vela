@@ -24,6 +24,7 @@ import {
   sessionPatchInputSchema,
   sessionSchema,
   skillsListResultSchema,
+  modelsCatalogStateSchema,
   ServiceChannels,
 } from "@vela/shared";
 import { z } from "zod";
@@ -49,6 +50,8 @@ import { IProviderService } from "#src/provider/contract.js";
 import { ProviderService } from "#src/provider/service.js";
 import { ISessionService } from "#src/session/contract.js";
 import { SessionService } from "#src/session/service.js";
+import { IModelsCatalogService } from "#src/models-catalog/contract.js";
+import { createModelsCatalogService } from "#src/models-catalog/service.js";
 import { ISkillsService } from "#src/skills/contract.js";
 import { createSkillsService } from "#src/skills/service.js";
 import { createRuntimeSkillsAnnouncer } from "#src/skills/announcement.js";
@@ -366,6 +369,19 @@ export async function createHost(
       upsert: { params: schemas.providerUpsert, result: providerViewSchema },
       remove: { params: schemas.providerId, result: okResult },
     })
+    .register(
+      IModelsCatalogService,
+      createModelsCatalogService({
+        cacheFilePath: join(paths.userDataDir, "models-catalog.json"),
+      }),
+      {
+        list: { params: schemas.modelsCatalogList, result: modelsCatalogStateSchema },
+        refresh: {
+          params: schemas.modelsCatalogRefresh,
+          result: modelsCatalogStateSchema,
+        },
+      },
+    )
     .register(IFileService, new FileService(filesystem), {
       readdir: { params: schemas.fileReaddir },
       readTextFile: { params: schemas.fileText },
@@ -410,6 +426,7 @@ export async function createHost(
     mcpService: collection.get(IMcpService),
     skillsService: collection.get(ISkillsService),
     subagentsService: collection.get(ISubagentsService),
+    modelsCatalogService: collection.get(IModelsCatalogService),
   };
 
   // 频道集合与 accessor 必须一一对应：漏接一个服务会在启动时就暴露，

@@ -1,6 +1,6 @@
-import { useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Pencil, Plus, Trash2, X } from "lucide-react";
-import type { ProviderModel } from "@vela/shared";
+import type { ModelCatalogEntry, ModelsCatalogState, ProviderModel } from "@vela/shared";
 import { cn } from "../../lib/cn.js";
 import { t } from "../../i18n/messages.js";
 import { Button } from "../ui/button.js";
@@ -19,10 +19,13 @@ import { Field, formatContextWindow, settingsInputClass, Toggle } from "./Settin
  */
 export function ProviderModelList({
   models,
+  catalog,
   onChange,
   disabled = false,
 }: {
   models: ProviderModel[];
+  /** 模型能力目录；缺目录时编辑表单退回全手填（ZCode 智能配置不可用同行为）。 */
+  catalog: ModelsCatalogState | null;
   onChange(models: ProviderModel[]): void;
   disabled?: boolean;
 }) {
@@ -157,6 +160,7 @@ export function ProviderModelList({
           key={editing.index === null ? "new" : String(editing.index)}
           initial={editing.draft}
           editing={editing.index !== null}
+          catalog={catalog}
           onCancel={() => setEditing(null)}
           onSubmit={commit}
         />
@@ -168,11 +172,13 @@ export function ProviderModelList({
 function ModelEditor({
   initial,
   editing,
+  catalog,
   onSubmit,
   onCancel,
 }: {
   initial: ProviderModel;
   editing: boolean;
+  catalog: ModelsCatalogState | null;
   onSubmit(draft: ProviderModel): string | null;
   onCancel(): void;
 }) {
@@ -189,6 +195,49 @@ function ModelEditor({
   );
   const [enabled, setEnabled] = useState(initial.enabled);
   const [error, setError] = useState<string | null>(null);
+
+  /**
+   * 目录推荐值。照 ZCode `projectModelDraft()`：只投影到用户未改过的控件，
+   * 已填的值不放推荐覆盖。Vela 没有 Personal Config Rules，推荐源换成用户授权的
+   * models.dev 目录；ZCode 自己的 models.dev 源已于 2026-08-24 退役。
+   * 只认 modelId 精确匹配（大小写不敏感），同名多供应商时保持手填，避免猜错。
+   */
+  const recommended = useMemo<ModelCatalogEntry | undefined>(() => {
+    if (!catalog || catalog.status !== "ready") return undefined;
+    const needle = id.trim().toLowerCase();
+    if (!needle) return undefined;
+    const matches = catalog.entries.filter(
+      (entry) => entry.modelId.toLowerCase() === needle,
+    );
+    return matches.length === 1 ? matches[0] : undefined;
+  }, [catalog, id]);
+
+  const autoAppliedFor = useRef<string | null>(null);
+  useEffect(() => {
+    if (!recommended) return;
+    const key = `${recommended.providerId}\0${recommended.modelId}`;
+    if (autoAppliedFor.current === key) return;
+    autoAppliedFor.current = key;
+    if (!name.trim()) setName(recommended.name);
+    if (contextWindow.trim() === "" && recommended.contextWindow != null) {
+      setContextWindow(String(recommended.contextWindow));
+    }
+    if (thoughtLevels.trim() === "" && recommended.reasoningLevels?.length) {
+      setThoughtLevels(recommended.reasoningLevels.join(", "));
+    }
+  }, [recommended, name, contextWindow, thoughtLevels]);
+
+  /** 显式「全部应用推荐值」：覆盖空字段之外的当前值，用于用户主动采纳目录。 */
+  function applyRecommended(): void {
+    if (!recommended) return;
+    setName(recommended.name);
+    if (recommended.contextWindow != null) {
+      setContextWindow(String(recommended.contextWindow));
+    }
+    if (recommended.reasoningLevels?.length) {
+      setThoughtLevels(recommended.reasoningLevels.join(", "));
+    }
+  }
 
   function submit(): void {
     const rawContext = contextWindow.trim();
@@ -251,7 +300,7 @@ function ModelEditor({
           <input
             value={name}
             onChange={(event) => setName(event.target.value)}
-            placeholder={t("vela.settings.modelNamePlaceholder")}
+            placeholder={recommended?.name ?? t("vela.settings.modelNamePlaceholder")}
             className={settingsInputClass}
           />
         </Field>
@@ -263,7 +312,11 @@ function ModelEditor({
             value={contextWindow}
             inputMode="numeric"
             onChange={(event) => setContextWindow(event.target.value)}
-            placeholder="128000"
+            placeholder={
+              recommended?.contextWindow != null
+                ? String(recommended.contextWindow)
+                : "128000"
+            }
             className={settingsInputClass}
           />
         </Field>
@@ -274,7 +327,11 @@ function ModelEditor({
           <input
             value={thoughtLevels}
             onChange={(event) => setThoughtLevels(event.target.value)}
-            placeholder="minimal, low, medium, high, xhigh"
+            placeholder={
+              recommended?.reasoningLevels?.length
+                ? recommended.reasoningLevels.join(", ")
+                : "minimal, low, medium, high, xhigh"
+            }
             className={settingsInputClass}
           />
         </Field>
@@ -297,6 +354,21 @@ function ModelEditor({
           </label>
         </div>
       </div>
+
+      {catalog?.status === "unavailable" ? (
+        <p className="mt-2 text-ui-xs text-[var(--color-foreground-subtlest)]">
+          {t("vela.settings.modelCatalog.unavailable")}
+        </p>
+      ) : recommended ? (
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--color-border)] bg-[var(--color-background)] px-2.5 py-1.5">
+          <span className="min-w-0 truncate text-ui-xs text-[var(--color-foreground-subtle)]">
+            {t("vela.settings.modelCatalog.recommended", { provider: recommended.providerId })}
+          </span>
+          <Button variant="ghost" size="sm" onClick={applyRecommended}>
+            {t("vela.settings.modelCatalog.apply")}
+          </Button>
+        </div>
+      ) : null}
 
       {error ? <p className="mt-2 text-ui-xs text-[var(--color-danger)]">{error}</p> : null}
 

@@ -158,4 +158,8 @@ export const schemas = {
   subagentsSetEnabled: z
     .object({ agentId: id, enabled: z.boolean() })
     .strict(),
+
+  // 模型能力目录（models.dev 快照）：无参查询。
+  modelsCatalogList: z.object({}).strict(),
+  modelsCatalogRefresh: z.object({}).strict(),
 } as const;

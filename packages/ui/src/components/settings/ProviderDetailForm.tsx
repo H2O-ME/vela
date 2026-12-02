@@ -1,6 +1,11 @@
 import { useEffect, useState } from "react";
 import { Check, ChevronDown, Eye, EyeOff, Lock, RotateCcw, Trash2 } from "lucide-react";
-import type { ProviderKind, ProviderModel, ProviderView } from "@vela/shared";
+import type {
+  ModelsCatalogState,
+  ProviderKind,
+  ProviderModel,
+  ProviderView,
+} from "@vela/shared";
 import { useVelaStore } from "../../store/StoreProvider.js";
 import { t } from "../../i18n/messages.js";
 import { Button } from "../ui/button.js";
@@ -27,12 +32,15 @@ const API_FORMAT_OPTIONS: Array<{ value: ProviderKind; labelId: "settings.modelP
  */
 export function ProviderDetailForm({
   provider,
+  catalog,
   onSaved,
   onDeleted,
   onCancelDraft,
   onDirtyChange,
 }: {
   provider: ProviderView | null;
+  /** 模型能力目录；未加载/不可用时模型表单退回手填（ZCode 智能配置不可用同行为）。 */
+  catalog: ModelsCatalogState | null;
   onSaved(saved: ProviderView): void;
   onDeleted(): void;
   onCancelDraft(): void;
@@ -301,7 +309,12 @@ export function ProviderDetailForm({
         </p>
       </Field>
 
-      <ProviderModelList models={models} onChange={setModels} disabled={saving || deleting} />
+      <ProviderModelList
+        models={models}
+        catalog={catalog}
+        onChange={setModels}
+        disabled={saving || deleting}
+      />
 
       {confirmingDelete && provider ? (
         <div className="rounded-xl border border-[var(--color-danger)]/30 bg-[var(--color-danger-surface)] p-3">

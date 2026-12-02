@@ -1,7 +1,7 @@
-import { useState } from "react";
-import { LoaderCircle, Plus, RefreshCw } from "lucide-react";
-import type { ProviderView } from "@vela/shared";
-import { useVelaStore } from "../../store/StoreProvider.js";
+import { useEffect, useState } from "react";
+import { LoaderCircle, Plus, RefreshCw, Sparkles } from "lucide-react";
+import type { ModelsCatalogState, ProviderView } from "@vela/shared";
+import { useVelaServices, useVelaStore } from "../../store/StoreProvider.js";
 import { cn } from "../../lib/cn.js";
 import { t } from "../../i18n/messages.js";
 import { Button } from "../ui/button.js";
@@ -26,11 +26,27 @@ export function ModelSettingsSection({
 } = {}) {
   const providers = useVelaStore((state) => state.providers);
   const loadProviders = useVelaStore((state) => state.loadProviders);
+  const services = useVelaServices();
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [drafting, setDrafting] = useState(false);
   const [draftKey, setDraftKey] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
+  // 模型能力目录只在进入设置页时拉一次（Host 侧 24h 缓存）。目录是能力补全，
+  // 拉取失败不阻塞供应商编辑：降级为空表让表单退回手填（ZCode 智能配置不可用时同行为）。
+  const [catalog, setCatalog] = useState<ModelsCatalogState | null>(null);
+  const [catalogRefreshing, setCatalogRefreshing] = useState(false);
+
+  useEffect(() => {
+    let alive = true;
+    void services.modelsCatalogService.list().then(
+      (state) => { if (alive) setCatalog(state); },
+      () => {
+        if (alive) setCatalog({ status: "unavailable", fetchedAt: null, entries: [] });
+      },
+    );
+    return () => { alive = false; };
+  }, [services]);
 
   const builtinProviders = providers.filter((provider) => provider.isBuiltin);
   const customProviders = providers.filter((provider) => !provider.isBuiltin);
@@ -47,6 +63,17 @@ export function ModelSettingsSection({
       await loadProviders();
     } finally {
       setRefreshing(false);
+    }
+  }
+
+  async function refreshCatalog(): Promise<void> {
+    setCatalogRefreshing(true);
+    try {
+      setCatalog(await services.modelsCatalogService.refresh());
+    } catch {
+      setCatalog({ status: "unavailable", fetchedAt: null, entries: [] });
+    } finally {
+      setCatalogRefreshing(false);
     }
   }
 
@@ -75,6 +102,20 @@ export function ModelSettingsSection({
               <RefreshCw className="size-3.5" strokeWidth={1.8} />
             )}
             {t("settings.modelProvider.refresh")}
+          </Button>
+          <Button
+            variant="secondary"
+            size="sm"
+            disabled={catalogRefreshing}
+            title={t("vela.settings.modelCatalog.refresh")}
+            onClick={() => void refreshCatalog()}
+          >
+            {catalogRefreshing ? (
+              <LoaderCircle className="size-3.5 animate-spin" strokeWidth={1.8} />
+            ) : (
+              <Sparkles className="size-3.5" strokeWidth={1.8} />
+            )}
+            {t("vela.settings.modelCatalog.refresh")}
           </Button>
           <Button variant="primary" size="sm" onClick={startDraft}>
             <Plus className="size-3.5" strokeWidth={1.8} />
@@ -121,6 +162,7 @@ export function ModelSettingsSection({
               <ProviderDetailForm
                 key={`draft-${String(draftKey)}`}
                 provider={null}
+                catalog={catalog}
                 onDirtyChange={onDirtyChange}
                 onSaved={(saved) => {
                   setDrafting(false);
@@ -136,6 +178,7 @@ export function ModelSettingsSection({
               <ProviderDetailForm
                 key={selected.id}
                 provider={selected}
+                catalog={catalog}
                 onDirtyChange={onDirtyChange}
                 onSaved={(saved) => setSelectedId(saved.id)}
                 onDeleted={() => setSelectedId(null)}

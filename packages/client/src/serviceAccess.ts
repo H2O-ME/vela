@@ -6,6 +6,7 @@ import {
   IFileService,
   IGitService,
   IMcpService,
+  IModelsCatalogService,
   IProjectService,
   IProviderService,
   ISessionService,
@@ -37,6 +38,7 @@ export class ServiceAccess implements IServiceAccessor, IDisposable {
   readonly mcpService: IMcpService;
   readonly skillsService: ISkillsService;
   readonly subagentsService: ISubagentsService;
+  readonly modelsCatalogService: IModelsCatalogService;
 
   constructor(channelClient: ChannelClient) {
     this.projectService = ProxyChannel.toService<IProjectService>(
@@ -74,6 +76,9 @@ export class ServiceAccess implements IServiceAccessor, IDisposable {
     );
     this.subagentsService = ProxyChannel.toService<ISubagentsService>(
       channelClient.getChannel(ISubagentsService.channelName),
+    );
+    this.modelsCatalogService = ProxyChannel.toService<IModelsCatalogService>(
+      channelClient.getChannel(IModelsCatalogService.channelName),
     );
   }
 

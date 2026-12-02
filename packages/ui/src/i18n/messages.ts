@@ -483,6 +483,14 @@ const coreMessages = {
   "vela.settings.modelIdPlaceholder": "如：gpt-5",
   "vela.settings.contextWindowPlaceholder": "留空表示未知；如 128000",
   "vela.settings.thoughtLevelsPlaceholder": "逗号分隔；留空表示未知，不提供推理档位",
+  // 模型能力目录（models.dev 快照）。照 ZCode「智能配置」的语义：推荐值只投影到
+  // 用户未改过的控件，不把整份推荐物化成覆盖；ZCode 的 models.dev 源已退役，
+  // Vela 由用户授权改用它替代内置 Built-in Rules 做能力补全。
+  "vela.settings.modelCatalog.refresh": "刷新模型目录",
+  "vela.settings.modelCatalog.loading": "正在读取模型目录…",
+  "vela.settings.modelCatalog.unavailable": "模型目录暂不可用，可手动填写模型信息。",
+  "vela.settings.modelCatalog.recommended": "目录推荐（{provider}）：已自动填入未修改的字段",
+  "vela.settings.modelCatalog.apply": "全部应用推荐值",
   "vela.settings.keySavedHint": "已保存密钥，留空保持不变",
   "vela.settings.providerDeleted": "供应商已删除",
   "settings.modelProvider.providerSaveSuccess": "{provider} 保存成功",

@@ -19,3 +19,5 @@ export * from "./agent-listing.js";
 export * from "./agent-types.js";
 export * from "./agent-markdown.js";
 export * from "./process-env.js";
+// 模型能力目录（models.dev 快照）：推理档位/上下文窗口的可选补全数据源。
+export * from "./models-catalog.js";
