@@ -10,6 +10,7 @@ import {
   agentFaceColor,
   allowsAllTools,
   isEditableUserAgent,
+  modelOptionGroups,
   supportsEnabledToggle,
   supportsModelOverride,
 } from "./subagentsSettingsShared.js";
@@ -259,25 +260,13 @@ function ModelOverrideSelect({
     ? `${agent.modelSelection.providerId}/${agent.modelSelection.modelId}`
     : "";
 
-  const options = useMemo(() => {
-    const entries: Array<{ value: string; label: string }> = [];
-    for (const provider of providers) {
-      if (!provider.enabled) continue;
-      for (const model of provider.models) {
-        if (!model.enabled) continue;
-        entries.push({
-          value: `${provider.id}/${model.id}`,
-          label: `${provider.name} · ${model.name}`,
-        });
-      }
-    }
-    // 当前覆盖值若已不在可用模型里（供应商被删 / 模型停用），把它补进选项，
-    // 否则 select 会显示成空串、看起来像"继承默认"（ZCode 同处理）。
-    if (value && !entries.some((entry) => entry.value === value)) {
-      entries.unshift({ value, label: value });
-    }
-    return entries;
-  }, [providers, value]);
+  // 照 ZCode `buildRegistryModelSelectGroups`：按供应商分组（Vela 无接入徽标，
+  // 只做 optgroup 这一层）。失效覆盖值单独补在继承项之后，避免 select 显示成
+  // 空串、看起来像"继承默认"（ZCode 同处理）。
+  const groups = useMemo(() => modelOptionGroups(providers), [providers]);
+  const missingValue =
+    value.length > 0 &&
+    !groups.some((group) => group.options.some((option) => option.value === value));
 
   return (
     <div className="relative">
@@ -296,10 +285,15 @@ function ModelOverrideSelect({
         )}
       >
         <option value="">{t("subagentsSettings.model.inherit")}</option>
-        {options.map((option) => (
-          <option key={option.value} value={option.value}>
-            {option.label}
-          </option>
+        {missingValue ? <option value={value}>{value}</option> : null}
+        {groups.map((group) => (
+          <optgroup key={group.provider} label={group.provider}>
+            {group.options.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
+          </optgroup>
         ))}
       </select>
       <ChevronDown

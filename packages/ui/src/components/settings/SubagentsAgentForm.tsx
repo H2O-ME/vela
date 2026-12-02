@@ -17,6 +17,7 @@ import {
   RISKY_TOOLS,
   SUBAGENT_WORKFLOW_COLOR,
   TOOL_OPTIONS,
+  modelOptionGroups,
   type AgentFormDraft,
 } from "./subagentsSettingsShared.js";
 
@@ -190,10 +191,14 @@ export function AgentFormView({
               className={settingsSelectClass}
             >
               <option value="">{t("subagentsSettings.model.defaultMain")}</option>
-              {modelOptions(providers).map((option) => (
-                <option key={option.value} value={option.value}>
-                  {option.label}
-                </option>
+              {modelOptionGroups(providers).map((group) => (
+                <optgroup key={group.provider} label={group.provider}>
+                  {group.options.map((option) => (
+                    <option key={option.value} value={option.value}>
+                      {option.label}
+                    </option>
+                  ))}
+                </optgroup>
               ))}
             </select>
           </SelectShell>
@@ -435,20 +440,3 @@ function parseToolList(value: string): string[] {
     .filter(Boolean);
 }
 
-/** 表单模型下拉的候选（只有启用中的供应商与模型，与行内覆盖控件同规则）。 */
-function modelOptions(
-  providers: readonly ProviderView[],
-): Array<{ value: string; label: string }> {
-  const entries: Array<{ value: string; label: string }> = [];
-  for (const provider of providers) {
-    if (!provider.enabled) continue;
-    for (const model of provider.models) {
-      if (!model.enabled) continue;
-      entries.push({
-        value: `${provider.id}/${model.id}`,
-        label: `${provider.name} · ${model.name}`,
-      });
-    }
-  }
-  return entries;
-}

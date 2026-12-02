@@ -2,6 +2,7 @@ import type {
   AgentColor,
   AgentPermissionMode,
   AgentSummary,
+  ProviderView,
   SubAgentConfig,
 } from "@vela/shared";
 import { FACE_COLORS } from "../workflow/WorkflowAgentFace.js";
@@ -118,7 +119,9 @@ export function emptyDraft(): AgentFormDraft {
     toolsMode: "all",
     toolsText: "",
     disallowedToolsText: "",
-    injectAgentsMd: false,
+    // ZCode `SubagentsSection` 的新建草稿默认注入 AGENTS.md；Vela 原先默认
+    // false，导致新建的子智能体 silently 少一份上下文，这里照 ZCode 对齐。
+    injectAgentsMd: true,
   };
 }
 
@@ -150,7 +153,9 @@ function parseList(value: string): string[] {
 
 export function draftToConfig(draft: AgentFormDraft): SubAgentConfig {
   const maxTurns = Number(draft.maxTurns);
-  const tools = draft.toolsMode === "all" ? ["*"] : parseList(draft.toolsText);
+  // ZCode 保存「全部工具」时写 `tools: undefined`（不落 frontmatter 键），
+  // Vela 原先写 `["*"]`：展示层等价，但 Markdown 内容不同。照 ZCode 对齐。
+  const tools = draft.toolsMode === "all" ? undefined : parseList(draft.toolsText);
   const disallowedTools = parseList(draft.disallowedToolsText);
   return {
     name: draft.name.trim(),
@@ -160,10 +165,39 @@ export function draftToConfig(draft: AgentFormDraft): SubAgentConfig {
     ...(draft.model.trim() ? { model: draft.model.trim() } : {}),
     ...(draft.permissionMode ? { permissionMode: draft.permissionMode } : {}),
     ...(Number.isInteger(maxTurns) && maxTurns > 0 ? { maxTurns } : {}),
-    tools,
+    ...(tools ? { tools } : {}),
     ...(disallowedTools.length > 0 ? { disallowedTools } : {}),
     ...(draft.injectAgentsMd ? { injectAgentsMd: true } : {}),
   };
+}
+
+/**
+ * 模型下拉的按供应商分组候选（照 ZCode `buildRegistryModelSelectGroups`）。
+ * Vela 没有 Start Plan / API 接入徽标与品牌 logo，只做 `<optgroup>` 分组这一层；
+ * 组件自身仍需把失效的覆盖值补进选项（ZCode `ModelConfigSelect` 同职责）。
+ */
+export interface ModelOptionGroup {
+  provider: string;
+  options: Array<{ value: string; label: string }>;
+}
+
+export function modelOptionGroups(
+  providers: readonly ProviderView[],
+): ModelOptionGroup[] {
+  const groups: ModelOptionGroup[] = [];
+  for (const provider of providers) {
+    if (!provider.enabled) continue;
+    const options: ModelOptionGroup["options"] = [];
+    for (const model of provider.models) {
+      if (!model.enabled) continue;
+      options.push({
+        value: `${provider.id}/${model.id}`,
+        label: model.name,
+      });
+    }
+    if (options.length > 0) groups.push({ provider: provider.name, options });
+  }
+  return groups;
 }
 
 /** 是否可在设置页编辑（ZCode `isEditableUserAgent`）。 */

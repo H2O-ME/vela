@@ -6,16 +6,21 @@ import {
 import { pairSubagentRows } from "./subagentRowPairing.js";
 
 /**
- * 轮内"始终可见"的 Agent 工具行与折叠区行的划分（照 ZCode
- * `ConversationAgentToolCallRow` 独立 render item 的语义）。
+ * 轮内 Agent 工具行的可见性划分。
  *
- * 修复原因：Agent/Task 工具行在正文之前时，会被当普通工作行折进「已查阅 N 项」，
- * 用户既看不到子代理工具行，也点不开右侧面板查看运行过程。ZCode 把 agentToolCall
- * 作为独立 render item，不走统计折叠组，这里照做：Agent 工具行 pin 到折叠区外。
+ * 相同点（照 ZCode）：`agentToolCall` 是独立 render item / 统计组边界，
+ * `conversationAssistantWorkItems.groupConsecutiveAssistantSummaries` 不把它折进
+ * 「已查阅 N 项」；配对消费 subagent 行的规则也与 ZCode 一致。
+ *
+ * **确认的产品偏离**：ZCode 的 Agent 行仍留在 `assistantHistoryRows` 中，
+ * 有最终正文的完成轮默认收起时会随历史一起隐藏。Vela 这里把它 pin 到折叠区外
+ * 始终可见——用户明确反馈「会话里看不到 Agent 工具行、点不开右侧面板」，且单机
+ * 桌面没有 ZCode 的工作流导航/多段工作区作为替代入口，子代理运行过程是主要观察
+ * 对象。因此不逐字照搬 ZCode 的折叠位置，只对齐它的「独立成行」与配对语义。
  *
  * 修复依据（第二轮）：pin 出去的行必须**连同配对的 subagent 行一起**带出去。
  * ZCode 的 `ConversationAgentToolCallRow` 消费的是 `item.subagentRow`，身份、
- * childSessionId、终态都从它读；只把工具行移动位置而不传配对数据，会让行上的
+ * childSessionId 都从它读；只把工具行移动位置而不传配对数据，会让行上的
  * childSessionId 退化成 output 文本兜底，表现为"工具行看得见但点不开右侧面板"。
  * 因此在 pin 划分处一次性完成配对，产出 `{ row, subagentRow }`，折叠区与 pin 区
  * 共用同一份配对结果，避免重复配对和串台。
