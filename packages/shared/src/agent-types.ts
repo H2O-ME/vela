@@ -13,9 +13,11 @@ import { modelSelectionSchema } from "./domain/model.js";
  * - `plugin` 作用域与 `pluginId` / `pluginName`：Vela 没有插件市场；
  * - `skills` / `mcpServers`：Vela 的技能按会话注入、MCP 配置是全局的，
  *   "按 agent 收窄"没有对应运行时能力，写了也不会生效（缺能力就不伪造字段）；
- * - `modelSelection` / `modelSelectionOverride` 的思考档位：Vela 的
- *   `ModelSelection` 只有 providerId + modelId，没有 reasoningLevel；
- * - `builtInModelSelectionOverrides` / `disabledAgentIds` 的模型覆盖：同上。
+ * - `builtInThoughtLevelOverrides`（独立档位覆盖字段）：Vela 的
+ *   `builtInModelSelectionOverrides` 直接保存含 `options.reasoningLevel` 的
+ *   `ModelSelection`，与 ZCode 新版单一 selection map 同职责（旧双 map 仅用于
+ *   版本回滚迁移，Vela 从未写过，无需保留）；
+ * - `plugin` 作用域与远端作用域的推理档位：Vela 没有插件体系。
  *
  * 启停（`enabled`）**保留**：它是 ZCode 设置页「子智能体」分区的核心交互，
  * 且 Vela 的磁盘状态文件与技能启停同一机制，不需要额外能力。
@@ -149,6 +151,11 @@ export const subAgentConfigSchema = z
     maxTurns: z.number().int().positive().optional(),
     /** `providerId/modelId`；缺省 = 继承父会话模型。 */
     model: z.string().optional(),
+    /**
+     * 推理档位（照 ZCode Markdown 的独立 `thoughtLevel` 键）：
+     * 与 `model` 一起在写盘时合并成 `ModelSelection.options.reasoningLevel`。
+     */
+    thoughtLevel: z.string().trim().min(1).optional(),
   })
   .strict();
 export type SubAgentConfig = z.infer<typeof subAgentConfigSchema>;

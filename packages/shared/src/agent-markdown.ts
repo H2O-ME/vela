@@ -85,9 +85,19 @@ export function parseSubagentMarkdown(
   const tools = parseToolSpecList(frontmatter.tools);
   const disallowedTools = parseToolSpecList(frontmatter.disallowedTools);
   const injectAgentsMd = parseOptionalBoolean(frontmatter.injectAgentsMd);
-  // `model: providerId/modelId` 写进 AgentSummary：设置页的行内与表单都读它，
-  // child 会话按它选型（ZCode `parseSubagentMarkdownSelection` 同职责）。
-  const modelSelection = parseAgentModelValue(frontmatter.model);
+  // `model: providerId/modelId` + 独立 `thoughtLevel` 键写进 AgentSummary
+  // （照 ZCode `parseSubagentMarkdownSelection`：两个 frontmatter 键合并成
+  // `ModelSelection.options.reasoningLevel`），child 会话按它选型。
+  const parsedModel = parseAgentModelValue(frontmatter.model);
+  const thoughtLevel =
+    typeof frontmatter.thoughtLevel === "string"
+      ? frontmatter.thoughtLevel.trim()
+      : "";
+  const modelSelection = parsedModel
+    ? thoughtLevel
+      ? { ...parsedModel, options: { reasoningLevel: thoughtLevel } }
+      : parsedModel
+    : undefined;
 
   return {
     agent: {
@@ -120,6 +130,9 @@ export function serializeSubagentMarkdown(config: SubAgentConfig): string {
   ];
   appendScalar(lines, "color", config.color);
   appendScalar(lines, "model", config.model);
+  // 照 ZCode `serializeSubagentMarkdown`：推理档位是独立的 thoughtLevel 键，
+  // 由解析器与 model 合并回 ModelSelection.options.reasoningLevel。
+  appendScalar(lines, "thoughtLevel", config.thoughtLevel);
   appendList(lines, "tools", config.tools);
   appendList(lines, "disallowedTools", config.disallowedTools);
   appendScalar(lines, "permissionMode", config.permissionMode);

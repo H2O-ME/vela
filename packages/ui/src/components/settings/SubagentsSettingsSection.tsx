@@ -18,6 +18,7 @@ import {
   parseModelValue,
   type AgentFormDraft,
 } from "./subagentsSettingsShared.js";
+import { parseModelPickerValue } from "@vela/shared";
 import type { AgentSummary } from "@vela/shared";
 
 /**
@@ -181,9 +182,11 @@ export function SubagentsSettingsSection() {
   ): Promise<void> {
     markOperating(agent.id, true);
     try {
+      // 行内覆盖用 Picker 字符串传 `providerId/modelId$档位`（照 ZCode 边界），
+      // 写盘时用 parseModelPickerValue 还原成含 options 的 ModelSelection。
       await services.subagentsService.setBuiltInModelOverride({
         agentName: agent.name as "general-purpose" | "Explore",
-        modelSelection: model ? parseModelValue(model) : undefined,
+        modelSelection: model ? parseModelPickerValue(model) : undefined,
       });
       await load({ block: false });
     } catch (error) {

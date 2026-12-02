@@ -2,6 +2,7 @@ import type {
   AgentColor,
   AgentPermissionMode,
   AgentSummary,
+  ModelSelection,
   ProviderView,
   SubAgentConfig,
 } from "@vela/shared";
@@ -22,6 +23,8 @@ export interface AgentFormDraft {
   color: AgentColor | "";
   /** `providerId/modelId`；空串 = 继承主对话模型（ZCode `INHERIT_MODEL_VALUE`）。 */
   model: string;
+  /** 推理档位（照 ZCode `ModelSelection.options.reasoningLevel`）；空串 = 未选择。 */
+  thoughtLevel: string;
   permissionMode: AgentPermissionMode | "";
   maxTurns: string;
   toolsMode: "all" | "custom";
@@ -114,6 +117,7 @@ export function emptyDraft(): AgentFormDraft {
     systemPrompt: "",
     color: "",
     model: "",
+    thoughtLevel: "",
     permissionMode: "",
     maxTurns: "",
     toolsMode: "all",
@@ -135,6 +139,8 @@ export function draftFromAgent(agent: AgentSummary): AgentFormDraft {
     model: agent.modelSelection
       ? `${agent.modelSelection.providerId}/${agent.modelSelection.modelId}`
       : "",
+    // 照 ZCode：表单里的档位从 ModelSelection.options.reasoningLevel 还原。
+    thoughtLevel: agent.modelSelection?.options?.reasoningLevel ?? "",
     permissionMode: agent.permissionMode ?? "",
     maxTurns: agent.maxTurns !== undefined ? String(agent.maxTurns) : "",
     toolsMode: allowsAll ? "all" : "custom",
@@ -163,6 +169,8 @@ export function draftToConfig(draft: AgentFormDraft): SubAgentConfig {
     systemPrompt: draft.systemPrompt.trim(),
     ...(draft.color ? { color: draft.color } : {}),
     ...(draft.model.trim() ? { model: draft.model.trim() } : {}),
+    // 照 ZCode `serializeSubagentMarkdown`：写独立的 thoughtLevel frontmatter 键。
+    ...(draft.thoughtLevel.trim() ? { thoughtLevel: draft.thoughtLevel.trim() } : {}),
     ...(draft.permissionMode ? { permissionMode: draft.permissionMode } : {}),
     ...(Number.isInteger(maxTurns) && maxTurns > 0 ? { maxTurns } : {}),
     ...(tools ? { tools } : {}),
@@ -242,4 +250,18 @@ export function parseModelValue(
   const modelId = value.slice(separator + 1).trim();
   if (!providerId || !modelId) return undefined;
   return { providerId, modelId };
+}
+
+/**
+ * 照 ZCode `toSubagentModelSelection`：把模型字符串与档位合成 ModelSelection，
+ * 档位非空时写进 `options.reasoningLevel`。用于表单保存与行内覆盖写盘。
+ */
+export function toModelSelection(
+  model: string | undefined,
+  thoughtLevel?: string,
+): ModelSelection | undefined {
+  const parsed = parseModelValue(model?.trim() ?? "");
+  if (!parsed) return undefined;
+  const level = thoughtLevel?.trim();
+  return level ? { ...parsed, options: { reasoningLevel: level } } : parsed;
 }

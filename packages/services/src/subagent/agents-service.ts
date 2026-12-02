@@ -46,8 +46,9 @@ import {
  *   （没有"在文件管理器中打开"入口需要它）；
  * - `list` 不接收 `provider` / `mode`：Vela 只有一个 provider，
  *   设置页也只有一种视图（没有"仅用户作用域"的远端同步场景）；
- * - 内置模型的 per-type 覆盖只有 `modelSelection`，没有 ZCode 的
- *   `builtInThoughtLevelOverrides`（Vela 的 ModelSelection 不含 reasoningLevel）。
+ * - 内置模型的 per-type 覆盖直接保存含 `options.reasoningLevel` 的
+ *   `ModelSelection`（照 ZCode 新版单一 selection map；旧双 map 仅用于版本
+ *   回滚迁移，Vela 从未写过，无需保留）。
  */
 
 const logger = createServiceLogger("vela-subagents");

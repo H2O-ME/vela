@@ -78,6 +78,9 @@ export const subagentsMessages = {
   "subagentsSettings.form.validation.nameFormat": "名称长度需为 3–50 个字符，且只能包含字母、数字和连字符",
   "subagentsSettings.form.validation.descriptionRequired": "请填写描述",
   "subagentsSettings.form.validation.promptRequired": "请填写系统提示词",
+  // 照 ZCode zh-CN 的 settings.subagents.reasoningUnavailable / validation.thoughtLevelUnavailable。
+  "subagentsSettings.reasoningUnavailable": "推理档位暂不可用",
+  "subagentsSettings.form.validation.thoughtLevelUnavailable": "请选择当前模型支持的推理档位",
   "subagentsSettings.form.deleteInForm": "删除此子智能体",
   "subagentsSettings.delete.title": "删除子智能体",
   "subagentsSettings.delete.description": "确定要删除子智能体「{name}」吗？此操作无法撤销。",

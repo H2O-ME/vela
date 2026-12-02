@@ -2,7 +2,16 @@ import { ChevronDown, LoaderCircle, Trash2 } from "lucide-react";
 import type { AgentSummary, ProviderView } from "@vela/shared";
 import { cn } from "../../lib/cn.js";
 import { t } from "../../i18n/messages.js";
+import {
+  isSubagentThoughtLevelAvailable,
+  resolveModelThoughtOption,
+} from "../../lib/modelThoughtOption.js";
+import { getThoughtLevelLabel } from "../../lib/thoughtLevelOptions.js";
 import { Button } from "../ui/button.js";
+import {
+  SubagentReasoningField,
+  type SubagentReasoningFieldState,
+} from "./SubagentReasoningField.js";
 import {
   Field,
   SettingsGroupCard,
@@ -18,6 +27,7 @@ import {
   SUBAGENT_WORKFLOW_COLOR,
   TOOL_OPTIONS,
   modelOptionGroups,
+  parseModelValue,
   type AgentFormDraft,
 } from "./subagentsSettingsShared.js";
 
@@ -96,7 +106,32 @@ export function AgentFormView({
     draft.systemPrompt.trim().length === 0
       ? t("subagentsSettings.form.validation.promptRequired")
       : undefined;
-  const canSave = !nameError && !descriptionError && !promptError;
+
+  // 照 ZCode `resolveSubagentThoughtOptionState`：从模型能力目录读档位候选，
+  // 当前档位不在候选里即判非法（与 isSubagentThoughtLevelAvailable 同职责）。
+  const selectedModel = parseModelValue(draft.model);
+  const thoughtOption = selectedModel
+    ? resolveModelThoughtOption({
+        providers,
+        providerId: selectedModel.providerId,
+        modelId: selectedModel.modelId,
+        currentValue: draft.thoughtLevel,
+        formatLevelName: getThoughtLevelLabel,
+      })
+    : null;
+  const thoughtLevelState: SubagentReasoningFieldState = thoughtOption
+    ? { kind: "supported", option: thoughtOption }
+    : selectedModel
+      ? { kind: "unsupported" }
+      : { kind: "not-applicable" };
+  const thoughtLevelInvalid =
+    draft.thoughtLevel.trim().length > 0 &&
+    !isSubagentThoughtLevelAvailable(thoughtLevelState, draft.thoughtLevel);
+  const canSave =
+    !nameError &&
+    !descriptionError &&
+    !promptError &&
+    !thoughtLevelInvalid;
 
   return (
     <form
@@ -184,24 +219,53 @@ export function AgentFormView({
         </Field>
 
         <Field label={t("subagentsSettings.form.model")}>
-          <SelectShell>
-            <select
-              value={draft.model ?? ""}
-              onChange={(event) => update("model", event.target.value)}
-              className={settingsSelectClass}
-            >
-              <option value="">{t("subagentsSettings.model.defaultMain")}</option>
-              {modelOptionGroups(providers).map((group) => (
-                <optgroup key={group.provider} label={group.provider}>
-                  {group.options.map((option) => (
-                    <option key={option.value} value={option.value}>
-                      {option.label}
-                    </option>
-                  ))}
-                </optgroup>
-              ))}
-            </select>
-          </SelectShell>
+          <div className="flex flex-col gap-2">
+            <SelectShell>
+              <select
+                value={draft.model ?? ""}
+                onChange={(event) => {
+                  // 照 ZCode `handleModelChange`：用户主动换模型时按目录补最高档；
+                  // 已有选择的恢复不走这里，不会被静默补档。
+                  const nextModel = event.target.value;
+                  const selected = parseModelValue(nextModel);
+                  const levels = selected
+                    ? providers
+                        .find((provider) => provider.id === selected.providerId)
+                        ?.models.find((model) => model.id === selected.modelId)
+                        ?.thoughtLevels
+                    : undefined;
+                  onDraftChange({
+                    ...draft,
+                    model: nextModel,
+                    thoughtLevel: levels?.at(-1) ?? "",
+                  });
+                }}
+                className={settingsSelectClass}
+              >
+                <option value="">{t("subagentsSettings.model.defaultMain")}</option>
+                {modelOptionGroups(providers).map((group) => (
+                  <optgroup key={group.provider} label={group.provider}>
+                    {group.options.map((option) => (
+                      <option key={option.value} value={option.value}>
+                        {option.label}
+                      </option>
+                    ))}
+                  </optgroup>
+                ))}
+              </select>
+            </SelectShell>
+            <SubagentReasoningField
+              state={thoughtLevelState}
+              disabled={saving}
+              labelVisibilityClassName="inline-flex min-w-0"
+              onValueCommit={(value) => update("thoughtLevel", value)}
+            />
+            {thoughtLevelInvalid ? (
+              <p className="text-ui-xs text-[var(--color-destructive)]">
+                {t("subagentsSettings.form.validation.thoughtLevelUnavailable")}
+              </p>
+            ) : null}
+          </div>
         </Field>
       </div>
 

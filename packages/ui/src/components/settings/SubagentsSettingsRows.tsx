@@ -11,9 +11,21 @@ import {
   allowsAllTools,
   isEditableUserAgent,
   modelOptionGroups,
+  parseModelValue,
   supportsEnabledToggle,
   supportsModelOverride,
+  toModelSelection,
 } from "./subagentsSettingsShared.js";
+import {
+  isSubagentThoughtLevelAvailable,
+  resolveModelThoughtOption,
+} from "../../lib/modelThoughtOption.js";
+import { getThoughtLevelLabel } from "../../lib/thoughtLevelOptions.js";
+import { formatModelPickerValue } from "@vela/shared";
+import {
+  SubagentReasoningField,
+  type SubagentReasoningFieldState,
+} from "./SubagentReasoningField.js";
 
 /**
  * 子智能体列表：分组、行、行内模型覆盖（ZCode `AgentGroup` / `AgentListRow` /
@@ -268,38 +280,86 @@ function ModelOverrideSelect({
     value.length > 0 &&
     !groups.some((group) => group.options.some((option) => option.value === value));
 
+  // 照 ZCode `SubagentModelOverrideControl`：行内覆盖同时管模型与推理档位，
+  // 两者合起来是一个 ModelSelection。change 时用 Picker 字符串回传（照 ZCode
+  // 的边界：持久化的是 selection 对象，字符串只在 UI 边界传递）。
+  const selected = parseModelValue(value);
+  const thoughtLevel = agent.modelSelection?.options?.reasoningLevel ?? "";
+  const thoughtOption = selected
+    ? resolveModelThoughtOption({
+        providers,
+        providerId: selected.providerId,
+        modelId: selected.modelId,
+        currentValue: thoughtLevel,
+        formatLevelName: getThoughtLevelLabel,
+      })
+    : null;
+  const thoughtLevelState: SubagentReasoningFieldState = thoughtOption
+    ? { kind: "supported", option: thoughtOption }
+    : selected
+      ? { kind: "unsupported" }
+      : { kind: "not-applicable" };
+  const thoughtLevelInvalid =
+    thoughtLevel.length > 0 &&
+    !isSubagentThoughtLevelAvailable(thoughtLevelState, thoughtLevel);
+
+  const commit = (nextModel: string, nextThoughtLevel: string): void => {
+    const selection = toModelSelection(nextModel, nextThoughtLevel);
+    onChange(selection ? formatModelPickerValue(selection) : undefined);
+  };
+
   return (
-    <div className="relative">
-      <select
-        value={value}
+    <div className="flex shrink-0 items-center gap-1.5">
+      <div className="relative">
+        <select
+          value={value}
+          disabled={disabled}
+          aria-label={t("subagentsSettings.model.select")}
+          onChange={(event) => {
+            const next = event.target.value;
+            if (next === "") {
+              onChange(undefined);
+              return;
+            }
+            // 换模型时照 ZCode `completeNewModelSelection` 补目录声明的最高档。
+            const parsed = parseModelValue(next);
+            const levels = parsed
+              ? providers
+                  .find((provider) => provider.id === parsed.providerId)
+                  ?.models.find((model) => model.id === parsed.modelId)
+                  ?.thoughtLevels
+              : undefined;
+            commit(next, levels?.at(-1) ?? "");
+          }}
+          className={cn(
+            settingsSelectClass,
+            "h-8 w-40 truncate pl-2.5 pr-7 text-ui-sm",
+            disabled && "opacity-60",
+          )}
+        >
+          <option value="">{t("subagentsSettings.model.inherit")}</option>
+          {missingValue ? <option value={value}>{value}</option> : null}
+          {groups.map((group) => (
+            <optgroup key={group.provider} label={group.provider}>
+              {group.options.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </optgroup>
+          ))}
+        </select>
+        <ChevronDown
+          className="pointer-events-none absolute right-2 top-1/2 size-3.5 -translate-y-1/2 text-[var(--color-foreground-subtle)]"
+          strokeWidth={1.8}
+          aria-hidden="true"
+        />
+      </div>
+      <SubagentReasoningField
+        state={thoughtLevelState}
         disabled={disabled}
-        aria-label={t("subagentsSettings.model.select")}
-        onChange={(event) => {
-          const next = event.target.value;
-          onChange(next === "" ? undefined : next);
-        }}
-        className={cn(
-          settingsSelectClass,
-          "h-8 w-40 truncate pl-2.5 pr-7 text-ui-sm",
-          disabled && "opacity-60",
-        )}
-      >
-        <option value="">{t("subagentsSettings.model.inherit")}</option>
-        {missingValue ? <option value={value}>{value}</option> : null}
-        {groups.map((group) => (
-          <optgroup key={group.provider} label={group.provider}>
-            {group.options.map((option) => (
-              <option key={option.value} value={option.value}>
-                {option.label}
-              </option>
-            ))}
-          </optgroup>
-        ))}
-      </select>
-      <ChevronDown
-        className="pointer-events-none absolute right-2 top-1/2 size-3.5 -translate-y-1/2 text-[var(--color-foreground-subtle)]"
-        strokeWidth={1.8}
-        aria-hidden="true"
+        labelVisibilityClassName="hidden"
+        onValueCommit={(nextThoughtLevel) => commit(value, nextThoughtLevel)}
       />
     </div>
   );

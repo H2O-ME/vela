@@ -4,14 +4,60 @@ import { z } from "zod";
  * 模型选择只描述"用哪个 Provider 的哪个模型"，不携带任何凭证。
  * 凭证按执行（execution）注入，见 provider 配置与 secret store。
  */
+/**
+ * 照 ZCode `packages/shared/src/model-selection.ts`：
+ * 推理档位放在 `options.reasoningLevel`，协议层只约束非空字符串，合法档位由
+ * 模型能力目录校验（Vela 对应 `ProviderModel.thoughtLevels`）。
+ */
 export const modelSelectionSchema = z
   .object({
     providerId: z.string().min(1),
     modelId: z.string().min(1),
+    options: z
+      .object({
+        reasoningLevel: z.string().trim().min(1).optional(),
+      })
+      .strict()
+      .optional(),
   })
   .strict();
 
 export type ModelSelection = z.infer<typeof modelSelectionSchema>;
+
+export const MODEL_REASONING_SEPARATOR = "$";
+
+/** UI Picker 字符串（照 ZCode `formatModelPickerValue`；不是持久化格式）。 */
+export function formatModelPickerValue(selection: ModelSelection | undefined): string {
+  if (!selection) return "";
+  const base = `${selection.providerId}/${selection.modelId}`;
+  const reasoningLevel = selection.options?.reasoningLevel;
+  return reasoningLevel
+    ? `${base}${MODEL_REASONING_SEPARATOR}${reasoningLevel}`
+    : base;
+}
+
+/** 解析 Picker 字符串（照 ZCode `parseModelPickerValue`）。 */
+export function parseModelPickerValue(value: string): ModelSelection {
+  const normalized = value.trim();
+  const providerSeparator = normalized.indexOf("/");
+  if (providerSeparator <= 0) {
+    throw new Error(`模型选择缺少 Provider: ${normalized}`);
+  }
+  const providerId = normalized.slice(0, providerSeparator);
+  const rawModelId = normalized.slice(providerSeparator + 1);
+  const reasoningSeparator = rawModelId.indexOf(MODEL_REASONING_SEPARATOR);
+  if (
+    reasoningSeparator <= 0 ||
+    reasoningSeparator >= rawModelId.length - 1
+  ) {
+    return modelSelectionSchema.parse({ providerId, modelId: rawModelId });
+  }
+  return modelSelectionSchema.parse({
+    providerId,
+    modelId: rawModelId.slice(0, reasoningSeparator),
+    options: { reasoningLevel: rawModelId.slice(reasoningSeparator + 1) },
+  });
+}
 
 export const providerKindSchema = z.enum(["openai-compatible", "anthropic"]);
 
@@ -28,6 +74,12 @@ export const providerModelSchema = z
      * 落盘的旧 JSON（读取时由 schema 的 default 补齐）。
      */
     enabled: z.boolean().default(true),
+    /**
+     * 该模型可选的推理档位（照 ZCode `config.optionSpecs.reasoningLevel.values`）。
+     * 缺席 = 能力未知；空数组 = 已知没有档位。Vela 的 provider 配置 UI 暂不暴露
+     * 该字段，子智能体设置页在缺席时用静态候选降级。
+     */
+    thoughtLevels: z.array(z.string().min(1)).optional(),
   })
   .strict();
 
