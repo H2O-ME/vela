@@ -505,19 +505,21 @@ function WorkItems({
   rows: WorkRow[];
   onOpenChildSession?: (request: OpenSubagentSideTabRequest) => void;
 }) {
-  // 照 ZCode `buildAssistantWorkRenderItems`：先按 parentToolCallId 精确配对
-  // Agent 工具行与 subagent 行；被配对的 subagent 行不再单独成行（它的身份、
-  // childSessionId、终态与摘要合并进 Agent 工具行）。
+  // 按 parentToolCallId 精确配对（ZCode buildAssistantWorkRenderItems），配对行合并进工具行。
   const pairing = useMemo(() => pairSubagentRows(rows), [rows]);
   const visibleRows = useMemo(
     () => rows.filter((row) => !(row.kind === "subagent" && pairing.claimedRowIds.has(row.rowId))),
     [rows, pairing],
   );
-  // 配对的 Agent 工具行是分组边界（ZCode `groupConsecutiveAssistantSummaries`：
-  // agentToolCall item 不进统计组），单独成行以展示 subagent 身份与打开入口。
+  // Agent 工具行始终独立成行（ZCode）：subagent 行只增强信息，不决定可见性。
   const agentToolRowIds = useMemo(
-    () => new Set(pairing.byToolRowId.keys()),
-    [pairing],
+    () =>
+      new Set(
+        visibleRows
+          .filter((row) => row.kind === "toolCall" && isSubagentDispatchToolName(row.toolName))
+          .map((row) => row.rowId),
+      ),
+    [visibleRows],
   );
   const entries = useMemo(
     () => groupWorkRows(visibleRows, agentToolRowIds),
@@ -572,7 +574,7 @@ function groupWorkRows(rows: WorkRow[], agentToolRowIds: ReadonlySet<number> = n
   };
 
   for (const row of rows) {
-    // 配对的 Agent 工具行单独成行（ZCode 把它当分组边界，不折叠进统计组）。
+    // Agent 工具行是分组边界（ZCode），不折叠进统计组。
     if (row.rowId !== undefined && agentToolRowIds.has(row.rowId)) {
       flush();
       entries.push({ kind: "row", row });
