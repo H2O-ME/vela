@@ -187,6 +187,9 @@ function ModelEditor({
   const [contextWindow, setContextWindow] = useState(
     initial.contextWindow === null ? "" : String(initial.contextWindow),
   );
+  const [maxOutputTokens, setMaxOutputTokens] = useState(
+    initial.maxOutputTokens === undefined ? "" : String(initial.maxOutputTokens),
+  );
   const [supportsTools, setSupportsTools] = useState(initial.supportsTools);
   // 照 ZCode `optionSpecs.reasoningLevel.values`：模型声明的可选推理档位，
   // 逗号分隔录入；留空 = 能力未知（子智能体设置页据此隐藏档位控件）。
@@ -222,10 +225,13 @@ function ModelEditor({
     if (contextWindow.trim() === "" && recommended.contextWindow != null) {
       setContextWindow(String(recommended.contextWindow));
     }
+    if (maxOutputTokens.trim() === "" && recommended.maxOutputTokens != null) {
+      setMaxOutputTokens(String(recommended.maxOutputTokens));
+    }
     if (thoughtLevels.trim() === "" && recommended.reasoningLevels?.length) {
       setThoughtLevels(recommended.reasoningLevels.join(", "));
     }
-  }, [recommended, name, contextWindow, thoughtLevels]);
+  }, [recommended, name, contextWindow, maxOutputTokens, thoughtLevels]);
 
   /** 显式「全部应用推荐值」：覆盖空字段之外的当前值，用于用户主动采纳目录。 */
   function applyRecommended(): void {
@@ -233,6 +239,9 @@ function ModelEditor({
     setName(recommended.name);
     if (recommended.contextWindow != null) {
       setContextWindow(String(recommended.contextWindow));
+    }
+    if (recommended.maxOutputTokens != null) {
+      setMaxOutputTokens(String(recommended.maxOutputTokens));
     }
     if (recommended.reasoningLevels?.length) {
       setThoughtLevels(recommended.reasoningLevels.join(", "));
@@ -249,6 +258,15 @@ function ModelEditor({
       setError(t("settings.modelProvider.modelMetadata.invalid.contextWindow"));
       return;
     }
+    const rawOutput = maxOutputTokens.trim();
+    const parsedOutput = rawOutput === "" ? undefined : Number(rawOutput);
+    if (
+      parsedOutput !== undefined &&
+      (!Number.isInteger(parsedOutput) || parsedOutput <= 0)
+    ) {
+      setError(t("settings.modelProvider.modelMetadata.invalid.contextWindow"));
+      return;
+    }
     const levels = thoughtLevels
       .split(/[,\s]+/u)
       .map((item) => item.trim())
@@ -259,6 +277,7 @@ function ModelEditor({
       contextWindow: parsedContext,
       supportsTools,
       enabled,
+      ...(parsedOutput !== undefined ? { maxOutputTokens: parsedOutput } : {}),
       // 空数组 = 已知没有档位；undefined = 能力未知。这里按用户是否填过区分
       // （照 ZCode `values === undefined` 与 `[]` 的语义差异）。
       ...(thoughtLevels.trim().length > 0 ? { thoughtLevels: levels } : {}),
@@ -315,6 +334,22 @@ function ModelEditor({
             placeholder={
               recommended?.contextWindow != null
                 ? String(recommended.contextWindow)
+                : "128000"
+            }
+            className={settingsInputClass}
+          />
+        </Field>
+        <Field
+          label={t("vela.settings.maxOutputTokens")}
+          hint={t("vela.settings.maxOutputTokensPlaceholder")}
+        >
+          <input
+            value={maxOutputTokens}
+            inputMode="numeric"
+            onChange={(event) => setMaxOutputTokens(event.target.value)}
+            placeholder={
+              recommended?.maxOutputTokens != null
+                ? String(recommended.maxOutputTokens)
                 : "128000"
             }
             className={settingsInputClass}

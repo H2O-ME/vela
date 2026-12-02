@@ -37,6 +37,8 @@ export interface SessionRuntimeDeps {
   } | null;
   /** 模型声明的上下文窗口；缺省时压缩策略用 200k 兜底。 */
   resolveContextWindow?: (model: ModelSelection) => number | null;
+  /** 模型最大输出 token（ZCode maxOutputTokens.max）；缺省时压缩预留用 32k 上限。 */
+  resolveMaxOutputTokens?: (model: ModelSelection) => number | null;
   /**
    * MCP 端口（可选）。
    *

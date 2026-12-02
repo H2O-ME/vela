@@ -56,7 +56,9 @@ export function parseCatalog(raw: string): ModelCatalogEntry[] {
         ? (effort.values as unknown[])
             .filter((value): value is string => typeof value === "string" && value.trim().length > 0)
         : undefined;
-      const context = (record.limit as { context?: unknown } | undefined)?.context;
+      const limit = record.limit as { context?: unknown; output?: unknown } | undefined;
+      const context = limit?.context;
+      const output = limit?.output;
       result.push({
         providerId,
         modelId,
@@ -67,6 +69,9 @@ export function parseCatalog(raw: string): ModelCatalogEntry[] {
         ...(reasoningLevels && reasoningLevels.length > 0 ? { reasoningLevels } : {}),
         ...(typeof context === "number" && context > 0
           ? { contextWindow: context }
+          : {}),
+        ...(typeof output === "number" && output > 0
+          ? { maxOutputTokens: output }
           : {}),
       });
     }

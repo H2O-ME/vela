@@ -21,7 +21,7 @@ test("parseCatalog：effort 档位映射为 reasoningLevels，忽略 toggle", ()
           name: "GPT-5",
           reasoning: true,
           reasoning_options: [{ type: "toggle" }, { type: "effort", values: ["low", "high"] }],
-          limit: { context: 200000 },
+          limit: { context: 200000, output: 128000 },
         },
         "no-reason": { name: "Legacy", reasoning: false, reasoning_options: [] },
       },
@@ -31,6 +31,7 @@ test("parseCatalog：effort 档位映射为 reasoningLevels，忽略 toggle", ()
   assert.equal(entries.length, 2);
   assert.deepEqual(entries[0]?.reasoningLevels, ["low", "high"]);
   assert.equal(entries[0]?.contextWindow, 200000);
+  assert.equal(entries[0]?.maxOutputTokens, 128000);
   assert.equal(entries[0]?.name, "GPT-5");
   assert.equal(entries[1]?.reasoningLevels, undefined);
 });

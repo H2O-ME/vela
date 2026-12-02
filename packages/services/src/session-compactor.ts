@@ -59,6 +59,10 @@ export class SessionCompactor {
     private readonly resolveContextWindow?: (
       model: ModelSelection,
     ) => number | null,
+    /** 模型允许的最大输出 token（ZCode optionSpecs.maxOutputTokens.max）。 */
+    private readonly resolveMaxOutputTokens?: (
+      model: ModelSelection,
+    ) => number | null,
     private readonly microcompactPolicy?: MicrocompactPolicyConfig,
   ) {}
 
@@ -89,7 +93,10 @@ export class SessionCompactor {
     const thresholdTokens =
       this.microcompactPolicy.thresholdTokens ??
       buildDefaultMicrocompactThreshold(
-        resolveCompactThreshold(contextWindow ?? undefined),
+        resolveCompactThreshold(
+          contextWindow ?? undefined,
+          this.resolveMaxOutputTokens?.(model),
+        ),
       );
     return {
       microcompact: { ...this.microcompactPolicy, thresholdTokens },
@@ -188,6 +195,7 @@ export class SessionCompactor {
       messages: history,
       lastInputTokens: this.lastInputTokens.get(sessionId) ?? null,
       contextWindow: this.resolveContextWindow?.(model) ?? null,
+      maxOutputTokens: this.resolveMaxOutputTokens?.(model) ?? null,
       consecutiveFailures: this.failures.get(sessionId) ?? 0,
     });
     if (input.force === true) {

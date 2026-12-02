@@ -43,6 +43,7 @@ import { SessionPermissionCoordinator } from "./session-permission-coordinator.j
 import { assertCanSend } from "./session-send-guard.js";
 import { TurnFileChangeTracker } from "./session-file-changes.js";
 import { SessionCompactor } from "./session-compactor.js";
+import { resolveCompactThreshold } from "./session-compaction.js";
 import { SessionFileChangeService } from "./session-file-change-service.js";
 import { classifyModelError } from "./model-error-classify.js";
 import { createServiceLogger } from "./service-logger.js";
@@ -202,6 +203,7 @@ export class SessionRuntime {
       (input) => this.deps.createProvider(input),
       this.deps.attachmentReader,
       this.deps.resolveContextWindow,
+      this.deps.resolveMaxOutputTokens,
       this.deps.microcompactPolicy,
     );
     this.permissionBroker = new PolicyPermissionBroker(
@@ -470,8 +472,27 @@ export class SessionRuntime {
       });
       this.activeTurns.delete(sessionId);
       this.permissions.resolveAll(sessionId, "deny");
-      this.permissionBroker.forgetSession(sessionId);
-      this.state.recordUsage(sessionId, projection.currentUsage());
+      // 会话级规则不能随轮次清理：ZCode `persistPermissionUpdates()` 只调
+      // `grantSessionPermission()` 累积进 PermissionService 的 sessionRules，
+      // 生命周期与会话一致。此前在轮尾 forgetSession 让「本会话始终允许」
+      // 下一轮失效，用户被迫重复审批；清理由 forgetSession()（会话删除）负责。
+      // 用量条投影：provider 回报的 inputTokens 是上下文占用的最佳基线；
+      // 模型窗口与压缩阈值都已在 runtime 现有依赖里，无需新服务。
+      const usageMaxTokens = this.deps.resolveContextWindow?.(model) ?? null;
+      this.state.recordUsage(
+        sessionId,
+        projection.currentUsage(),
+        usageMaxTokens !== null && latestInputTokens !== null
+          ? {
+              usedTokens: latestInputTokens,
+              maxTokens: usageMaxTokens,
+              threshold: resolveCompactThreshold(
+                usageMaxTokens,
+                this.deps.resolveMaxOutputTokens?.(model),
+              ),
+            }
+          : null,
+      );
       // 行终态用 turnHeader 的闭集（failed），会话阶段用 phase 的闭集（error）：
       // 两者是同一事实的两个投影，但不能共用枚举 —— 阶段里没有 "failed"，
       // 行的状态里没有 "error"。

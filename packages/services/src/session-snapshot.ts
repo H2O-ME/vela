@@ -159,6 +159,11 @@ export function buildSnapshotFrame(input: {
    * `rows.length` 是窗口大小，不是会话总行数，错值会让客户端误判 hasMore。
    */
   totalCount?: number;
+  /**
+   * 全序首行 id。必须是**全会话**最小 rowId，不能拿尾窗第一行——
+   * 客户端据此判 `hasOlderRows`，填错会让长会话永远卷不到顶。
+   */
+  firstRowId?: number | null;
   seq: number;
   control: SessionControl;
   usage: SessionUsageState;
@@ -194,7 +199,7 @@ export function buildSnapshotFrame(input: {
       rows: {
         window,
         totalCount: input.totalCount ?? input.rows.length,
-        firstRowId: input.rows[0]?.rowId ?? null,
+        firstRowId: input.firstRowId ?? input.rows[0]?.rowId ?? null,
       },
     },
   };

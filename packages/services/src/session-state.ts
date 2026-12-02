@@ -77,10 +77,25 @@ export class SessionStateStore {
     return this.usage.get(sessionId) ?? emptySessionUsage();
   }
 
-  recordUsage(sessionId: string, turnUsage: TurnTokenUsage): void {
+  /**
+   * 记录一轮用量。context 由 runtime 用「上一轮 provider inputTokens + 当前模型
+   * 窗口 + 压缩阈值」投影出来（ZCode product-projection 的 usage context）；
+   * 缺窗口配置时维持 null，不改 schema。
+   */
+  recordUsage(
+    sessionId: string,
+    turnUsage: TurnTokenUsage,
+    context?: { usedTokens: number; maxTokens: number; threshold: number | null } | null,
+  ): void {
     const current = this.usageFor(sessionId);
     this.usage.set(sessionId, {
-      contextWindow: current.contextWindow,
+      contextWindow: context
+        ? {
+            usedTokens: context.usedTokens,
+            maxTokens: context.maxTokens,
+            autoCompactThresholdTokens: context.threshold,
+          }
+        : current.contextWindow,
       cumulative: {
         ...current.cumulative,
         inputTokens: current.cumulative.inputTokens + (turnUsage.inputTokens ?? 0),

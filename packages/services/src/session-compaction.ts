@@ -13,9 +13,13 @@ import type { ChatMessage } from "@vela/agent-core";
 export const COMPACT_DEFAULTS = {
   /** 模型未配置 contextWindow 时的兜底窗口。 */
   contextWindow: 200_000,
-  /** 摘要请求的输出预留；同时是有效窗口要扣掉的输出预算上限。 */
+  /** 摘要请求的输出预留上限（ZCode DEFAULT_AUTOCOMPACT_OUTPUT_RESERVE_TOKENS）。 */
   outputReserve: 32_000,
-  /** 阈值与有效窗口之间再留的安全缓冲。 */
+  /** 输出预留下限（ZCode PREFLIGHT_AUTOCOMPACT_OUTPUT_RESERVE_TOKENS）。 */
+  minOutputReserve: 21_000,
+  /** 大窗口按此比例加大输出预留（ZCode AUTOCOMPACT_OUTPUT_RESERVE_CONTEXT_WINDOW_RATIO）。 */
+  outputReserveRatio: 0.08,
+  /** 阈值与有效窗口之间再留的安全缓冲（ZCode AUTOCOMPACT_BUFFER_TOKENS）。 */
   bufferTokens: 13_000,
   /** 摘要请求最多保留的输出 token。 */
   summaryMaxTokens: 8_000,
@@ -48,12 +52,37 @@ export function estimateMessageTokens(
   return Math.ceil(chars / COMPACT_DEFAULTS.charsPerToken);
 }
 
+/**
+ * 输出预留（照 ZCode `getAutoCompactOutputReserveTokens`，preflight-v1）。
+ * 旧实现固定 32k，导致 200k 模型在 ~155k 就压缩；ZCode 至少留 21k，
+ * 大窗口再按 8% 放大，并用模型的 maxOutputTokens 作上限。
+ */
+export function resolveOutputReserve(
+  contextWindow: number,
+  maxOutputTokens?: number | null,
+): number {
+  const window = Math.max(1, Math.trunc(contextWindow));
+  const byWindow = Math.max(
+    COMPACT_DEFAULTS.minOutputReserve,
+    Math.floor(window * COMPACT_DEFAULTS.outputReserveRatio),
+  );
+  const cap =
+    typeof maxOutputTokens === "number" && maxOutputTokens > 0
+      ? Math.trunc(maxOutputTokens)
+      : COMPACT_DEFAULTS.outputReserve;
+  return Math.min(cap, byWindow);
+}
+
 /** 有效窗口 = 窗口 - min(输出预留, 窗口)，再扣安全缓冲。 */
 export function resolveCompactThreshold(
   contextWindow: number = COMPACT_DEFAULTS.contextWindow,
+  maxOutputTokens?: number | null,
 ): number {
   const window = Math.max(1, Math.trunc(contextWindow));
-  const outputReserve = Math.min(COMPACT_DEFAULTS.outputReserve, window);
+  const outputReserve = Math.min(
+    resolveOutputReserve(window, maxOutputTokens),
+    window,
+  );
   return Math.max(0, window - outputReserve - COMPACT_DEFAULTS.bufferTokens);
 }
 
@@ -62,10 +91,12 @@ export function shouldCompact(input: {
   /** 上一轮 provider 回报的 inputTokens；没有时用估算。 */
   lastInputTokens: number | null;
   contextWindow?: number | null;
+  maxOutputTokens?: number | null;
   consecutiveFailures: number;
 }): { compact: boolean; tokenCount: number; threshold: number } {
   const threshold = resolveCompactThreshold(
     input.contextWindow ?? COMPACT_DEFAULTS.contextWindow,
+    input.maxOutputTokens,
   );
   const tokenCount =
     input.lastInputTokens ?? estimateMessageTokens(input.messages);

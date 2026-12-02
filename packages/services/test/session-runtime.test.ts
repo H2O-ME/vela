@@ -302,6 +302,74 @@ test("permission is pendingInteractions state; allow executes the tool", async (
   }
 });
 
+test("session permission rules survive turn boundary (ZCode sessionRules lifetime)", async () => {
+  // 回归：轮尾曾无条件 forgetSession，导致「本会话始终允许」下一轮失效。
+  // ZCode persistPermissionUpdates 只累积到 PermissionService.sessionRules，
+  // 生命周期与会话一致，清理由会话删除负责。
+  const writeCall = (callId: string) => [
+    { type: "toolCall.start", toolCallId: callId, toolName: "Write" },
+    {
+      type: "toolCall.delta",
+      toolCallId: callId,
+      inputTextDelta: '{"file_path":"allowed.txt",',
+    },
+    {
+      type: "toolCall.delta",
+      toolCallId: callId,
+      inputTextDelta: '"content":"hello"}',
+    },
+    {
+      type: "toolCall.input",
+      toolCallId: callId,
+      input: { file_path: "allowed.txt", content: "hello" },
+    },
+    { type: "finish", reason: "toolUse" },
+  ];
+  const provider = scriptedProvider([
+    writeCall("call_1"),
+    [{ type: "text.delta", text: "done" }, { type: "finish", reason: "stop" }],
+    writeCall("call_2"),
+    [{ type: "text.delta", text: "done" }, { type: "finish", reason: "stop" }],
+  ]);
+  const harness = await createHarness(provider);
+  try {
+    const firstTurn = harness.runtime.startTurn(
+      harness.sessionId,
+      "write once",
+    );
+    await waitFor(() => pendingFromFrames(harness.frames).length > 0);
+    const pending = pendingFromFrames(harness.frames)[0];
+    assert.ok(pending);
+    harness.runtime.respondPermission(
+      harness.sessionId,
+      pending.interactionId,
+      "allow",
+      [
+        {
+          type: "addRules",
+          behavior: "allow",
+          rules: [{ toolName: "Write" }],
+        },
+      ],
+    );
+    await firstTurn;
+
+    const secondTurn = harness.runtime.startTurn(
+      harness.sessionId,
+      "write again",
+    );
+    await secondTurn;
+    assert.deepEqual(
+      pendingFromFrames(harness.frames),
+      [],
+      "session rule must still short-circuit approval in the next turn",
+    );
+    assert.equal(provider.calls.length, 4);
+  } finally {
+    harness.dispose();
+  }
+});
+
 test("deny: tool row is cancelled without an error, turn still completes", async () => {
   const provider = scriptedProvider([
     [

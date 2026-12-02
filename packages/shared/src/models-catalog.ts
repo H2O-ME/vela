@@ -20,6 +20,7 @@ export const modelCatalogEntrySchema = z
     /** 推理档位候选（type=effort 的 values）；缺席=不支持推理。 */
     reasoningLevels: z.array(z.string()).optional(),
     contextWindow: z.number().int().positive().nullable().optional(),
+    maxOutputTokens: z.number().int().positive().optional(),
   })
   .strict();
 

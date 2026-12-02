@@ -266,6 +266,9 @@ export async function createHost(
     resolveContextWindow: (model) =>
       providersRepo.findModel(model.providerId, model.modelId)?.contextWindow ??
       null,
+    resolveMaxOutputTokens: (model) =>
+      providersRepo.findModel(model.providerId, model.modelId)?.maxOutputTokens ??
+      null,
     attachmentReader: attachments,
     mcp,
     skills: {

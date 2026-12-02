@@ -25,10 +25,16 @@ process.on("exit", () => {
  * 有效窗口扣输出预留与安全缓冲；token 估算按 3 字符 ≈ 1 token。
  */
 
-test("阈值 = 窗口 - 输出预留 - 安全缓冲", () => {
-  assert.equal(resolveCompactThreshold(200_000), 155_000);
-  assert.equal(resolveCompactThreshold(40_000), 0);
-  assert.equal(resolveCompactThreshold(100_000), 55_000);
+test("阈值 = 窗口 - 输出预留 - 安全缓冲（ZCode preflight-v1）", () => {
+  // 21k 下限：200k 与 100k 窗口的 reserve 都取 21k（8% 比例不足下限）。
+  assert.equal(resolveCompactThreshold(200_000), 166_000);
+  assert.equal(resolveCompactThreshold(100_000), 66_000);
+  assert.equal(resolveCompactThreshold(40_000), 6_000);
+  // maxOutputTokens 作为上限：小于 21k 时按它预留。
+  assert.equal(resolveCompactThreshold(200_000, 8_000), 179_000);
+  // 大窗口 8% 超过 21k，但缺省 32k 仍是上限（与 ZCode 一致）。
+  assert.equal(resolveCompactThreshold(1_000_000), 955_000);
+  assert.equal(resolveCompactThreshold(1_000_000, 128_000), 907_000);
 });
 
 test("token 估算覆盖文本、tool-call 参数与图片", () => {
@@ -139,6 +145,7 @@ test("microcompact 策略门控与阈值推导（ZCode resolveLocalMicrocompactC
         },
         undefined,
         () => contextWindow,
+        undefined,
         policy,
       );
 
@@ -154,13 +161,13 @@ test("microcompact 策略门控与阈值推导（ZCode resolveLocalMicrocompactC
       {},
     );
 
-    // enabled: true 且未给阈值：按模型上下文窗口推导（200k → 155k → 139.5k）。
+    // enabled: true 且未给阈值：按模型上下文窗口推导（200k → 166k → 149.4k）。
     const derived = compactor({ enabled: true }, 200_000).microcompactTurnInput(
       model,
       "s1",
     );
     assert.equal(derived.microcompact?.enabled, true);
-    assert.equal(derived.microcompact?.thresholdTokens, 139_500);
+    assert.equal(derived.microcompact?.thresholdTokens, 149_400);
 
     // 显式阈值优先；窗口缺失时走 COMPACT_DEFAULTS.contextWindow。
     const explicit = compactor(

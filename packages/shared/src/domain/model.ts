@@ -80,6 +80,11 @@ export const providerModelSchema = z
      * 该字段，子智能体设置页在缺席时用静态候选降级。
      */
     thoughtLevels: z.array(z.string().min(1)).optional(),
+    /**
+     * 单次请求允许的最大输出 token（照 ZCode `optionSpecs.maxOutputTokens.max`）。
+     * 缺席时压缩策略回落到默认 32k 预留；设置页与能力目录都可填。
+     */
+    maxOutputTokens: z.number().int().positive().optional(),
   })
   .strict();
 

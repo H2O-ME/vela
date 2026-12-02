@@ -136,10 +136,14 @@ export class SessionFramePublisher {
       PROTOCOL_LIMITS.snapshotTailWindowRows,
     );
     const total = this.deps.sessions.countRows(sessionId);
+    // firstRowId 必须取全会话最小 rowId：rows 只是尾窗，拿它的首行会让
+    // 客户端 hasOlderRows 恒 false，超过 60 行的会话永远无法向上加载。
+    const firstRowId = this.deps.sessions.firstRowId(sessionId);
     return buildSnapshotFrame({
       session,
       rows,
       totalCount: total,
+      firstRowId,
       seq: this.deps.sessions.currentSeq(sessionId),
       control: input.control,
       usage: input.usage,

@@ -25,16 +25,10 @@ import { resetInterruptedStatuses } from "./session-startup-repair.js";
 import { TurnFileCheckpointRepository } from "./turn-file-checkpoint-repository.js";
 
 /**
- * 会话仓储。
- *
- * `seq` 是增量协议的序号：每次该会话产生新行或状态变化都 +1，
- * 客户端据此判断自己收到的增量是否连续。放在 sessions 表上而不是单独计数表，
- * 是因为它天然与"会话当前状态"同生共死——删会话就该删序号。
- *
- * 持久化的状态字段是 `phase`（ZCode 的 `sessionPhaseSchema`），
- * 不是旧的扁平 `idle/running/waiting_approval`：等待授权属于
- * `pendingInteractions`，不是阶段。库里的列名仍是 `status`（迁移只追加，
- * 改列名没有收益），值域已由 0002 迁移对齐。
+ * 会话仓储。`seq` 是增量协议序号（行与状态补丁共用，客户端据此判连续性），
+ * 存在 sessions 表上以便删会话时同生共死。持久状态字段是 `phase`
+ * （ZCode `sessionPhaseSchema`），等待授权属于 `pendingInteractions` 不是阶段；
+ * 列名仍是 `status`（迁移只追加），值域由 0002 迁移对齐。
  */
 
 export interface SessionRowRecord {
@@ -62,10 +56,7 @@ export class SessionRepository {
   readonly onDidChange: Event<SessionChange> = (listener) =>
     this.changes.event(listener);
 
-  /**
-   * 列表变更广播。auxiliary 会话（子代理/工作流子会话）**不发 upsert**：
-   * 侧栏由该事件驱动，发出就会多出可见行；子会话仍可按 id 订阅帧流只读查看。
-   */
+  /** 列表变更广播。auxiliary 子会话不发 upsert：侧栏由该事件驱动，发出会多出可见行。 */
   private emitUpserted(sessionId: string): void {
     const session = this.findById(sessionId);
     if (!session) return;
@@ -428,13 +419,8 @@ export class SessionRepository {
     return rows.map((row) => JSON.parse(row.payload) as WireConversationRow);
   }
 
-  /**
-   * 只读尾部窗口（快照专用）。
-   *
-   * 快照只带尾部 60 行，但 `readRows` 会把整段历史 JSON.parse 一遍——
-   * 长会话每次订阅/resync 都重复这个成本。倒序 LIMIT 后反转，
-   * SQLite 只需扫描窗口内的行。
-   */
+  /** 只读尾部窗口（快照专用）：倒序 LIMIT 后反转，避免 JSON.parse 整段历史。
+   * 快照只带 60 行，长会话每次订阅/resync 都重复全量解析没有意义。 */
   readTailRows(sessionId: string, limit: number): WireConversationRow[] {
     const rows = readRows<{ payload: string }>(
       this.sqlite,
@@ -471,6 +457,17 @@ export class SessionRepository {
       sessionId,
     );
     return row?.total ?? 0;
+  }
+
+  /** 全序首行 id。快照只带尾窗，firstRowId 必须是全会话首行，否则 hasOlderRows
+   * 恒 false、长会话无法向上加载（ZCode 先取全序首行再 slice 尾窗）。 */
+  firstRowId(sessionId: string): number | null {
+    const row = readRow<{ row_id: number | null }>(
+      this.sqlite,
+      "SELECT MIN(row_id) AS row_id FROM rows WHERE session_id = ?",
+      sessionId,
+    );
+    return row?.row_id ?? null;
   }
 
   /**
