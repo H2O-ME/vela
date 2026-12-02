@@ -74,11 +74,28 @@ export function AgentFormView({
     }
     update("toolsMode", mode);
   };
-  // 必填项为空时禁用保存（ZCode `canSave` 同语义）。
-  const canSave =
-    draft.name.trim().length > 0 &&
-    draft.description.trim().length > 0 &&
-    draft.systemPrompt.trim().length > 0;
+  // 照 ZCode `SubagentsSection.validate()`：名称 3–50 且只允许字母数字连字符，
+  // 描述 / 系统提示词非空。服务侧 `validateUserAgentConfig` 是同一套约束，
+  // 但原先只在保存时抛英文异常；这里提前给出字段级反馈，避免"提示写了规则、
+  // 界面却不校验"的不一致（ZCode 的 nameError/descriptionError 同职责）。
+  const trimmedName = draft.name.trim();
+  const nameError =
+    trimmedName.length === 0
+      ? t("subagentsSettings.form.validation.nameRequired")
+      : trimmedName.length < 3 ||
+          trimmedName.length > 50 ||
+          !/^[a-zA-Z0-9-]+$/.test(trimmedName)
+        ? t("subagentsSettings.form.validation.nameFormat")
+        : undefined;
+  const descriptionError =
+    draft.description.trim().length === 0
+      ? t("subagentsSettings.form.validation.descriptionRequired")
+      : undefined;
+  const promptError =
+    draft.systemPrompt.trim().length === 0
+      ? t("subagentsSettings.form.validation.promptRequired")
+      : undefined;
+  const canSave = !nameError && !descriptionError && !promptError;
 
   return (
     <form
@@ -112,7 +129,11 @@ export function AgentFormView({
 
       {/* 名称 / 颜色 / 模型三列（ZCode 同一行 md 三列）。 */}
       <div className="grid gap-4 md:grid-cols-[minmax(12rem,14rem)_auto_minmax(0,1fr)] md:items-start">
-        <Field label={t("subagentsSettings.form.name")} hint={t("subagentsSettings.form.nameHint")}>
+        <Field
+          label={t("subagentsSettings.form.name")}
+          hint={t("subagentsSettings.form.nameHint")}
+          error={nameError}
+        >
           <input
             value={draft.name}
             onChange={(event) => update("name", event.target.value)}
@@ -179,7 +200,7 @@ export function AgentFormView({
         </Field>
       </div>
 
-      <Field label={t("subagentsSettings.form.description")}>
+      <Field label={t("subagentsSettings.form.description")} error={descriptionError}>
         <input
           value={draft.description}
           onChange={(event) => update("description", event.target.value)}
@@ -232,7 +253,7 @@ export function AgentFormView({
         ) : null}
       </div>
 
-      <Field label={t("subagentsSettings.form.systemPrompt")}>
+      <Field label={t("subagentsSettings.form.systemPrompt")} error={promptError}>
         <textarea
           value={draft.systemPrompt}
           onChange={(event) => update("systemPrompt", event.target.value)}

@@ -15,6 +15,7 @@ export const subagentsMessages = {
   "subagentsSettings.emptyDescription":
     "填写子智能体名称、工具和系统提示词，保存后返回列表。",
   "subagentsSettings.searchPlaceholder": "搜索子智能体...",
+  "subagentsSettings.searchClear": "清除搜索",
   "subagentsSettings.addNew": "新建子智能体",
   "subagentsSettings.backToList": "返回",
   "subagentsSettings.edit": "编辑子智能体",
@@ -74,6 +75,7 @@ export const subagentsMessages = {
   "subagentsSettings.form.maxTurnsPlaceholder": "继承默认",
   "subagentsSettings.form.injectAgentsMd": "注入 AGENTS.md",
   "subagentsSettings.form.validation.nameRequired": "请填写名称",
+  "subagentsSettings.form.validation.nameFormat": "名称长度需为 3–50 个字符，且只能包含字母、数字和连字符",
   "subagentsSettings.form.validation.descriptionRequired": "请填写描述",
   "subagentsSettings.form.validation.promptRequired": "请填写系统提示词",
   "subagentsSettings.form.deleteInForm": "删除此子智能体",

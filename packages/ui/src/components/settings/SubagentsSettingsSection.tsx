@@ -196,10 +196,28 @@ export function SubagentsSettingsSection() {
   const groups = useMemo(() => {
     if (state.status !== "ready") return { user: [], builtIn: [] };
     const normalizedQuery = query.trim().toLowerCase();
-    const matches = (agent: AgentSummary): boolean =>
-      normalizedQuery.length === 0 ||
-      agent.name.toLowerCase().includes(normalizedQuery) ||
-      agent.description.toLowerCase().includes(normalizedQuery);
+    // 照 ZCode `SubagentsSection` 的搜索字段集：名称 / 描述 / 模型 / 路径 /
+    // 作用域 / 来源 / 工具 / 禁用工具。Vela 没有 skills 字段（见 agent-types.ts
+    // 的省略说明），因此不伪造该项；systemPrompt 不进搜索，与 ZCode 一致。
+    const matches = (agent: AgentSummary): boolean => {
+      if (normalizedQuery.length === 0) return true;
+      const model = agent.modelSelection
+        ? `${agent.modelSelection.providerId}/${agent.modelSelection.modelId}`
+        : "";
+      const haystack = [
+        agent.name,
+        agent.description,
+        model,
+        agent.path,
+        agent.scope,
+        agent.source,
+        ...(agent.tools ?? []),
+        ...(agent.disallowedTools ?? []),
+      ]
+        .join(" ")
+        .toLowerCase();
+      return haystack.includes(normalizedQuery);
+    };
     const agents = state.result.agents.filter(matches);
     return {
       user: agents.filter((agent) => isEditableUserAgent(agent)),
@@ -265,15 +283,27 @@ export function SubagentsSettingsSection() {
             {total}
           </span>
         </div>
-        <div className="ml-auto w-full sm:w-64">
+        <div className="relative ml-auto w-full sm:w-64">
           <input
             type="search"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             placeholder={t("subagentsSettings.searchPlaceholder")}
             aria-label={t("subagentsSettings.searchPlaceholder")}
-            className={cn(settingsInputClass, "h-8")}
+            className={cn(settingsInputClass, "h-8 pr-8")}
           />
+          {/* 照 ZCode `SettingsSearchInput`：显式清除按钮，不只依赖浏览器
+              原生 search 的清除图标（各浏览器呈现不一致）。 */}
+          {hasQuery ? (
+            <button
+              type="button"
+              onClick={() => setQuery("")}
+              aria-label={t("subagentsSettings.searchClear")}
+              className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-[var(--color-foreground-subtlest)] transition-colors hover:text-[var(--color-foreground)]"
+            >
+              <X className="size-3.5" aria-hidden="true" />
+            </button>
+          ) : null}
         </div>
       </div>
 

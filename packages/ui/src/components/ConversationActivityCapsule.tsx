@@ -276,6 +276,13 @@ function ActivityRow({
         <span className="line-clamp-2 text-ui-base leading-5 text-[var(--color-foreground)]">
           {item.title}
         </span>
+        {/* 照 ZCode `EndedActivityItem`：已结束项的 summary 与 title 不同时
+            才显示（`line-clamp-2`），否则同一句会出现两遍。 */}
+        {!running && item.summary && item.summary.trim() !== item.title.trim() ? (
+          <span className="line-clamp-2 text-ui-sm text-[var(--color-foreground-subtle)]">
+            {item.summary}
+          </span>
+        ) : null}
         <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-ui-base">
           <span className="text-ui-sm tabular-nums text-[var(--color-foreground-subtle)]">
             {running

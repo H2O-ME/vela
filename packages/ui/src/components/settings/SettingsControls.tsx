@@ -82,11 +82,14 @@ export function Field({
   label,
   htmlFor,
   hint,
+  error,
   children,
 }: {
   label: string;
   htmlFor?: string;
   hint?: string;
+  /** 字段级校验错误（照 ZCode `SubagentsSection.validate()` 就地展示）。 */
+  error?: string;
   children: ReactNode;
 }) {
   return (
@@ -100,6 +103,9 @@ export function Field({
       {children}
       {hint ? (
         <p className="mt-1 text-ui-xs text-[var(--color-foreground-subtlest)]">{hint}</p>
+      ) : null}
+      {error ? (
+        <p className="mt-1 text-ui-xs text-[var(--color-destructive)]">{error}</p>
       ) : null}
     </div>
   );

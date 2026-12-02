@@ -14,6 +14,7 @@ import {
 import type { ProjectionState } from "../store/projection.js";
 import { useVelaServices } from "../store/StoreProvider.js";
 import { ConversationTimeline } from "./ConversationTimeline.js";
+import { Button } from "./ui/button.js";
 import { t } from "../i18n/messages.js";
 
 /**
@@ -42,6 +43,9 @@ export function SubagentSessionPane({
     "connecting",
   );
   const [error, setError] = useState<string | null>(null);
+  // 照 ZCode `SessionSubscriptionErrorPanel.onReconnect`：订阅失败后给可见的
+  // 重连入口，不再只能关 tab 重开。计数变化重跑整段订阅（含快照重置）。
+  const [retryCount, setRetryCount] = useState(0);
 
   useEffect(() => {
     let generation = 0;
@@ -111,7 +115,7 @@ export function SubagentSessionPane({
       generation += 1;
       subscription.dispose();
     };
-  }, [services, sessionId]);
+  }, [services, sessionId, retryCount]);
 
   // 子会话不渲染 composer（ZCode readOnly pane 的 `composerNode = null` 同边界）：
   // 底部不再放"只读说明"条——ZCode 的 readOnly 分支只有状态胶囊与
@@ -120,8 +124,17 @@ export function SubagentSessionPane({
   // 头像与标题，`ConversationHeader` 在 ZCode 里本身就是 sr-only）。
   if (status === "error") {
     return (
-      <div className="flex h-full items-center justify-center px-6 text-center text-ui-sm text-[var(--color-foreground-subtle)]">
-        {error ?? t("subagent.pane.notFound")}
+      <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
+        <p className="text-ui-sm text-[var(--color-foreground-subtle)]">
+          {error ?? t("subagent.pane.notFound")}
+        </p>
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={() => setRetryCount((value) => value + 1)}
+        >
+          {t("subagent.pane.retry")}
+        </Button>
       </div>
     );
   }
