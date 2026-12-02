@@ -70,6 +70,8 @@ export type ModelProviderFactory = (input: {
   baseUrl: string | null;
   apiKey: string | null;
   kind: string;
+  /** 推理档位（ZCode `ModelSelection.options.reasoningLevel`）。 */
+  reasoningLevel?: string;
 }) => ModelProvider;
 
 export const createProvider: ModelProviderFactory = createModelProvider;

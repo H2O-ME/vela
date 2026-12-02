@@ -27,6 +27,8 @@ export interface SessionRuntimeDeps {
     baseUrl: string | null;
     apiKey: string | null;
     kind: string;
+    /** 推理档位（ZCode `ModelSelection.options.reasoningLevel`），缺席=不覆写。 */
+    reasoningLevel?: string;
   }): ModelProvider;
   resolveProviderConfig(providerId: string): {
     baseUrl: string | null;

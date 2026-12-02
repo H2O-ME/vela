@@ -16,6 +16,7 @@ import {
   type SessionMetaState,
   type SessionPermissionMode,
   type SessionPhase,
+  type SubagentRow,
   type WireConversationRow,
 } from "@vela/shared";
 import { Emitter, type Event } from "@vela/rpc";
@@ -46,12 +47,7 @@ export interface SessionRowRecord {
 }
 
 export class SessionRepository {
-  /**
-   * 会话列表变更事件（新建 / 重命名 / 阶段变化 / 归档 / 删除）。
-   *
-   * 放在仓储而不是服务：`SessionRuntime` 直接写库（自动标题、phase），
-   * 如果事件只挂在 SessionService 上，这些最需要推送的变化反而漏掉。
-   */
+  /** 会话列表变更事件；挂仓储而非服务：SessionRuntime 直接写库（标题/phase），挂服务会漏推送。 */
   private readonly changes = new Emitter<SessionChange>();
   /** 文件 checkpoint 独立仓储；会话行与它的读写节奏完全不同（见该文件头）。 */
   readonly fileCheckpoints: TurnFileCheckpointRepository;
@@ -67,12 +63,8 @@ export class SessionRepository {
     this.changes.event(listener);
 
   /**
-   * 列表变更广播。
-   *
-   * auxiliary 会话（子代理/工作流子会话，ZCode `isAuxiliarySessionKind`）
-   * **不发 upsert**：侧栏列表由这个事件驱动 upsert，一旦发出就会在父会话之外
-   * 多出可见行。子会话仍可按 id 直接订阅帧流只读查看，与 ZCode 一致——
-   * 它们在任务列表/索引里不存在。
+   * 列表变更广播。auxiliary 会话（子代理/工作流子会话）**不发 upsert**：
+   * 侧栏由该事件驱动，发出就会多出可见行；子会话仍可按 id 订阅帧流只读查看。
    */
   private emitUpserted(sessionId: string): void {
     const session = this.findById(sessionId);
@@ -118,12 +110,9 @@ export class SessionRepository {
   }
 
   /**
-   * 创建会话。
-   *
-   * `sessionKind` / `parentSessionId` 只允许 Host 内部调用方（子代理 runner）
-   * 传入：`ISessionService.create` 走的是封闭的 `SessionCreateInput`（strict），
-   * RPC 面不可能伪造出 auxiliary 会话。照 ZCode——child session 由
-   * subagent lifecycle 自己铸造，不经过用户入口。
+   * 创建会话。`sessionKind`/`parentSessionId` 只允许 Host 内部（子代理 runner）
+   * 传入：`ISessionService.create` 走封闭的 strict schema，RPC 面伪造不出 auxiliary
+   * 会话（照 ZCode：child session 由 lifecycle 铸造，不经用户入口）。
    */
   create(
     input: SessionCreateInput & {
@@ -164,7 +153,7 @@ export class SessionRepository {
 
     this.sqlite
       .prepare(
-        "INSERT INTO sessions (id, project_id, title, title_locked, title_source, status, provider_id, model_id, archived, seq, created_at, updated_at, session_kind, parent_session_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        "INSERT INTO sessions (id, project_id, title, title_locked, title_source, status, provider_id, model_id, reasoning_level, archived, seq, created_at, updated_at, session_kind, parent_session_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
       )
       .run(
         session.id,
@@ -175,6 +164,7 @@ export class SessionRepository {
         session.phase,
         session.model?.providerId ?? null,
         session.model?.modelId ?? null,
+        session.model?.options?.reasoningLevel ?? null,
         session.archived ? 1 : 0,
         0,
         session.createdAt,
@@ -188,14 +178,9 @@ export class SessionRepository {
   }
 
   /**
-   * 自动标题（首条输入派生）。
-   *
-   * 照 ZCode `titleSource`：
-   * - 只覆盖 `default`（未命名）的会话，生成后置为 `generated`；
-   * - 用户显式重命名（`custom`）永不被覆盖。
-   *
-   * 曾经复用 `patch()`，导致系统生成的标题也被标记为用户锁定，
-   * 之后再也无法更新——布尔 `titleLocked` 无法区分"谁写的标题"。
+   * 自动标题（首条输入派生）。照 ZCode `titleSource`：只覆盖 `default`（生成后
+   * 置 `generated`），`custom` 永不覆盖。曾复用 patch() 把系统标题标成用户锁定
+   * 而无法再更新——布尔 titleLocked 区分不了"谁写的标题"。
    */
   setAutoTitle(sessionId: string, title: string): void {
     this.sqlite
@@ -244,7 +229,7 @@ export class SessionRepository {
 
     this.sqlite
       .prepare(
-        "UPDATE sessions SET title = ?, title_locked = ?, title_source = ?, archived = ?, provider_id = ?, model_id = ?, permission_mode = ?, unread_at = ?, updated_at = ? WHERE id = ?",
+        "UPDATE sessions SET title = ?, title_locked = ?, title_source = ?, archived = ?, provider_id = ?, model_id = ?, reasoning_level = ?, permission_mode = ?, unread_at = ?, updated_at = ? WHERE id = ?",
       )
       .run(
         title,
@@ -253,6 +238,7 @@ export class SessionRepository {
         archived ? 1 : 0,
         model?.providerId ?? null,
         model?.modelId ?? null,
+        model?.options?.reasoningLevel ?? null,
         permissionMode,
         unreadAt,
         updatedAt,
@@ -274,11 +260,8 @@ export class SessionRepository {
 
   /**
    * 写入会话阶段，可选同时写入/清除 lastError。
-   *
-   * `lastError === undefined` 表示"不动错误"——运行开始时要清空（传 null），
-   * 单纯推进阶段（running → completedSuccess）时也要清空；
-   * 只有失败路径才写入对象。分开表达是为了避免"改状态顺手清了错误"
-   * 或"状态清了错误还挂着"这两种相反的事故。
+   * `undefined`=不动错误、null=清空、对象=失败详情；分开表达避免"改状态顺手清了
+   * 错误"或"状态清了错误还挂着"两种相反事故（运行开始/正常结束都要清空）。
    */
   setPhase(
     sessionId: string,
@@ -347,12 +330,9 @@ export class SessionRepository {
   }
 
   /**
-   * 永久删除（ZCode `permanentlyDeleteArchivedTask` 的仓储面）。
-   *
-   * `expectedSeq` 是预检时返回的内容版本（与会话 seq 同源）：校验放在
-   * 删除事务内而不是调用方，预检与执行之间插入的新行会让删除直接失败
-   * （`session.changed`），不存在"校验过了又写进去"的窗口。
-   * 只有已归档的会话能永久删除（ZCode 同款前置条件）。
+   * 永久删除（ZCode `permanentlyDeleteArchivedTask` 的仓储面），仅已归档会话可删。
+   * `expectedSeq` 是预检版本（与 seq 同源）：校验放在删除事务内而非调用方，
+   * 预检后插入的新行让删除失败（`session.changed`），无"校验过又写进去"窗口。
    */
   purge(sessionId: string, expectedSeq: number): void {
     let projectId: string | null = null;
@@ -378,11 +358,9 @@ export class SessionRepository {
   }
 
   /**
-   * 分配下一个行号并推进会话序号。
-   *
-   * 用 MAX(row_id)+1 而不是自增列：行号的语义是"会话内的位置"，
-   * 复合主键 (session_id, row_id) 下自增列无法保证会话内连续，
-   * 而连续性正是 delta 协议判断"有没有漏行"的依据。
+   * 分配下一个行号并推进会话序号。用 MAX(row_id)+1 而非自增列：行号语义是
+   * "会话内位置"，复合主键下自增列无法保证会话内连续，而连续性是 delta 协议
+   * 判断"有没有漏行"的依据。
    */
   allocateRowId(sessionId: string): number {
     const row = readRow<{ max_row: number }>(
@@ -467,6 +445,22 @@ export class SessionRepository {
     return rows
       .map((row) => JSON.parse(row.payload) as WireConversationRow)
       .reverse();
+  }
+
+  /** 跨会话读取全部子智能体行（Host 启动回填投影用）；按 (session_id, row_id) 排序。 */
+  readSubagentRows(): Array<{ sessionId: string; row: SubagentRow }> {
+    const rows = readRows<{ session_id: string; payload: string }>(
+      this.sqlite,
+      "SELECT session_id, payload FROM rows WHERE kind = 'subagent' ORDER BY session_id, row_id",
+    );
+    const result: Array<{ sessionId: string; row: SubagentRow }> = [];
+    for (const row of rows) {
+      const parsed = JSON.parse(row.payload) as WireConversationRow;
+      if (parsed.kind === "subagent") {
+        result.push({ sessionId: row.session_id, row: parsed });
+      }
+    }
+    return result;
   }
 
   /** 行总数（快照 totalCount 用；COUNT 不解析 payload，成本与行数无关）。 */
@@ -557,6 +551,7 @@ interface SessionDbRow {
   status: string;
   provider_id: string | null;
   model_id: string | null;
+  reasoning_level: string | null;
   permission_mode: string;
   archived: number;
   unread_at: number | null;
@@ -586,7 +581,12 @@ function toSession(row: SessionDbRow): Session {
     sessionEnded: isSessionEnded(phase),
     model:
       row.provider_id && row.model_id
-        ? { providerId: row.provider_id, modelId: row.model_id }
+        ? {
+            providerId: row.provider_id,
+            modelId: row.model_id,
+            // 档位随会话持久化（照 ZCode options.reasoningLevel）；旧会话缺值省略 options。
+            ...(row.reasoning_level ? { options: { reasoningLevel: row.reasoning_level } } : {}),
+          }
         : null,
     permissionMode: row.permission_mode as SessionPermissionMode,
     archived: row.archived === 1,

@@ -206,4 +206,16 @@ export const migrations: readonly SqliteMigration[] = [
       `ALTER TABLE sessions ADD COLUMN parent_session_id TEXT`,
     ],
   },
+  {
+    id: "0008_session_reasoning_level",
+    appVersion: "0.1.0",
+    /**
+     * 会话模型选择的推理档位（照 ZCode `ModelSelection.options.reasoningLevel`）。
+     *
+     * 修复原因：子智能体设置了推理档位后，`assertCanSend` 从会话仓储读回的
+     * model 只有 providerId/modelId，档位在持久化往返中丢失，请求链路拿不到。
+     * 新增独立列保存档位字符串；NULL = 未选择（ZCode 合法状态，不自动补默认档）。
+     */
+    statements: [`ALTER TABLE sessions ADD COLUMN reasoning_level TEXT`],
+  },
 ];

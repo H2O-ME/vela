@@ -286,6 +286,8 @@ export class SessionRuntime {
         baseUrl: providerConfig.baseUrl,
         apiKey: providerConfig.apiKey,
         kind: providerConfig.kind,
+        // 照 ZCode：推理档位随 ModelSelection 进入 provider 请求装配。
+        reasoningLevel: model.options?.reasoningLevel,
       });
 
       // 先登记 running 再异步水合（附件要读盘）：否则队列续跑会出现
@@ -700,6 +702,61 @@ export class SessionRuntime {
   // ── 输入队列（ZCode queue 段；状态机在 SessionInputQueue）──────────────────
 
   /**
+   * 启动恢复：从持久化的 `subagent` 行回填投影（ZCode 从事件日志重放投影同效果）。
+   *
+   * 为什么要回填：投影是 Host 内存态，进程重启后如果只靠新 report 重建，
+   * 历史会话就永远不会再出现活动胶囊与子会话目录入口（行还在，但 UI 读投影）。
+   *
+   * 收口规则：上个进程残留的 running 行代表一个随进程一起死掉的执行，
+   * 按 cancelled 回填——不能把"已经没有进程在跑"谎报成"活跃中"。
+   * 标题优先取 child 会话标题（= 派发时的任务描述），行里的 summaryText 是
+   * 完成通知措辞（`Agent "…" finished`），不能当标题显示。
+   */
+  hydrateSubagentProjection(): void {
+    const bySession = new Map<
+      string,
+      Array<{
+        childSessionId: string;
+        subagentType: string;
+        title: string;
+        status: "success" | "failed" | "cancelled";
+        startedAt?: number;
+        endedAt?: number;
+      }>
+    >();
+    for (const { sessionId, row } of this.deps.sessions.readSubagentRows()) {
+      const childSessionId = row.childSessionId;
+      if (!childSessionId) continue;
+      const title =
+        this.deps.sessions.findById(childSessionId)?.title?.trim() ||
+        row.subagentType;
+      const entry = {
+        childSessionId,
+        subagentType: row.subagentType,
+        title,
+        status:
+          row.status === "success"
+            ? ("success" as const)
+            : row.status === "failed"
+              ? ("failed" as const)
+              : ("cancelled" as const),
+        ...(row.startedAt !== undefined ? { startedAt: row.startedAt } : {}),
+        endedAt:
+          row.status === "running"
+            ? // 崩溃遗留：没有真实结束时刻，用最后已知时刻收口，不伪造时长。
+              (row.endedAt ?? row.startedAt ?? row.createdAt)
+            : row.endedAt,
+      };
+      const list = bySession.get(sessionId);
+      if (list) list.push(entry);
+      else bySession.set(sessionId, [entry]);
+    }
+    for (const [sessionId, entries] of bySession) {
+      this.subagents.seed(sessionId, entries);
+    }
+  }
+
+  /**
    * 会话被删除后的运行时清理。
    *
    * 调用方必须先确认会话没有在跑（`isRunning`）：删除运行中的会话会让
@@ -714,6 +771,7 @@ export class SessionRuntime {
     this.state.deleteSession(sessionId);
     this.queue.forget(sessionId);
     this.frames.forget(sessionId);
+    this.subagents.forget(sessionId);
     this.permissionBroker.forgetSession(sessionId);
     // 被删会话的挂起后台通知一并丢弃：向不存在的会话开轮只会撞 session.not-found。
     this.backgroundNotifications.forget(sessionId);

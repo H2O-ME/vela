@@ -14,6 +14,10 @@ import type {
 } from "@vela/agent-core";
 import { toModelMessages } from "./messages.js";
 import {
+  applyReasoningLevelToBody,
+  toReasoningApiKind,
+} from "./reasoningMap.js";
+import {
   resolveRetryOptions,
   type ModelRetryOptions,
   type ResolvedRetryOptions,
@@ -39,6 +43,8 @@ export interface ProviderCreateInput {
   baseUrl: string | null;
   apiKey: string | null;
   kind: string;
+  /** 推理档位（ZCode ModelSelection.options.reasoningLevel）；缺席=不注入请求字段。 */
+  reasoningLevel?: string;
   /** 重试预算；缺省读 VELA_MODEL_RETRY_* 环境变量，再回落 ZCode 同款默认档。 */
   retry?: ModelRetryOptions;
 }
@@ -59,7 +65,13 @@ function normalizeAnthropicBaseUrl(url: string): string {
 }
 
 export function createModelProvider(input: ProviderCreateInput): ModelProvider {
-  const model = resolveLanguageModel(input);
+  // 照 ZCode：档位在 Model 绑定期确定（编译一次），请求期按它改写 body。
+  // Vela 用 fetch 中间件承载同一职责（model-option-map-fetch 等价物）。
+  const reasoningFetch = createReasoningFetch(
+    input.reasoningLevel,
+    toReasoningApiKind(input.kind),
+  );
+  const model = resolveLanguageModel(input, reasoningFetch);
   // 重试档位在 Provider 构造时解析一次（env 只在 Host 进程读一次）；
   // ZCode 的 resolveAiSdkModelRetryOptions 同样在请求装配时定型。
   const retry: ResolvedRetryOptions = resolveRetryOptions(
@@ -74,13 +86,53 @@ export function createModelProvider(input: ProviderCreateInput): ModelProvider {
   };
 }
 
-function resolveLanguageModel(input: ProviderCreateInput): LanguageModel {
+/** 照 ZCode `createModelOptionMapFetch`：在 fetch 层解析 JSON body、注入档位字段。 */
+/** fetch 中间件的入参形状（与 AI SDK 的 FetchFunction 兼容，避免直接依赖其内部类型）。 */
+type ReasoningFetch = (
+  input: Parameters<typeof globalThis.fetch>[0],
+  init?: RequestInit,
+) => Promise<Response>;
+
+function createReasoningFetch(
+  level: string | undefined,
+  apiKind: ReturnType<typeof toReasoningApiKind>,
+): ReasoningFetch | undefined {
+  if (!level) return undefined;
+  return async (input, init) => {
+    const body = init?.body;
+    // 非字符串 body（流式/二进制）fail-closed：不静默丢档位（ZCode 同语义）。
+    if (typeof body !== "string") {
+      throw new Error("reasoning map requires a JSON string request body");
+    }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(body);
+    } catch {
+      throw new Error("reasoning map requires a valid JSON request body");
+    }
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+      throw new Error("reasoning map requires a JSON object request body");
+    }
+    const patched = applyReasoningLevelToBody(
+      parsed as Record<string, unknown>,
+      apiKind,
+      level,
+    );
+    return fetch(input, { ...init, body: JSON.stringify(patched) });
+  };
+}
+
+function resolveLanguageModel(
+  input: ProviderCreateInput,
+  reasoningFetch: ReasoningFetch | undefined,
+): LanguageModel {
   if (input.kind === "anthropic") {
     const anthropic = createAnthropic({
       baseURL: normalizeAnthropicBaseUrl(
         input.baseUrl ?? DEFAULT_ANTHROPIC_BASE_URL,
       ),
       apiKey: input.apiKey ?? undefined,
+      ...(reasoningFetch ? { fetch: reasoningFetch } : {}),
     });
     return anthropic(input.modelId);
   }
@@ -89,6 +141,7 @@ function resolveLanguageModel(input: ProviderCreateInput): LanguageModel {
     name: input.providerId,
     baseURL: input.baseUrl ?? DEFAULT_OPENAI_BASE_URL,
     apiKey: input.apiKey ?? undefined,
+    ...(reasoningFetch ? { fetch: reasoningFetch } : {}),
   });
   return compatible(input.modelId);
 }
