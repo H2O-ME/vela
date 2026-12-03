@@ -1,6 +1,7 @@
 import { ServiceChannels } from "@vela/shared";
 import type {
   ConversationRow,
+  ModelSelection,
   RowsRangeQuery,
   RowsRangeResult,
   Session,
@@ -26,13 +27,20 @@ export interface ISessionService {
   create(input: {
     projectId: string;
     title?: string;
-    model?: { providerId: string; modelId: string } | null;
+    /**
+     * 完整模型选择（含 `options.reasoningLevel`）。
+     *
+     * 曾经只声明 `{ providerId, modelId }`：协议 schema 与仓储都支持档位，
+     * 但服务层类型把 options 抹掉了，UI 传入的档位在 RPC 边界就被丢弃，
+     * 新会话首帧没有档位（ZCode 的 `modelSelectionSchema` 含 options）。
+     */
+    model?: ModelSelection | null;
   }): Promise<Session>;
   patch(input: {
     sessionId: string;
     title?: string;
     archived?: boolean;
-    model?: { providerId: string; modelId: string } | null;
+    model?: ModelSelection | null;
     /** 权限轴三档（ZCode `ZCODE_AGENT_MODE_OPTIONS` 的 build/guarded/yolo）。 */
     permissionMode?: SessionPermissionMode;
     /** true = 标记未读；false = 打开后清除。 */

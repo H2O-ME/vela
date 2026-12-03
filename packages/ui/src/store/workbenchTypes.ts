@@ -169,7 +169,8 @@ export interface WorkbenchActions {
     sessionId: string;
     title?: string;
     archived?: boolean;
-    model?: { providerId: string; modelId: string } | null;
+    /** 完整选择（含 options.reasoningLevel）；与服务契约 `ModelSelection` 同形。 */
+    model?: ModelSelection | null;
     permissionMode?: SessionPermissionMode;
     unread?: boolean;
   }): Promise<void>;

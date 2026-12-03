@@ -1,5 +1,6 @@
 import type {
   ConversationRow,
+  ModelSelection,
   RowsRangeQuery,
   RowsRangeResult,
   Session,
@@ -54,7 +55,7 @@ export class SessionService implements ISessionService {
   async create(input: {
     projectId: string;
     title?: string;
-    model?: { providerId: string; modelId: string } | null;
+    model?: ModelSelection | null;
   }): Promise<Session> {
     return this.sessions.create({
       projectId: input.projectId,
@@ -67,7 +68,7 @@ export class SessionService implements ISessionService {
     sessionId: string;
     title?: string;
     archived?: boolean;
-    model?: { providerId: string; modelId: string } | null;
+    model?: ModelSelection | null;
     permissionMode?: SessionPermissionMode;
     unread?: boolean;
   }): Promise<Session> {
