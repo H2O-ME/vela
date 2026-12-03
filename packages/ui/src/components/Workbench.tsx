@@ -142,6 +142,7 @@ export function Workbench() {
     supportsTerminal: activeProject !== null,
     onOpenSettings: openSettingsAt,
     onToggleSidebar: toggleSidebar,
+    onToggleTerminal: () => setTerminalOpen((open) => !open),
     onOpenTerminalTab: () => setTerminalOpen(true),
   });
 

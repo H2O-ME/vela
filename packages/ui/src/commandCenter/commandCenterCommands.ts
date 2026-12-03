@@ -139,6 +139,15 @@ export function createCommandCenterCommands({
       run: handlers.toggleSidebar,
     },
     {
+      id: "toggle-terminal",
+      sectionId: "panels",
+      titleId: "quickPick.command.toggleTerminal",
+      icon: "terminal",
+      shortcut: shortcuts.toggleTerminal,
+      keywords: ["terminal", "shell", "console", "终端"],
+      run: handlers.toggleTerminal,
+    },
+    {
       id: "add-terminal-tab",
       sectionId: "panels",
       titleId: "quickPick.command.addTerminalTab",

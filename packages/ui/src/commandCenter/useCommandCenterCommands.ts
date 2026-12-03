@@ -25,12 +25,14 @@ export function useCommandCenterCommands({
   supportsTerminal,
   onOpenSettings,
   onToggleSidebar,
+  onToggleTerminal,
   onOpenTerminalTab,
 }: {
   isSidebarVisible: boolean;
   supportsTerminal: boolean;
   onOpenSettings(section?: "general" | "skills" | "mcp"): void;
   onToggleSidebar(): void;
+  onToggleTerminal(): void;
   onOpenTerminalTab(): void;
 }): CommandCenterCommand[] {
   const activeProjectId = useVelaStore((state) => state.activeProjectId);
@@ -70,7 +72,7 @@ export function useCommandCenterCommands({
         openMcpSettings: () => onOpenSettings("mcp"),
         switchTheme: () => setThemePreference(themeTarget),
         toggleSidebar: onToggleSidebar,
-        toggleTerminal: onOpenTerminalTab,
+        toggleTerminal: onToggleTerminal,
         openTerminalTab: onOpenTerminalTab,
       },
     });
@@ -81,6 +83,7 @@ export function useCommandCenterCommands({
     onOpenSettings,
     onOpenTerminalTab,
     onToggleSidebar,
+    onToggleTerminal,
     startNewTask,
     supportsTerminal,
   ]);

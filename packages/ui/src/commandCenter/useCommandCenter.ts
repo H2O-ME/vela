@@ -15,12 +15,14 @@ export function useCommandCenter({
   supportsTerminal,
   onOpenSettings,
   onToggleSidebar,
+  onToggleTerminal,
   onOpenTerminalTab,
 }: {
   isSidebarVisible: boolean;
   supportsTerminal: boolean;
   onOpenSettings(section?: SettingsSectionId): void;
   onToggleSidebar(): void;
+  onToggleTerminal(): void;
   onOpenTerminalTab(): void;
 }) {
   const [open, setOpen] = useState(false);
@@ -31,6 +33,7 @@ export function useCommandCenter({
     supportsTerminal,
     onOpenSettings,
     onToggleSidebar,
+    onToggleTerminal,
     onOpenTerminalTab,
   });
 
