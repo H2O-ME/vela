@@ -4,6 +4,7 @@ import type {
   InputRouting,
   PendingInteraction,
   PermissionUpdate,
+  ModelSelection,
   Project,
   ProjectChange,
   ProviderChange,
@@ -101,7 +102,7 @@ export interface WorkbenchState {
   /** 会话订阅失败 / 首帧超时；非空时替换内容区并给重试入口。 */
   sessionLoadError: string | null;
   /** 草稿页（尚无会话）选中的模型；首次发送建会话时消费。 */
-  draftModel: { providerId: string; modelId: string } | null;
+  draftModel: ModelSelection | null;
   /** 草稿页选中的权限模式；首次发送建会话后由 patch 落库。 */
   draftPermissionMode: SessionPermissionMode | null;
 }
@@ -175,7 +176,8 @@ export interface WorkbenchActions {
   compactSession(): Promise<boolean>;
   /** 修改当前会话的模型 / 权限模式；服务端返回的会话整体替换本地条目。 */
   patchActiveSession(patch: {
-    model?: { providerId: string; modelId: string };
+    /** 带 options.reasoningLevel 的完整选择（composer 推理档位控件写回）。 */
+    model?: ModelSelection;
     permissionMode?: SessionPermissionMode;
   }): Promise<void>;
 
@@ -224,7 +226,7 @@ export interface WorkbenchActions {
   }): Promise<void>;
 
   setComposerText(text: string): void;
-  setDraftModel(model: { providerId: string; modelId: string } | null): void;
+  setDraftModel(model: ModelSelection | null): void;
   setDraftPermissionMode(mode: SessionPermissionMode | null): void;
   clearError(): void;
   setError(message: string): void;

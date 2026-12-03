@@ -30,10 +30,12 @@ import { CONVERSATION_CONTENT_WIDTH_CLASS_NAME } from "../lib/conversationLayout
 import { t } from "../i18n/messages.js";
 import { ComposerWorkspaceHeader } from "./ComposerWorkspaceHeader.js";
 import { ComposerModelMenu } from "./ComposerModelMenu.js";
+import { ComposerThoughtLevelControl } from "./ComposerThoughtLevelControl.js";
 import { ComposerPermissionMenu } from "./ComposerPermissionMenu.js";
 import { useComposerAssist } from "./ComposerAssist.js";
 import { useAppSlashCommands } from "./useAppSlashCommands.js";
 import { useComposerAttachments } from "./useComposerAttachments.js";
+import { useToolbarShortcuts } from "./useToolbarShortcuts.js";
 
 /**
  * 输入区（composer）。
@@ -129,6 +131,9 @@ export function Composer({
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   // 对齐 ZCode 草稿页：没有会话时只要选中了项目就能输入，首次发送才落任务。
   const canCompose = Boolean(sessionId || activeProjectId);
+  // 工具栏快捷键（Ctrl/Cmd+M 模型 / +Shift+M 模式 / +T 思考档位）；
+  // 没有可编辑目标时禁用，避免草稿无项目时弹出模型菜单。
+  const toolbar = useToolbarShortcuts(canCompose);
   // 已选会话但快照未到时禁用输入：此时 control / pendingInteractions 还不可信，
   // 提前发送可能把消息写进一个正在运行、但界面还不知道的任务。
   const disabled = !canCompose || (Boolean(sessionId) && sessionLoading);
@@ -499,7 +504,11 @@ export function Composer({
             <ComposerPermissionMenu />
           </div>
           <div className="ml-auto flex shrink-0 items-center justify-end gap-1.5">
-            <ComposerModelMenu />
+            <ComposerThoughtLevelControl />
+            <ComposerModelMenu
+              open={toolbar.modelMenuOpen}
+              onOpenChange={toolbar.setModelMenuOpen}
+            />
             {showStop ? (
               <Button
                 variant="secondary"

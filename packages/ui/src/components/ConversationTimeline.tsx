@@ -85,13 +85,8 @@ export function ConversationTimeline({
   rows: ConversationRow[];
   /** 仅在 rows 为空时渲染。草稿首页由 Workbench 的 hero 布局接管，可为 null。 */
   emptyState?: React.ReactNode;
-  /**
-   * 滚动视口尾部的输入区 dock（权限审批条 + composer）。
-   *
-   * 对齐 ZCode v4 `ConversationTimeline` 的 `bottomDock`：输入区与消息共用同一个
-   * 滚动容器并 `sticky bottom-0`，滚动条覆盖到输入框底部，主列宽度也由同一套
-   * `conversationLayout` 决定。把 composer 放在时间线外面会让这两者脱节。
-   */
+  /** 滚动视口尾部的输入区 dock（ZCode `bottomDock`）：与消息共用滚动容器和
+   * sticky bottom-0，主列宽度同 conversationLayout；放外面会与正文脱节。 */
   bottomDock?: React.ReactNode;
   /** 会话 id：滚动位置按会话记忆，切会话不能继承上一个会话的阅读位置。 */
   sessionId?: string | null;
@@ -299,12 +294,8 @@ function groupIntoTurns(rows: ConversationRow[]): TurnGroup[] {
   return turns;
 }
 
-/**
- * 轮区块。流式帧只替换被 delta 触及的行对象，其余行保持引用不变；
- * 逐项比对行引用后整轮 bail out（ZCode ConversationTurnGroup 的 memo
- * 边界同款），让每帧派生成本与「历史轮数 × 重渲染」解耦——这是流式
- * 卡顿的主修复。
- */
+/** 轮区块。流式帧只替换 delta 触及的行；逐项比对行引用后整轮 bail out
+ * （ZCode ConversationTurnGroup 的 memo 边界），让每帧派生与轮数解耦。 */
 const TurnSection = memo(
   function TurnSection({
     turn,
@@ -343,6 +334,15 @@ const TurnSection = memo(
     const lastWorkRow = visibleRows.at(-1);
     const finalText =
       !running && lastWorkRow?.kind === "assistantText" ? lastWorkRow : undefined;
+    // 复制按钮复制整轮正文，而不是最后一段（ZCode `resolveAssistantCopyText`）：
+    // 模型常在同一轮里「文字 → 工具 → 文字」，只取最后一段会丢前半段回答。
+    const turnCopyText = visibleRows
+      .filter(
+        (row): row is ConversationRowOf<"assistantText"> =>
+          row.kind === "assistantText",
+      )
+      .map((row) => row.text)
+      .join("\n\n");
     // Agent 工具行 pin 到折叠区外（ZCode 独立 render item），始终可见。
     const { pinned: pinnedAgentItems, history: historyRows } = splitPinnedAgentRows(visibleRows, finalText);
     // forced-open 轮（无最终正文 / 运行中 / 异常终态）不允许收起（ZCode assistantHistoryDefaultOpen）。
@@ -439,7 +439,7 @@ const TurnSection = memo(
                   流式中的正文不显示，避免复制到半截内容。 */}
                 {!running && finalText.state !== "streaming" ? (
                   <div className="mt-1">
-                    <AssistantTextActions row={finalText} />
+                    <AssistantTextActions row={finalText} copyText={turnCopyText} />
                   </div>
                 ) : null}
               </div>

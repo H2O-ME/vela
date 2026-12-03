@@ -145,6 +145,8 @@ const coreMessages = {
   "chat.queue.resume.description": "继续按顺序自动发送队列中的内容",
   // ZCode 工具栏 / 权限模式文案（`chat-input-toolbar/display-help.ts` 与 zh-CN 逐条对齐）。
   "chat.toolbar.model.label": "选择模型",
+  "chat.toolbar.model.search": "搜索模型",
+  "common.clear": "清除",
   "chat.toolbar.mode.label": "切换模式",
   "chat.toolbar.combined.models": "模型",
   "mode.label.glm.build": "变更前确认",

@@ -108,8 +108,11 @@ export function AssistantMessage({
  */
 export function AssistantTextActions({
   row,
+  copyText,
 }: {
   row: ConversationRowOf<"assistantText">;
+  /** 整轮可见正文的拼接（ZCode resolveAssistantCopyText）；缺字段时回退本行。 */
+  copyText?: string;
 }) {
   const [copied, setCopied] = useState(false);
   useEffect(() => {
@@ -127,7 +130,7 @@ export function AssistantTextActions({
         title={t("chat.message.copy")}
         className="inline-flex size-6 items-center justify-center rounded-lg text-[var(--color-foreground-subtlest)] transition-colors hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-foreground)]"
         onClick={() =>
-          void navigator.clipboard.writeText(row.text).then(
+          void navigator.clipboard.writeText(copyText ?? row.text).then(
             () => setCopied(true),
             () => undefined,
           )
