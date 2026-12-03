@@ -324,6 +324,7 @@ export function ProviderDetailForm({
       <ProviderModelList
         models={models}
         catalog={catalog}
+        provider={{ id: provider?.id ?? "", kind, name: name.trim() }}
         onChange={setModels}
         disabled={saving || deleting}
       />

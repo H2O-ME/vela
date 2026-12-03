@@ -3,6 +3,7 @@ import { Pencil, Plus, Trash2, X } from "lucide-react";
 import type { ModelCatalogEntry, ModelsCatalogState, ProviderModel } from "@vela/shared";
 import { cn } from "../../lib/cn.js";
 import { t } from "../../i18n/messages.js";
+import { resolveCatalogEntry } from "../../lib/modelCatalogMatch.js";
 import { Button } from "../ui/button.js";
 import { Field, formatContextWindow, settingsInputClass, Toggle } from "./SettingsControls.js";
 
@@ -20,12 +21,15 @@ import { Field, formatContextWindow, settingsInputClass, Toggle } from "./Settin
 export function ProviderModelList({
   models,
   catalog,
+  provider,
   onChange,
   disabled = false,
 }: {
   models: ProviderModel[];
   /** 模型能力目录；缺目录时编辑表单退回全手填（ZCode 智能配置不可用同行为）。 */
   catalog: ModelsCatalogState | null;
+  /** 当前编辑的 Provider 身份（id/kind/name）：跨 provider 同名模型靠它消歧。 */
+  provider?: { id: string; kind: string; name: string } | null;
   onChange(models: ProviderModel[]): void;
   disabled?: boolean;
 }) {
@@ -161,6 +165,7 @@ export function ProviderModelList({
           initial={editing.draft}
           editing={editing.index !== null}
           catalog={catalog}
+          provider={provider}
           onCancel={() => setEditing(null)}
           onSubmit={commit}
         />
@@ -173,12 +178,14 @@ function ModelEditor({
   initial,
   editing,
   catalog,
+  provider,
   onSubmit,
   onCancel,
 }: {
   initial: ProviderModel;
   editing: boolean;
   catalog: ModelsCatalogState | null;
+  provider?: { id: string; kind: string; name: string } | null;
   onSubmit(draft: ProviderModel): string | null;
   onCancel(): void;
 }) {
@@ -203,17 +210,19 @@ function ModelEditor({
    * 目录推荐值。照 ZCode `projectModelDraft()`：只投影到用户未改过的控件，
    * 已填的值不放推荐覆盖。Vela 没有 Personal Config Rules，推荐源换成用户授权的
    * models.dev 目录；ZCode 自己的 models.dev 源已于 2026-08-24 退役。
-   * 只认 modelId 精确匹配（大小写不敏感），同名多供应商时保持手填，避免猜错。
+   * 同名模型会出现在多个目录 provider 下，先按当前 Provider 的 id/kind/name
+   * 消歧，仍不唯一才放弃推荐（`resolveCatalogEntry`，不猜）。
    */
   const recommended = useMemo<ModelCatalogEntry | undefined>(() => {
     if (!catalog || catalog.status !== "ready") return undefined;
-    const needle = id.trim().toLowerCase();
-    if (!needle) return undefined;
-    const matches = catalog.entries.filter(
-      (entry) => entry.modelId.toLowerCase() === needle,
-    );
-    return matches.length === 1 ? matches[0] : undefined;
-  }, [catalog, id]);
+    return resolveCatalogEntry({
+      catalog: catalog.entries,
+      modelId: id,
+      providerId: provider?.id ?? null,
+      providerKind: provider?.kind ?? null,
+      providerName: provider?.name ?? null,
+    });
+  }, [catalog, id, provider?.id, provider?.kind, provider?.name]);
 
   const autoAppliedFor = useRef<string | null>(null);
   useEffect(() => {
