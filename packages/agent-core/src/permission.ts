@@ -1,5 +1,6 @@
 import {
   webFetchRuleSubjects,
+  type ExternalReadScope,
   type PermissionDecision,
   type PermissionRuleValue,
   type SessionPermissionMode,
@@ -35,6 +36,7 @@ export interface PermissionRequest {
   needsApproval: boolean;
   input: unknown;
   reason: string;
+  externalRead?: ExternalReadScope;
   /**
    * 子代理来源（逐字照 ZCode `PermissionBrokerRequest.origin`）。
    *
@@ -95,10 +97,7 @@ export class DenyAllPermissionBroker implements PermissionBroker {
  * ruleContent 缺省 = 整个工具都允许；有值时按工具的 scope 前缀匹配
  * （Bash = 命令前缀），让"Bash:npm 始终允许"不会连 `rm -rf` 一起放行。
  */
-export interface SessionAllowRule {
-  toolName: string;
-  ruleContent?: string;
-}
+export type SessionAllowRule = PermissionRuleValue;
 
 export class PolicyPermissionBroker implements PermissionBroker {
   private readonly sessionRules = new Map<string, SessionAllowRule[]>();
@@ -119,6 +118,8 @@ export class PolicyPermissionBroker implements PermissionBroker {
     request: PermissionRequest,
     signal: AbortSignal,
   ): Promise<PermissionDecision> {
+    // Project-external reads have their own explicitly granted scopes, in every mode.
+    if (request.externalRead) return this.delegate.request(request, signal);
     if (this.hasMatchingSessionRule(request)) return "allow";
 
     // 模式只看 session 的当前值：切换后立即生效，不需要重建 broker。
@@ -143,20 +144,15 @@ export class PolicyPermissionBroker implements PermissionBroker {
     // 不应堆重复规则；键 = toolName + ruleContent。
     const existing = new Set(
       (this.sessionRules.get(sessionId) ?? []).map(
-        (rule) => `${rule.toolName}\0${rule.ruleContent ?? ""}`,
+        (rule) => JSON.stringify([rule.toolName, rule.ruleContent, rule.match]),
       ),
     );
     const next = [...(this.sessionRules.get(sessionId) ?? [])];
     for (const rule of rules) {
-      const key = `${rule.toolName}\0${rule.ruleContent ?? ""}`;
+      const key = JSON.stringify([rule.toolName, rule.ruleContent, rule.match]);
       if (existing.has(key)) continue;
       existing.add(key);
-      next.push({
-        toolName: rule.toolName,
-        ...(rule.ruleContent !== undefined
-          ? { ruleContent: rule.ruleContent }
-          : {}),
-      });
+      next.push({ ...rule });
     }
     this.sessionRules.set(sessionId, next);
   }
@@ -184,17 +180,19 @@ const RULE_SCOPE_KEYS = [
   "url",
 ] as const;
 
-function invocationScope(request: PermissionRequest): string | null {
+export function permissionRuleScope(request: PermissionRequest): string | null {
   const input = request.input;
   if (typeof input !== "object" || input === null) return null;
   const record = input as Record<string, unknown>;
   // 修复依据：ZCode `ruleSubjects()` 对 WebFetch 特判走 `webFetchRuleSubjects`
   // （域名主体），其余工具才读命令/路径/pattern。此前 Vela 记原始 url，导致
   // 同一站点不同路径反复弹审批，与审批选项生成的粒度也不一致。
-  if (request.toolName === "WebFetch" && typeof record.url === "string") {
-    return webFetchRuleSubjects(record.url)[0] ?? null;
+  if (request.toolName === "WebFetch") {
+    return typeof record.url === "string" ? webFetchRuleSubjects(record.url)[0] ?? null : null;
   }
-  for (const key of RULE_SCOPE_KEYS) {
+  const keys = request.toolName === "Bash" ? ["command"]
+    : ["Read", "Write", "Edit"].includes(request.toolName) ? ["file_path"] : RULE_SCOPE_KEYS;
+  for (const key of keys) {
     const value = record[key];
     if (typeof value === "string") {
       const trimmed = value.trim();
@@ -315,8 +313,9 @@ function hasMatchingSessionRuleFor(
     if (!toolMatched) return false;
     // 无内容的规则 = 整个工具；有内容的规则按上面三段式匹配（无 scope 不命中）。
     if (rule.ruleContent === undefined) return true;
-    const scope = invocationScope(request);
+    const scope = permissionRuleScope(request);
     if (scope === null) return false;
+    if (rule.match === "exact") return scope === rule.ruleContent;
     return matchesRuleContent(scope, rule.ruleContent);
   });
 }

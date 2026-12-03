@@ -13,9 +13,16 @@ import type { VelaHost } from "@vela/services/node";
  */
 
 let host: VelaHost | null = null;
+let closing = false;
 
 process.parentPort.on("message", (event) => {
   const message = event.data as { type?: string } | undefined;
+  if (closing) return;
+  if (message?.type === "shutdown") {
+    closing = true;
+    void stopHost();
+    return;
+  }
   if (message?.type !== "attach-port") return;
 
   const [port] = event.ports;
@@ -75,7 +82,12 @@ process.on("unhandledRejection", (reason) => {
   process.exit(1);
 });
 
-// 退出前释放数据库与 PTY，避免 WAL 文件残留与孤儿 shell 进程。
-process.on("exit", () => {
-  host?.dispose();
-});
+async function stopHost(): Promise<void> {
+  try {
+    await host?.dispose();
+    process.exit(0);
+  } catch (error) {
+    console.error("[vela-host] shutdown failed", error);
+    process.exit(1);
+  }
+}

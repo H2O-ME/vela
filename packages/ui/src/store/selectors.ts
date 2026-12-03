@@ -8,6 +8,12 @@ import { composerScopeKey } from "../lib/composerDrafts.js";
  * 直接订阅它会在切任务时拿到别的任务的草稿。
  */
 export function selectComposerText(state: WorkbenchState): string {
+  const editing = selectQueueEditing(state);
+  if (editing) return editing.text;
   const scope = composerScopeKey(state);
   return scope ? state.composerDrafts[scope] ?? "" : "";
+}
+
+export function selectQueueEditing(state: WorkbenchState) {
+  return state.queueEditing?.sessionId === state.activeSessionId ? state.queueEditing : null;
 }

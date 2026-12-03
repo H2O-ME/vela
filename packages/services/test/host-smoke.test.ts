@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -13,6 +13,8 @@ import { createHost } from "@vela/services/node";
 import {
   IAgentService,
   IAppService,
+  IGitService,
+  IMcpService,
   IProjectService,
   IProviderService,
   ISessionService,
@@ -33,9 +35,14 @@ import type { ConversationFrame } from "@vela/shared";
  */
 const dir = mkdtempSync(join(tmpdir(), "vela-host-"));
 const [clientTransport, hostTransport] = createLoopbackPair();
+// 保持 stdio 握手挂起，验证 MCP 的连接不阻断主窗口使用 Host，也能在退出时取消。
+writeFileSync(join(dir, "mcp.json"), JSON.stringify({
+  mcpServers: { slow: { type: "stdio", command: process.execPath, args: ["-e", "process.stdin.resume()"], timeoutMs: 15_000 } },
+}));
 
 const host = await createHost(hostTransport, {
   userDataDir: dir,
+  homeDirectory: join(dir, "home"),
   version: "0.0.0-test",
   platform: "test",
 });
@@ -78,13 +85,28 @@ try {
   const info = await appService.info();
   assert.equal(info.version, "0.0.0-test");
   assert.equal(info.platform, "test");
+  const mcp = ProxyChannel.toService<IMcpService>(channels.getChannel(IMcpService.channelName));
+  assert.equal((await mcp.list()).servers[0]?.status.kind, "connecting");
 
   // 3. 创建项目
+  mkdirSync(join(dir, "demo-project"));
   const project = await projectService.add({
     rootPath: join(dir, "demo-project"),
   });
   assert.equal(project.rootPath, join(dir, "demo-project"));
   assert.equal((await projectService.list()).length, 1);
+  const git = ProxyChannel.toService<IGitService>(channels.getChannel(IGitService.channelName));
+  const savedPath = process.env.PATH;
+  try {
+    process.env.PATH = project.rootPath;
+    await assert.rejects(git.status({ rootPath: project.rootPath }), /未找到 Git/);
+    if (process.platform === "win32") {
+      await assert.rejects(terminalService.create({ rootPath: project.rootPath, cols: 80, rows: 24 }), /powershell\.exe|终端启动失败/i);
+    }
+  } finally {
+    if (savedPath === undefined) delete process.env.PATH;
+    else process.env.PATH = savedPath;
+  }
 
   // 4. 参数校验：缺少必填字段必须在边界被拒。
   //    这里绕过类型断言发送空对象，模拟被注入脚本发出的坏请求。
@@ -141,15 +163,42 @@ try {
   assert.equal(frames.length, countAfterDispose, "no frames after unsubscribe");
 
   // 9. 终端生命周期
-  const terminal = await terminalService.create({
+  await assert.rejects(
+    terminalService.create({ rootPath: join(dir, "missing"), cols: 80, rows: 24 }),
+    /工作目录/,
+  );
+  const [tabTransport, tabHostTransport] = createLoopbackPair();
+  host.attachTransport(tabHostTransport);
+  const tabPeer = new RpcPeer(tabTransport);
+  const tabChannels = new ChannelClient(tabPeer);
+  cleanups.push(tabChannels, tabPeer);
+  const tabTerminal = ProxyChannel.toService<ITerminalService>(tabChannels.getChannel(ITerminalService.channelName));
+  const terminal = await tabTerminal.create({
     rootPath: project.rootPath,
     cols: 80,
     rows: 24,
   });
   assert.ok(terminal.terminalId.startsWith("term_"));
-  await terminalService.dispose({ terminalId: terminal.terminalId });
-  // 幂等：重复释放不应抛错
-  await terminalService.dispose({ terminalId: terminal.terminalId });
+  let terminalOutput = "";
+  cleanups.push(tabTerminal.onDynamicTerminalData({ terminalId: terminal.terminalId })(
+    ({ data }) => { terminalOutput += data; },
+  ));
+  const command = process.platform === "win32"
+    ? "Write-Output ('VELA_' + 'PTY_OK=' + $PID)\r" : "printf 'VELA_%s=%s\\n' PTY_OK $$\n";
+  await tabTerminal.write({ terminalId: terminal.terminalId, data: command });
+  const marker = /VELA_PTY_OK=(\d+)/;
+  await waitFor(() => marker.test(terminalOutput), 8_000);
+  const shellPid = Number(marker.exec(terminalOutput)![1]);
+  // 模拟 renderer 直接掉线，无法再显式调用终端 dispose。Host 仍服务第一个窗口。
+  tabPeer.dispose();
+  await waitFor(() => {
+    try {
+      process.kill(shellPid, 0);
+      return false;
+    } catch (error) {
+      return (error as NodeJS.ErrnoException).code === "ESRCH";
+    }
+  }, 8_000);
 
   // 10. 变更类方法的返回值必须能通过结果 schema。
   //
@@ -224,7 +273,7 @@ try {
   for (const cleanup of cleanups) cleanup.dispose();
   channels.dispose();
   peer.dispose();
-  host.dispose();
+  await host.dispose();
   rmSync(dir, { recursive: true, force: true });
 }
 

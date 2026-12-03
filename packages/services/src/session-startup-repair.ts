@@ -29,8 +29,10 @@ export function resetInterruptedStatuses(
   }>(
     sqlite,
     `SELECT session_id, row_id, payload FROM rows
-     WHERE (kind = 'turnHeader' AND json_extract(payload, '$.state') = 'running')
-        OR (kind = 'toolCall' AND json_extract(payload, '$.status') IN ('inputStreaming','pendingApproval','running'))`,
+     WHERE CASE WHEN json_valid(payload) THEN
+          (kind = 'turnHeader' AND json_extract(payload, '$.state') = 'running')
+       OR (kind = 'toolCall' AND json_extract(payload, '$.status') IN ('inputStreaming','pendingApproval','running'))
+     ELSE 0 END`,
   );
   const interruptedSessions = readRows<{ id: string }>(
     sqlite,

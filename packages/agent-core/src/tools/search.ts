@@ -1,7 +1,8 @@
-import { readFile, stat } from "node:fs/promises";
-import { normalize } from "node:path";
+import { readdir, stat } from "node:fs/promises";
+import { MAX_TEXT_BYTES, readTextLines } from "./text-lines.js";
+import { join, resolve } from "node:path";
 import type { AgentTool } from "../tool.js";
-import { resolveInsideWorkspace, toDisplayPath } from "./path.js";
+import { resolveReadablePath, resolveSearchChild, toDisplayPath } from "./path.js";
 import {
   describeError,
   errorResult,
@@ -27,6 +28,7 @@ const MAX_GREP_FILES = 2_000;
 
 export const listFilesTool: AgentTool = {
   name: "Glob",
+  requiresReadPath: true,
   description:
     "Find files in the workspace by glob pattern, such as src/**/*.ts.",
   sideEffect: "read",
@@ -55,9 +57,11 @@ export const listFilesTool: AgentTool = {
       typeof input.path === "string" && input.path.trim().length > 0
         ? input.path
         : ".";
+    const { path, workspace } = await resolveReadablePath(context, baseDir, "directory");
     const matches = await globWorkspace({
-      rootPath: context.rootPath,
-      baseDir,
+      rootPath: workspace,
+      baseDir: path,
+      signal: context.signal,
       pattern,
       limit: MAX_GLOB_RESULTS,
     });
@@ -67,6 +71,7 @@ export const listFilesTool: AgentTool = {
 
 export const searchFilesTool: AgentTool = {
   name: "Grep",
+  requiresReadPath: true,
   description:
     "Search file contents in the workspace using a regular expression. Defaults to listing matching files.",
   sideEffect: "read",
@@ -136,44 +141,55 @@ export const searchFilesTool: AgentTool = {
         ? input.glob
         : undefined;
 
-    const absoluteBase = resolveInsideWorkspace({
-      rootPath: context.rootPath,
-      inputPath: baseDir,
-    });
+    const { path: absoluteBase, workspace, scope } = await resolveReadablePath(context, baseDir, "either");
     const baseStats = await stat(absoluteBase).catch(() => null);
     if (baseStats === null) {
       return errorResult("Path does not exist: " + baseDir);
     }
+    if (!baseStats.isDirectory() && !baseStats.isFile()) return errorResult("Grep requires a file or directory.");
 
-    const files = await collectSearchFiles({
-      rootPath: context.rootPath,
-      absoluteBase,
-      globPattern: globFilter,
-    });
+    if (scope && baseStats.isDirectory() !== (scope.kind === "directory")) {
+      return errorResult("Search target changed during approval");
+    }
+    const files = baseStats.isDirectory()
+      ? await globWorkspace({
+          rootPath: workspace,
+          baseDir: absoluteBase,
+          pattern: globFilter ?? "**/*",
+          limit: MAX_GREP_FILES,
+          signal: context.signal,
+        })
+      : [toDisplayPath(workspace, absoluteBase)];
 
     const entries: string[] = [];
+    let outputBytes = 0;
     for (const relative of files) {
       if (headLimit !== 0 && entries.length >= headLimit) break;
-      const absolute = resolveInsideWorkspace({
-        rootPath: context.rootPath,
-        inputPath: relative,
-      });
-      const content = await readFile(absolute, "utf8").catch(() => null);
-      if (content === null) continue;
-
-      const lines = content.split("\n");
+      context.signal.throwIfAborted();
+      const absolute = await resolveSearchChild(absoluteBase, resolve(workspace, relative));
+      if (absolute === null) continue;
       let matchCount = 0;
-      for (let index = 0; index < lines.length; index += 1) {
-        if (headLimit !== 0 && entries.length >= headLimit) break;
-        const line = lines[index] ?? "";
-        if (!regex.test(line)) continue;
-        matchCount += 1;
-        if (mode !== "content") continue;
-
-        const prefix = showLineNumbers
-          ? relative + ":" + String(index + 1) + ":"
-          : relative + ":";
-        entries.push(prefix + " " + line.trim());
+      let lineNumber = 0;
+      try {
+        for await (const line of readTextLines(absolute, context.signal)) {
+          lineNumber++;
+          if (!regex.test(line)) continue;
+          matchCount++;
+          if (mode === "files_with_matches") break;
+          if (mode === "count") continue;
+          const prefix = showLineNumbers ? relative + ":" + lineNumber + ":" : relative + ":";
+          const entry = prefix + " " + line.trim();
+          outputBytes += Buffer.byteLength(entry) + 1;
+          if (outputBytes > MAX_TEXT_BYTES) {
+            return { text: [...entries, "[Output truncated. Narrow the search or read the matching file by line.]"].join("\n") };
+          }
+          entries.push(entry);
+          if (headLimit !== 0 && entries.length >= headLimit) break;
+        }
+      } catch (error) {
+        context.signal.throwIfAborted();
+        if (baseStats.isFile()) return errorResult(describeError(error));
+        continue;
       }
 
       if (mode === "files_with_matches" && matchCount > 0)
@@ -206,31 +222,6 @@ function readHeadLimit(value: unknown): number {
 }
 
 /**
- * 收集搜索目标文件。
- *
- * `absoluteBase` 可以是目录或单个文件；`globPattern` 在相对 base 的路径上匹配。
- * 文件数上限独立于结果上限：没有任何上限的目录遍历会在 node_modules 这类
- * 大目录上把一次 Grep 变成几十万次 stat。
- */
-async function collectSearchFiles(input: {
-  rootPath: string;
-  absoluteBase: string;
-  globPattern: string | undefined;
-}): Promise<string[]> {
-  const stats = await stat(input.absoluteBase).catch(() => null);
-  if (stats === null) return [];
-  if (stats.isFile())
-    return [toDisplayPath(input.rootPath, input.absoluteBase)];
-
-  return globWorkspace({
-    rootPath: input.rootPath,
-    baseDir: input.absoluteBase,
-    pattern: input.globPattern ?? "**/*",
-    limit: MAX_GREP_FILES,
-  });
-}
-
-/**
  * 极简 glob：把模式编译成正则后在目录树中匹配。
  *
  * 不引第三方 glob 库的原因：内置工具需要可预测的行为与零额外依赖，
@@ -242,18 +233,18 @@ async function globWorkspace(input: {
   baseDir: string;
   pattern: string;
   limit: number;
+  signal: AbortSignal;
 }): Promise<string[]> {
-  const { readdir } = await import("node:fs/promises");
   const matcher = compileGlob(input.pattern);
-  const absoluteBase = resolveInsideWorkspace({
-    rootPath: input.rootPath,
-    inputPath: input.baseDir,
-  });
+  const absoluteBase = input.baseDir;
   const results: string[] = [];
 
   async function walk(absoluteDir: string): Promise<void> {
+    input.signal.throwIfAborted();
     if (results.length >= input.limit) return;
-    const entries = await readdir(absoluteDir, { withFileTypes: true }).catch(
+    const canonicalDir = await resolveSearchChild(absoluteBase, absoluteDir);
+    if (canonicalDir === null) return;
+    const entries = await readdir(canonicalDir, { withFileTypes: true }).catch(
       () => null,
     );
     if (entries === null) return;
@@ -262,11 +253,13 @@ async function globWorkspace(input: {
       if (results.length >= input.limit) return;
       if (entry.name === "node_modules" || entry.name === ".git") continue;
 
-      const absolutePath = normalize(absoluteDir + "/" + entry.name);
+      if (entry.isSymbolicLink()) continue;
+      const absolutePath = join(canonicalDir, entry.name);
       if (entry.isDirectory()) {
         await walk(absolutePath);
         continue;
       }
+      if (!entry.isFile()) continue;
 
       const relativeToBase = toDisplayPath(
         absoluteBase,

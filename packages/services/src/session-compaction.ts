@@ -152,30 +152,6 @@ export function extractCompactSummary(text: string): string | null {
   return body.length > 0 ? body : null;
 }
 
-/**
- * 保留最近一轮（最后一条 user 及其后的 assistant/tool 消息），其余交给摘要。
- * ZCode auto 模式同样只保留最近 1 个 assistant-started round。
- */
-export function splitHistoryForCompact(messages: readonly ChatMessage[]): {
-  summarized: ChatMessage[];
-  preserved: ChatMessage[];
-} {
-  let lastUserIndex = -1;
-  for (let index = messages.length - 1; index >= 0; index -= 1) {
-    if (messages[index]?.role === "user") {
-      lastUserIndex = index;
-      break;
-    }
-  }
-  if (lastUserIndex <= 0) {
-    return { summarized: [...messages], preserved: [] };
-  }
-  return {
-    summarized: messages.slice(0, lastUserIndex),
-    preserved: messages.slice(lastUserIndex),
-  };
-}
-
 export function buildCompactSummaryMessage(summary: string): ChatMessage {
   return {
     role: "user",

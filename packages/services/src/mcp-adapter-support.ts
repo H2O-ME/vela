@@ -20,13 +20,12 @@ export function withTimeout<T>(
   message: string,
   signal?: AbortSignal,
 ): Promise<T> {
-  if (signal?.aborted) return Promise.reject(new Error(message));
-
   return new Promise<T>((resolve, reject) => {
     let settled = false;
     const timer = setTimeout(() => {
       if (settled) return;
       settled = true;
+      cleanup();
       const error = new Error(message);
       error.name = "McpTimeoutError";
       reject(error);
@@ -60,6 +59,7 @@ export function withTimeout<T>(
         reject(error instanceof Error ? error : new Error(String(error)));
       },
     );
+    if (signal?.aborted) onAbort();
   });
 }
 
@@ -76,7 +76,7 @@ export function sameConfig(left: McpServerConfig, right: McpServerConfig): boole
  */
 export function isNotConnectedError(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error);
-  return /not connected/i.test(message);
+  return message === "Not connected";
 }
 
 export function isTimeoutError(error: unknown): boolean {

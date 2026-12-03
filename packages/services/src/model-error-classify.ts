@@ -1,4 +1,3 @@
-import type { DatabaseSync } from "node:sqlite";
 import { OutputTokenLimitError } from "@vela/agent-core";
 
 /**
@@ -23,7 +22,7 @@ export interface ClassifiedModelError {
 }
 
 /** 沿 cause 链向下找（ZCode 同样最多 6 层，防止环）。 */
-function collectMessages(error: unknown, depth = 0): string[] {
+function collectMessages(error: unknown): string[] {
   const messages: string[] = [];
   let current: unknown = error;
   for (
@@ -76,7 +75,7 @@ function matchesAny(
   return markers.some((marker) => haystack.includes(marker));
 }
 
-export function classifyModelError(error: unknown): ClassifiedModelError {
+export function classifyModelError(error: unknown, apiKey?: string | null): ClassifiedModelError {
   // 3 次续写仍被输出上限截断的确定终态（ZCode OUTPUT_TOKEN_LIMIT_ERROR_MESSAGE）；
   // 新一轮对话是正常的重试路径，因此 recoverable=true。
   if (error instanceof OutputTokenLimitError) {
@@ -87,13 +86,10 @@ export function classifyModelError(error: unknown): ClassifiedModelError {
     };
   }
 
-  const messages = collectMessages(error);
-  const raw =
-    error instanceof Error
-      ? error.message
-      : typeof error === "string"
-        ? error
-        : "Unknown provider error";
+  const messages = collectMessages(error).map((message) =>
+    apiKey ? message.replaceAll(apiKey, "[redacted]") : message,
+  );
+  const raw = messages[0] ?? "Unknown provider error";
   // cause 链的剩余层进 detail：banner 只显示首行摘要，详情对话框展示完整链路。
   const detail = messages.length > 1 ? messages.slice(1).join("\n") : undefined;
 

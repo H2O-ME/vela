@@ -1,5 +1,6 @@
-import { mkdir, readFile, unlink, writeFile } from "node:fs/promises";
-import { dirname, resolve, sep } from "node:path";
+import { readFile, unlink, writeFile } from "node:fs/promises";
+import { isAbsolute } from "node:path";
+import { resolveWritablePath } from "@vela/agent-core";
 import type {
   TurnFileCheckpoint,
   TurnFileChangeItem,
@@ -20,28 +21,26 @@ export interface StoredTurnFileCheckpoint extends TurnFileCheckpoint {
 }
 
 /** checkpoint 里的相对路径必须仍然落在项目根内；越界条目一律视为不安全。 */
-function resolveCheckpointPath(
+async function resolveCheckpointPath(
   rootPath: string,
   relativePath: string,
-): string | null {
+): Promise<string | null> {
   if (
     relativePath.length === 0 ||
-    relativePath.startsWith("/") ||
+    isAbsolute(relativePath) ||
     relativePath.includes("\0")
   ) {
     return null;
   }
-  const root = resolve(rootPath);
-  const absolute = resolve(root, relativePath);
-  if (absolute !== root && !absolute.startsWith(root + sep)) return null;
-  return absolute;
+  return resolveWritablePath(rootPath, relativePath).catch(() => null);
 }
 
 async function readCurrent(absolute: string): Promise<string | null> {
   try {
     return await readFile(absolute, "utf8");
-  } catch {
-    return null;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw error;
   }
 }
 
@@ -54,7 +53,7 @@ export async function previewTurnFileRewind(
 
   for (const entry of entries) {
     if (entry.revertedAt !== null) continue;
-    const absolute = resolveCheckpointPath(rootPath, entry.relativePath);
+    const absolute = await resolveCheckpointPath(rootPath, entry.relativePath);
     if (absolute === null) {
       unsafe.push({
         relativePath: entry.relativePath,
@@ -87,22 +86,29 @@ export async function previewTurnFileRewind(
 }
 
 interface RewindJournalEntry {
-  absolute: string;
-  /** 应用前磁盘内容；null = 文件不存在（撤销时新建了它）。 */
-  previous: string | null;
+  relativePath: string;
+  previous: string;
+  reverted: string | null;
 }
 
 async function restoreJournal(
+  rootPath: string,
   journal: readonly RewindJournalEntry[],
-): Promise<void> {
+): Promise<string[]> {
+  const incomplete: string[] = [];
   for (const entry of [...journal].reverse()) {
     try {
-      if (entry.previous === null) await unlink(entry.absolute);
-      else await writeFile(entry.absolute, entry.previous, "utf8");
+      const absolute = await resolveWritablePath(rootPath, entry.relativePath);
+      if ((await readCurrent(absolute)) !== entry.reverted) {
+        incomplete.push(entry.relativePath);
+        continue;
+      }
+      await writeFile(absolute, entry.previous, { encoding: "utf8", flag: entry.reverted === null ? "wx" : "w" });
     } catch {
-      // 补偿失败只能放弃；原始错误更重要，不能让二次异常覆盖它。
+      incomplete.push(entry.relativePath);
     }
   }
+  return incomplete;
 }
 
 /**
@@ -123,20 +129,26 @@ export async function applyTurnFileRewind(
 
   try {
     for (const entry of ordered) {
-      const absolute = resolveCheckpointPath(rootPath, entry.relativePath);
+      const absolute = await resolveCheckpointPath(rootPath, entry.relativePath);
       if (absolute === null)
         throw new Error("file-rewind.path-outside-workspace");
-      journal.push({ absolute, previous: await readCurrent(absolute) });
+      const previous = await readCurrent(absolute);
+      if (previous === null || previous !== entry.afterContent) {
+        throw new Error("文件已在撤销期间发生变化：" + entry.relativePath);
+      }
       if (entry.beforeContent === null) {
-        await unlink(absolute).catch(() => undefined);
+        await unlink(absolute);
       } else {
-        await mkdir(dirname(absolute), { recursive: true });
         await writeFile(absolute, entry.beforeContent, "utf8");
       }
+      journal.push({ relativePath: entry.relativePath, previous, reverted: entry.beforeContent });
     }
     return { ...preview, applied: true };
   } catch (error) {
-    await restoreJournal(journal);
+    const incomplete = await restoreJournal(rootPath, journal);
+    if (incomplete.length > 0) {
+      throw new Error("撤销中断，请检查这些文件的当前内容：" + incomplete.join("、"), { cause: error });
+    }
     throw error;
   }
 }

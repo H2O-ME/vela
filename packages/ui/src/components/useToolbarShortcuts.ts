@@ -66,7 +66,7 @@ export function useToolbarShortcuts(enabled: boolean): {
 
       // thought：按目录声明顺序循环，写入当前选模的完整对象。
       const selection: ModelSelection | null =
-        session?.model ?? draftModel ?? pickDefaultModel(providers);
+        session ? session.model : pickDefaultModel(providers, draftModel);
       if (!selection) return;
       const option = resolveModelThoughtOption({
         providers,

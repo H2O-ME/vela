@@ -8,6 +8,8 @@ import {
   agentSummarySchema,
   agentUpdateParamsSchema,
   chatAttachmentRefSchema,
+  cloudModelSetupInputSchema,
+  cloudModelSetupResultSchema,
   displayConversationRowSchema,
   mcpServerConfigSchema,
   modelSelectionSchema,
@@ -120,7 +122,7 @@ export interface VelaHost {
     peer: RpcPeer;
     channelServer: ChannelServer;
   };
-  dispose(): void;
+  dispose(): Promise<void>;
 }
 
 /** 变更类方法的统一返回值（频道边界对结果也做校验）。 */
@@ -155,7 +157,8 @@ export async function createHost(
   // 复用（renderer reload 时旧连接关闭、新连接 attach，运行中的会话不丢）。
   const rpcAttachments: Array<{ peer: RpcPeer; channelServer: ChannelServer }> =
     [];
-  const attachTransport = (nextTransport: Transport) => {
+  const connectionTerminals = new Set<TerminalService>();
+  const attachTransport = (nextTransport: Transport, connectionTerminal = new TerminalService()) => {
     const peer = new RpcPeer(nextTransport, {
       onError: (error, context) => {
         // Host 侧错误只出现在主进程日志里；不把堆栈经 RPC 回传 renderer，
@@ -167,13 +170,17 @@ export async function createHost(
       },
     });
     const channelServer = new ChannelServer(peer, "local");
-    collection.exposeOnChannelServer(channelServer);
+    connectionTerminals.add(connectionTerminal);
+    collection.exposeOnChannelServer(channelServer, new Map([
+      [ITerminalService.channelName, new TerminalServiceImpl(connectionTerminal)],
+    ]));
     // RPC Initialize 握手（ZCode ResponseType.Initialize）：注册全部频道后才发
     // `rpc.ready`，客户端的 call/listen 在此之前排队，启动竞态就此消灭。
     channelServer.ready();
     const attachment = { peer, channelServer };
     rpcAttachments.push(attachment);
     peer.onDidClose(() => {
+      void connectionTerminal.disposeAll().finally(() => connectionTerminals.delete(connectionTerminal));
       const index = rpcAttachments.indexOf(attachment);
       if (index >= 0) rpcAttachments.splice(index, 1);
     });
@@ -181,6 +188,7 @@ export async function createHost(
   };
 
   const filesystem = new FileSystemService();
+  const fileService = new FileService(filesystem);
   const git = new GitService();
   const terminal = new TerminalService();
   // 附件文件本体与数据库分离存放：行里只留元数据，历史水合时按需读回。
@@ -202,7 +210,10 @@ export async function createHost(
       warn: (message, data) => mcpLogger.warn(message, data),
     },
   });
-  await mcp.connectConfiguredServers(mcpConfig.servers);
+  // 桌面启动不依赖外部 MCP 的握手速度，设置页可直接读取 connecting 状态。
+  const initialMcpConnection = mcp.connectConfiguredServers(mcpConfig.servers).catch((error: unknown) => {
+    mcpLogger.warn("initial MCP connection interrupted", { error: String(error) });
+  });
 
   // 技能服务与 `SkillPort` 一起构造（端口依赖服务的发现逻辑，
   // 分开构造会让设置页与 Skill 工具看到不同技能集）。
@@ -238,6 +249,7 @@ export async function createHost(
   // 目录与 profile 来源的装配细节见 `subagent/wiring.ts`。
   const subagentWiring = createSubagentWiring({
     homeDirectory: userHomeDirectory,
+    workspaceRoots: () => projectsRepo.list().map((project) => project.rootPath),
   });
   const subagentsService = subagentWiring.service;
   const subagentService = new SubagentService({
@@ -261,8 +273,8 @@ export async function createHost(
     sessions: sessionsRepo,
     projects: projectsRepo,
     createProvider: (input) => createProvider(input),
-    resolveProviderConfig: (providerId) =>
-      providersRepo.resolveConfig(providerId),
+    resolveProviderConfig: (providerId, modelId) =>
+      providersRepo.resolveConfig(providerId, modelId),
     resolveContextWindow: (model) =>
       providersRepo.findModel(model.providerId, model.modelId)?.contextWindow ??
       null,
@@ -273,6 +285,7 @@ export async function createHost(
     mcp,
     skills: {
       port: skills.skillPort,
+      buildPromptContext: skills.service.buildPromptContext,
       announcerFactory: skillsListingAnnouncer,
     },
     subagentPort: subagentService,
@@ -356,8 +369,10 @@ export async function createHost(
         result: z.object({ stopped: z.boolean() }).strict(),
       },
       respondPermission: { params: schemas.agentPermission, result: okResult },
+      listExternalReadGrants: { params: schemas.sessionId, result: schemas.externalReadGrants },
+      revokeExternalReadGrant: { params: schemas.revokeExternalRead, result: okResult },
     })
-    .register(IMcpService, new McpServiceImpl(paths.mcpFile, mcp), {
+    .register(IMcpService, new McpServiceImpl(paths.mcpFile, mcp, initialMcpConnection), {
       list: {},
       // 显式探活：与 list 同样无参，返回探活后的快照。
       probe: {},
@@ -371,6 +386,7 @@ export async function createHost(
     })
     .register(IProviderService, new ProviderService(providersRepo), {
       list: { result: z.array(providerViewSchema) },
+      connectCloudModel: { params: cloudModelSetupInputSchema, result: cloudModelSetupResultSchema },
       upsert: { params: schemas.providerUpsert, result: providerViewSchema },
       remove: { params: schemas.providerId, result: okResult },
     })
@@ -387,7 +403,7 @@ export async function createHost(
         },
       },
     )
-    .register(IFileService, new FileService(filesystem), {
+    .register(IFileService, fileService, {
       readdir: { params: schemas.fileReaddir },
       readTextFile: { params: schemas.fileText },
       listWorkspaceFiles: { params: schemas.fileListWorkspace },
@@ -411,7 +427,7 @@ export async function createHost(
       new AppServiceImpl(options.version, options.platform, paths.userDataDir),
     );
 
-  const initial = attachTransport(transport);
+  const initial = attachTransport(transport, terminal);
   const { peer, channelServer } = initial;
 
   // 权限提示不再需要 Host 级接线：它是会话状态（`pendingInteractions`），
@@ -438,24 +454,34 @@ export async function createHost(
   // 而不是等某次调用才发现 method not found。
   assertChannelsCoverAccessor(collection, services);
 
+  let shutdown: Promise<void> | undefined;
+  async function closeServices(): Promise<void> {
+    // peer.dispose 会触发 onDidClose 并修改 rpcAttachments；按快照关闭每条连接。
+    for (const { channelServer, peer } of [...rpcAttachments]) {
+      channelServer.dispose();
+      peer.dispose();
+    }
+    fileService.dispose();
+    try {
+      const results = await Promise.allSettled([
+        subagentService.close(), runtime.dispose(), mcp.close(),
+        ...[...connectionTerminals].map((service) => service.disposeAll()),
+      ]);
+      for (const result of results) {
+        if (result.status === "rejected") throw result.reason;
+      }
+    } finally {
+      database.close();
+    }
+  }
+
   return {
     peer,
     channelServer,
     services,
     collection,
     attachTransport,
-    dispose: () => {
-      // 先收子代理（ZCode 正常关闭统一停止后台 Agent），再停 runtime 轮次。
-      void subagentService.close();
-      runtime.dispose();
-      terminal.disposeAll();
-      void mcp.close();
-      for (const attachment of rpcAttachments) {
-        attachment.channelServer.dispose();
-        attachment.peer.dispose();
-      }
-      database.close();
-    },
+    dispose: () => shutdown ??= closeServices(),
   };
 }
 

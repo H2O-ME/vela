@@ -15,13 +15,16 @@ export function createLoopbackPair(): [Transport, Transport] {
 interface BufferedEndpoint {
   handlers: Set<(m: unknown) => void>;
   pending: unknown[];
+  closeHandlers: Set<() => void>;
 }
 
 function createBufferedTransportPair(): [Transport, Transport] {
-  const a: BufferedEndpoint = { handlers: new Set(), pending: [] };
-  const b: BufferedEndpoint = { handlers: new Set(), pending: [] };
+  const a: BufferedEndpoint = { handlers: new Set(), pending: [], closeHandlers: new Set() };
+  const b: BufferedEndpoint = { handlers: new Set(), pending: [], closeHandlers: new Set() };
+  let closed = false;
 
   const deliver = (to: BufferedEndpoint, message: unknown): void => {
+    if (closed) return;
     if (to.handlers.size === 0) {
       to.pending.push(message);
       return;
@@ -39,6 +42,7 @@ function createBufferedTransportPair(): [Transport, Transport] {
 
   const makeTransport = (self: BufferedEndpoint, peer: BufferedEndpoint): Transport => ({
     send: (message) => {
+      if (closed) throw new Error("Transport closed");
       // 异步投递，模拟真实信道的"不同步"特性，避免测试掩盖时序 bug。
       queueMicrotask(() => deliver(peer, message));
     },
@@ -47,6 +51,21 @@ function createBufferedTransportPair(): [Transport, Transport] {
       // 先挂 handler 再 flush：保证缓存的 Initialize 不会在监听之前被消费。
       queueMicrotask(() => flush(self));
       return () => self.handlers.delete(handler);
+    },
+    onClose: (handler) => {
+      if (closed) handler("closed");
+      else self.closeHandlers.add(handler);
+      return () => self.closeHandlers.delete(handler);
+    },
+    close: () => {
+      if (closed) return;
+      closed = true;
+      for (const endpoint of [self, peer]) {
+        for (const handler of [...endpoint.closeHandlers]) handler();
+        endpoint.closeHandlers.clear();
+        endpoint.handlers.clear();
+        endpoint.pending.length = 0;
+      }
     },
   });
 
@@ -68,41 +87,52 @@ function createBufferedTransportPair(): [Transport, Transport] {
 export function createMessagePortTransport(port: MessagePortLike): Transport {
   const handlers = new Set<(m: unknown) => void>();
   const closeHandlers = new Set<(reason?: string) => void>();
+  let initialMessages: unknown[] | null = [];
+  let closed = false;
+  let detachPortListeners = (): void => {};
 
   const emit = (data: unknown): void => {
+    if (initialMessages) { initialMessages.push(data); return; }
     for (const handler of [...handlers]) handler(data);
   };
 
   // 端口真实关闭必须走 onClose 回调，不能伪造一条消息塞进数据流：
   // 伪消息会被 peer 当成非法请求再回一条错误包，而挂起的调用永远不会被拒绝。
   const emitClose = (reason?: string): void => {
+    if (closed) return;
+    closed = true;
+    detachPortListeners();
+    initialMessages = null;
+    handlers.clear();
     for (const handler of [...closeHandlers]) handler(reason);
+    closeHandlers.clear();
   };
 
-  const cleanup = isDomMessagePort(port)
-    ? installDomListeners(port, emit)
+  detachPortListeners = isDomMessagePort(port)
+    ? installDomListeners(port, emit, emitClose)
     : installNodeListeners(port, emit, emitClose);
+  if (closed) detachPortListeners();
 
   return {
     send: (message) => {
-      if (isDomMessagePort(port)) port.postMessage(message);
-      else port.postMessage(message);
+      if (closed) throw new Error("Transport closed");
+      port.postMessage(message);
     },
     onMessage: (handler) => {
       handlers.add(handler);
+      const queued = initialMessages;
+      initialMessages = null;
+      if (queued) for (const message of queued) handler(message);
       return () => handlers.delete(handler);
     },
     onClose: (handler) => {
-      closeHandlers.add(handler);
+      if (closed) handler("closed");
+      else closeHandlers.add(handler);
       return () => closeHandlers.delete(handler);
     },
     close: () => {
-      cleanup();
-      handlers.clear();
-      for (const handler of [...closeHandlers]) handler("closed");
-      closeHandlers.clear();
-      if (isDomMessagePort(port)) port.close();
-      else port.close?.();
+      emitClose("closed");
+      port.close?.();
     },
   };
 }
@@ -129,20 +159,23 @@ function isDomMessagePort(port: MessagePortLike): port is DomMessagePort {
   return typeof port.addEventListener === "function" && typeof port.start === "function";
 }
 
-function installDomListeners(port: DomMessagePort, emit: (data: unknown) => void): () => void {
+function installDomListeners(port: DomMessagePort, emit: (data: unknown) => void, emitClose: (reason: string) => void): () => void {
   const onMessage = (event: MessageEvent): void => emit(event.data);
+  const onClose = (): void => emitClose("closed");
   // messageerror 只说明这条消息反序列化失败；没有可用的请求 id，也就无法回错误。
   // 照 ZCode：直接丢弃，不往数据流里注入伪造帧。
   const onMessageError = (): void => undefined;
 
   port.addEventListener("message", onMessage);
   port.addEventListener("messageerror", onMessageError);
+  port.addEventListener("close", onClose);
   // 部分实现不 start() 就不会投递消息；重复调用是无害的。
   port.start();
 
   return () => {
     port.removeEventListener("message", onMessage);
     port.removeEventListener("messageerror", onMessageError);
+    port.removeEventListener("close", onClose);
   };
 }
 

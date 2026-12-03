@@ -1,5 +1,6 @@
 import { isAbsolute, normalize, resolve, sep } from "node:path";
-import { runProcess } from "./process.js";
+import { stat } from "node:fs/promises";
+import { buildBaseEnv, ProcessSpawnError, runProcess, type RunProcessResult } from "./process.js";
 
 /**
  * Git 服务。
@@ -29,15 +30,19 @@ const GIT_TIMEOUT_MS = 15_000;
 export class GitService {
   async status(rootPath: string): Promise<GitStatusResult> {
     const inside = await this.run(rootPath, ["rev-parse", "--is-inside-work-tree"]);
-    if (inside.exitCode !== 0 || inside.stdout.trim() !== "true") {
+    if (inside.exitCode !== 0 && !inside.stderr.includes("not a git repository")) {
+      throw gitError(inside);
+    }
+    if (inside.stdout.trim() !== "true") {
       return { isRepository: false, branch: null, files: [] };
     }
 
-    const branchResult = await this.run(rootPath, ["rev-parse", "--abbrev-ref", "HEAD"]);
+    const branchResult = await this.run(rootPath, ["symbolic-ref", "--quiet", "--short", "HEAD"]);
     const branch = branchResult.exitCode === 0 ? branchResult.stdout.trim() : null;
 
     // -z 用 NUL 分隔，路径含空格/引号时也不会被错误切分。
     const statusResult = await this.run(rootPath, ["status", "--porcelain=v1", "-z", "--untracked-files=all"]);
+    if (statusResult.exitCode !== 0 || statusResult.outputTruncated) throw gitError(statusResult);
     return {
       isRepository: true,
       branch: branch === "HEAD" ? null : branch,
@@ -50,8 +55,8 @@ export class GitService {
     if (path) args.push("--", path);
 
     const result = await this.run(rootPath, args);
-    if (result.exitCode !== 0) {
-      return { patch: "" };
+    if (result.exitCode !== 0 || result.outputTruncated) {
+      throw gitError(result);
     }
 
     // 未跟踪文件不出现在 git diff 里，但用户通常期望看到它们；
@@ -68,7 +73,7 @@ export class GitService {
 
   private async untrackedDiff(rootPath: string): Promise<string> {
     const listed = await this.run(rootPath, ["ls-files", "--others", "--exclude-standard", "-z"]);
-    if (listed.exitCode !== 0) return "";
+    if (listed.exitCode !== 0 || listed.outputTruncated) throw gitError(listed);
 
     const paths = listed.stdout.split("\0").filter((entry) => entry.length > 0);
     const sections: string[] = [];
@@ -85,26 +90,33 @@ export class GitService {
         "/dev/null",
         entry,
       ]);
+      if (diff.outputTruncated || (diff.exitCode !== 0 && diff.exitCode !== 1)) throw gitError(diff);
       if (diff.stdout.trim().length > 0) sections.push(diff.stdout);
     }
 
     return sections.join("\n");
   }
 
-  private run(cwd: string, args: readonly string[]) {
-    return runProcess({
-      executable: "git",
-      args,
-      cwd,
-      timeoutMs: GIT_TIMEOUT_MS,
-    }).catch(() => ({
-      stdout: "",
-      stderr: "git-unavailable",
-      exitCode: 1,
-      timedOut: false,
-      outputTruncated: false,
-    }));
+  private async run(cwd: string, args: readonly string[]) {
+    try {
+      return await runProcess({
+        executable: "git", args, cwd, timeoutMs: GIT_TIMEOUT_MS,
+        env: { ...buildBaseEnv(), LC_ALL: "C" },
+      });
+    } catch (error) {
+      if (error instanceof ProcessSpawnError && (error.cause as NodeJS.ErrnoException)?.code === "ENOENT") {
+        if (!(await stat(cwd).catch(() => null))?.isDirectory()) throw new Error("项目目录不存在或无法访问。");
+        throw new Error("未找到 Git。请安装 Git 并将其加入 PATH，然后重新启动 Vela。");
+      }
+      throw error;
+    }
   }
+}
+
+function gitError(result: RunProcessResult): Error {
+  if (result.timedOut) return new Error("Git 操作超时。");
+  if (result.outputTruncated) return new Error("Git 输出超过了可显示的大小。");
+  return new Error(result.stderr.trim() || "Git 操作失败。");
 }
 
 /**

@@ -2,6 +2,8 @@ import { z } from "zod";
 import {
   chatAttachmentRefSchema,
   permissionDecisionSchema,
+  permissionOptionIdSchema,
+  externalReadScopeSchema,
   permissionUpdateSchema,
   providerModelSchema,
   requestedDeliverySchema,
@@ -77,11 +79,14 @@ export const schemas = {
   agentStopSubagent: z
     .object({ sessionId: id, taskId: id, executionId: id })
     .strict(),
+  revokeExternalRead: z.object({ sessionId: id, scope: externalReadScopeSchema }).strict(),
+  externalReadGrants: z.array(externalReadScopeSchema),
   agentPermission: z
     .object({
       sessionId: id,
       interactionId: id,
       decision: permissionDecisionSchema,
+      optionId: permissionOptionIdSchema.optional(),
       sessionPermissionUpdates: z.array(permissionUpdateSchema).optional(),
     })
     .strict(),

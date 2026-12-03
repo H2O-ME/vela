@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -29,6 +29,7 @@ function context(rootPath: string): ToolContext {
   return {
     rootPath,
     sessionId: "ses_tools",
+    toolCallId: "call_tools",
     signal: new AbortController().signal,
     reportProgress: () => undefined,
     readFileState: new Map(),
@@ -85,6 +86,24 @@ test("Read emits a pagination hint that can be fed back as offset", async () => 
   assert.match(result.text, /\[Truncated: PARTIAL view — src[\\/]a\.ts: showing lines 1-2 of 3 total\./);
   // 下一页的 offset 必须是 3（最后一条已展示行 + 1），与 1 起语义自洽。
   assert.match(result.text, /Call Read with offset=3 limit=2 for the next page\./);
+});
+
+test("large UTF-8 files are read by page and oversized binary lines cannot authorize an edit", async () => {
+  const root = workspace("large-page");
+  const ctx = context(root);
+  const path = join(root, "large.txt");
+  writeFileSync(path, "x".repeat(65_535) + "文\n" + "payload\n".repeat(35_000));
+  const page = await tool("Read").invoke({ file_path: path, limit: 1 }, ctx);
+  assert.match(page.text, /文$/);
+  assert.match(page.text, /offset=2/);
+  const last = await tool("Read").invoke({ file_path: path, offset: 35_001, limit: 1 }, ctx);
+  assert.match(last.text, /35001\tpayload/);
+  writeFileSync(path, Buffer.from([255, 0, 10]));
+  const binary = await tool("Read").invoke({ file_path: path }, ctx);
+  assert.equal(binary.isError, true);
+  const edit = await tool("Write").invoke({ file_path: path, content: "replacement" }, ctx);
+  assert.equal(edit.isError, true);
+  assert.deepEqual(readFileSync(path), Buffer.from([255, 0, 10]));
 });
 
 // ---------------------------------------------------------------------------
@@ -190,10 +209,11 @@ test("Read authorizes Edit; an external change invalidates it", async () => {
   // 完整读取后可以编辑。
   await tool("Read").invoke({ file_path: "src/a.ts" }, ctx);
   const edited = await tool("Edit").invoke(
-    { file_path: "src/a.ts", old_string: "alpha", new_string: "ALPHA" },
+    { file_path: "src/a.ts", old_string: "alpha", new_string: "ALPHA_$$" },
     ctx,
   );
   assert.equal(edited.isError, undefined);
+  assert.ok(readFileSync(filePath, "utf8").includes("ALPHA_$$"));
 
   // 外部改动（模拟 linter/用户）会让已读状态过期。
   writeFileSync(filePath, "// changed outside\nconst alpha = 1;\nconst beta = 2;\nconst gamma = 3;");
@@ -257,36 +277,51 @@ test("Edit old_string === new_string 短路，不写文件也不记变更", asyn
 });
 
 // ---------------------------------------------------------------------------
-// 路径策略：对齐 ZCode `resolveWorkspacePath`，工作区外绝对路径不被夹取。
-//
-// 修复依据：旧版无条件 clamp 让 yolo「完全访问」档也读不到工作区外文件，
-// 模型于是把失败归因为"Read 工具限制在工作区内"。权限档位与路径解析是两套
-// 独立机制——Read 本就 needsApproval=false，不受档位控制，故这里必须放开。
+// 项目外文件由 Host 决定只读范围，直接调用工具时默认拒绝。
 // ---------------------------------------------------------------------------
 
-test("Read accepts an absolute path outside the workspace root (ZCode path-policy)", async () => {
+test("Read requires a grant for an external file; Write cannot reuse the grant", async () => {
   const root = workspace("path-outside");
   // 外部文件放在 root 的兄弟位置：相对 root 需要 `..`，旧版会抛越界错误。
   const outside = join(root, "..", "path-outside-external.txt");
   writeFileSync(outside, "external content\nline two\n");
 
-  const result = await tool("Read").invoke({ file_path: outside }, context(root));
+  const ctx = context(root);
+  await assert.rejects(tool("Read").invoke({ file_path: outside }, ctx), /outside/);
+  ctx.requestExternalRead = async (scope) => {
+    assert.deepEqual(scope, { kind: "file", path: realpathSync.native(outside) });
+  };
+  const result = await tool("Read").invoke({ file_path: outside }, ctx);
+  await assert.rejects(tool("Write").invoke({ file_path: outside, content: "changed" }, ctx), /outside/);
   assert.equal(result.isError, undefined);
   assert.match(result.text, /external content/);
 });
 
-test("Glob accepts an absolute base outside the workspace root", async () => {
+test("Glob and Grep request the external directory and do not follow an unrelated junction", async () => {
   const root = workspace("path-outside-glob");
   const outsideDir = join(root, "..", "path-outside-glob-dir");
   mkdirSync(outsideDir, { recursive: true });
   writeFileSync(join(outsideDir, "notes.md"), "# note\n");
+  const other = workspace("unrelated-directory");
+  writeFileSync(join(other, "private.md"), "private");
+  symlinkSync(other, join(outsideDir, "jump"), "junction");
+
+  const ctx = context(root);
+  ctx.requestExternalRead = async (scope) => {
+    assert.deepEqual(scope, { kind: "directory", path: realpathSync.native(outsideDir) });
+  };
 
   const result = await tool("Glob").invoke(
     { pattern: "**/*.md", path: outsideDir },
-    context(root),
+    ctx,
   );
   assert.equal(result.isError, undefined);
   assert.match(result.text, /notes\.md/);
+  assert.doesNotMatch(result.text, /private/);
+  const grep = await tool("Grep").invoke({ path: outsideDir, pattern: "private" }, ctx);
+  assert.equal(grep.text, "(no matches)");
+  symlinkSync(other, join(root, "jump"), "junction");
+  await assert.rejects(tool("Write").invoke({ file_path: "jump/new.md", content: "changed" }, ctx), /outside/);
 });
 
 // ---------------------------------------------------------------------------

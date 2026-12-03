@@ -32,6 +32,7 @@ import type {
   StreamEvent,
 } from "@vela/agent-core";
 import { MICROCOMPACT_CLEARED_TOOL_RESULT_MESSAGE } from "@vela/agent-core";
+import { createSkillsService } from "../src/skills/service.js";
 
 /**
  * SessionRuntime 端到端测试。
@@ -66,6 +67,8 @@ async function createHarness(
     subscribeFrames?: boolean;
     createProvider?: () => ModelProvider;
     microcompactPolicy?: SessionRuntimeDeps["microcompactPolicy"];
+    attachmentReader?: SessionRuntimeDeps["attachmentReader"];
+    skills?: SessionRuntimeDeps["skills"];
   } = {},
 ): Promise<Harness> {
   const unique = randomUUID();
@@ -85,6 +88,8 @@ async function createHarness(
     sessions,
     projects,
     createProvider: options.createProvider ?? (() => provider),
+    attachmentReader: options.attachmentReader,
+    skills: options.skills,
     resolveProviderConfig: () => ({
       baseUrl: null,
       apiKey: null,
@@ -135,6 +140,47 @@ function scriptedProvider(rounds: StreamEvent[][]): ModelProvider & {
     },
   };
 }
+
+test("explicit skill references reach the model and history only from enabled skills in user turns", async () => {
+  const homeDirectory = mkdtempSync(join(dir, "skills-home-"));
+  const { service, skillPort } = createSkillsService({
+    homeDirectory,
+    stateFilePath: join(homeDirectory, "skills-state.json"),
+  });
+  const provider = scriptedProvider(Array.from({ length: 4 }, () => [{ type: "finish", reason: "stop" }]));
+  const harness = await createHarness(provider, {
+    skills: { port: skillPort, buildPromptContext: service.buildPromptContext },
+  });
+  try {
+    const folder = join(harness.projectRoot, ".agents", "skills", "review");
+    mkdirSync(folder, { recursive: true });
+    const body = "SKILL_BODY_FOR_USER_REFERENCE";
+    writeFileSync(join(folder, "SKILL.md"), "---\nname: review\ndescription: review instructions\n---\n" + body);
+    const prompt = "Please run $review";
+    await harness.runtime.startTurn(harness.sessionId, prompt);
+    assert.match(String(provider.calls[0]?.messages.at(-1)?.content), /SKILL_BODY_FOR_USER_REFERENCE/);
+    assert.equal(harness.sessions.readRows(harness.sessionId).find((row) => row.kind === "userInput")?.text, prompt);
+
+    const parent = harness.sessions.findById(harness.sessionId)!;
+    const child = harness.sessions.create({
+      projectId: parent.projectId, model: parent.model, sessionKind: "subagent_child", parentSessionId: parent.id,
+    });
+    await harness.runtime.startTurn(child.id, prompt);
+    assert.equal(provider.calls[1]?.messages.at(-1)?.content, prompt);
+    await harness.runtime.startTurn(parent.id, prompt, undefined, { origin: "backgroundResult" });
+    assert.equal(provider.calls[2]?.messages.at(-1)?.content, prompt);
+
+    const listed = await service.list({ workspacePath: harness.projectRoot });
+    const skill = listed.skills.find((item) => item.name === "review")!;
+    await service.setEnabled({ workspacePath: harness.projectRoot, skillId: skill.id, enabled: false });
+    await harness.runtime.startTurn(parent.id, prompt);
+    const messages = provider.calls[3]!.messages;
+    assert.equal(messages.at(-1)?.content, prompt);
+    assert.ok(messages.slice(0, -1).some((message) => String(message.content).includes(body)));
+  } finally {
+    harness.dispose();
+  }
+});
 
 /** 订阅一次拿最新快照（订阅回调会同步投递 snapshot）。 */
 function latestSnapshot(
@@ -344,13 +390,7 @@ test("session permission rules survive turn boundary (ZCode sessionRules lifetim
       harness.sessionId,
       pending.interactionId,
       "allow",
-      [
-        {
-          type: "addRules",
-          behavior: "allow",
-          rules: [{ toolName: "Write" }],
-        },
-      ],
+      pending.payload.options.find((option) => option.optionId === "allowSession")!.permissionUpdates,
     );
     await firstTurn;
 
@@ -365,6 +405,75 @@ test("session permission rules survive turn boundary (ZCode sessionRules lifetim
       "session rule must still short-circuit approval in the next turn",
     );
     assert.equal(provider.calls.length, 4);
+  } finally {
+    harness.dispose();
+  }
+});
+
+test("external file reads require their own revocable session grant even in yolo mode", async () => {
+  const folder = join(dir, randomUUID());
+  mkdirSync(folder);
+  const outside = join(folder, "external.md");
+  const sibling = join(folder, "sibling.md");
+  writeFileSync(outside, "permission-granted-marker");
+  writeFileSync(sibling, "sibling-marker");
+  const read = (id: string, path = outside): StreamEvent[] => [
+    { type: "toolCall.start", toolName: "Read", toolCallId: id },
+    { type: "toolCall.input", toolCallId: id, input: { file_path: path } },
+    { type: "finish", reason: "toolUse" },
+  ];
+  const done: StreamEvent[] = [{ type: "text.delta", text: "done" }, { type: "finish", reason: "stop" }];
+  const provider = scriptedProvider([
+    read("read1"), done, read("read2"), done, read("read3", sibling), done,
+    read("read4"), done, read("read5", sibling), done, read("read6"), done,
+    read("read7", sibling),
+  ]);
+  const harness = await createHarness(provider);
+  const { runtime, sessionId, sessions, frames } = harness;
+  const service = new AgentService(runtime);
+  try {
+    sessions.patch(sessionId, { permissionMode: "yolo" });
+    const first = runtime.startTurn(sessionId, "read");
+    await waitFor(() => pendingFromFrames(frames).length === 1);
+    const request = pendingFromFrames(frames)[0]!;
+    assert.equal(request.payload.externalRead?.kind, "file");
+    await service.respondPermission({ sessionId, interactionId: request.interactionId, decision: "allow", optionId: "allowReadFile" });
+    await first;
+    assert.match(JSON.stringify(provider.calls[1]!.messages), /permission-granted-marker/);
+    const [fileScope] = await service.listExternalReadGrants({ sessionId });
+    assert.equal(fileScope?.kind, "file");
+    assert.deepEqual(await service.listExternalReadGrants({ sessionId: "other" }), []);
+    await runtime.startTurn(sessionId, "read again");
+    const third = runtime.startTurn(sessionId, "read sibling");
+    await waitFor(() => pendingFromFrames(frames).length === 1);
+    const next = pendingFromFrames(frames)[0]!;
+    assert.equal(next.payload.externalRead?.path.endsWith("sibling.md"), true);
+    await service.respondPermission({ sessionId, interactionId: next.interactionId, decision: "allow", optionId: "allowReadDirectory" });
+    await third;
+    const directoryScope = (await service.listExternalReadGrants({ sessionId })).find((scope) => scope.kind === "directory")!;
+    await service.revokeExternalReadGrant({ sessionId, scope: fileScope! });
+    assert.deepEqual(await service.listExternalReadGrants({ sessionId }), [directoryScope]);
+    await runtime.startTurn(sessionId, "read with the directory grant");
+    await service.revokeExternalReadGrant({ sessionId, scope: directoryScope });
+    const fifth = runtime.startTurn(sessionId, "read after revoking the directory");
+    await waitFor(() => pendingFromFrames(frames).length === 1);
+    await service.respondPermission({ sessionId, interactionId: pendingFromFrames(frames)[0]!.interactionId, decision: "deny" });
+    await fifth;
+    const denied = provider.calls[9]!.messages.find((entry) => entry.role === "tool" && entry.toolCallId === "read5");
+    assert.match(JSON.stringify(denied), /permission_denied/);
+    const sixth = runtime.startTurn(sessionId, "allow once");
+    await waitFor(() => pendingFromFrames(frames).length === 1);
+    await service.respondPermission({ sessionId, interactionId: pendingFromFrames(frames)[0]!.interactionId, decision: "allow", optionId: "allow" });
+    await sixth;
+    assert.deepEqual(await service.listExternalReadGrants({ sessionId }), []);
+    const seventh = runtime.startTurn(sessionId, "cancel request");
+    await waitFor(() => pendingFromFrames(frames).length === 1);
+    const stale = pendingFromFrames(frames)[0]!.interactionId;
+    runtime.cancel(sessionId);
+    await seventh;
+    assert.deepEqual(pendingFromFrames(frames), []);
+    await assert.rejects(async () => service.respondPermission({ sessionId, interactionId: stale, decision: "allow", optionId: "allowReadDirectory" }), /permission.not-found/);
+    assert.deepEqual(await service.listExternalReadGrants({ sessionId }), []);
   } finally {
     harness.dispose();
   }
@@ -541,6 +650,7 @@ test("send: a setup failure after the header lands settles as failed", async () 
     const snapshot = latestSnapshot(harness.runtime, harness.sessionId);
     const header = snapshot.rows.window[0] as ConversationRowOf<"turnHeader">;
     assert.equal(header.state, "failed");
+    assert.ok(snapshot.rows.window.some((row) => row.kind === "userInput" && row.text === "will fail at setup"));
     assert.equal(snapshot.control.phase, "error");
     assert.equal(snapshot.control.canStop, false);
     assert.equal(snapshot.control.lastError?.code, "fault.providerRequest");
@@ -600,6 +710,70 @@ test("queue: running submit enqueues, then auto-drains after the turn completes"
   }
 });
 
+test("queue: cold restart restores pending handoff and attachments, then resumes exactly once", async () => {
+  const root = mkdtempSync(join(dir, "queue-recovery-"));
+  const coldPath = join(root, "cold.sqlite");
+  const attachment = { id: "att_queue", name: "note.txt", mediaType: "text/plain", sizeBytes: 4, kind: "text" } as const;
+  const boot = async (path: string) => {
+    const database = await openDatabase(path);
+    const sessions = new SessionRepository(database.db, database.sqlite);
+    const projects = new ProjectRepository(database.db, database.sqlite);
+    sessions.resetInterruptedStatuses();
+    const provider = scriptedProvider(Array.from({ length: 4 }, () => [{ type: "finish", reason: "stop" }]));
+    const runtime = new SessionRuntime({
+      sessions, projects, createProvider: () => provider,
+      resolveProviderConfig: () => ({ baseUrl: null, apiKey: null, kind: "mock" }),
+      attachmentReader: { async readTextContent() { return "note"; }, async readImageBase64() { return null; } },
+    });
+    return { database, sessions, projects, runtime, provider,
+      async close() { await runtime.dispose(); database.close(); },
+    };
+  };
+  const warm = await boot(join(root, "warm.sqlite"));
+  const sessionId = warm.sessions.create({
+    projectId: warm.projects.add({ rootPath: root }).id,
+    model: { providerId: "mock", modelId: "mock-1" },
+  }).id;
+  const { queue } = warm.runtime;
+  const accepted = queue.enqueue(sessionId, "accepted");
+  const pending = queue.enqueue(sessionId, "pending");
+  const inFlight = queue.enqueue(sessionId, "handoff", [attachment]);
+  const last = queue.enqueue(sessionId, "edit me");
+  try {
+    queue.edit(sessionId, last.queueItemId, "edited");
+    queue.reorder(sessionId, last.queueItemId, pending.queueItemId);
+    queue.setAutoDrain(sessionId, false);
+    queue.sendNow(sessionId, accepted.queueItemId);
+    await waitFor(() => !warm.runtime.isRunning(sessionId));
+    queue.sendNow(sessionId, inFlight.queueItemId);
+    // Capture a durable process image between the turnHeader and its awaited userInput append.
+    const rows = latestSnapshot(warm.runtime, sessionId).rows.window;
+    assert.deepEqual(rows.flatMap(row => row.kind === "userInput" ? [row.text] : []), ["accepted"]);
+    assert.equal(warm.runtime.isRunning(sessionId), true);
+    warm.database.sqlite.prepare("VACUUM INTO ?").run(coldPath);
+  } finally {
+    await warm.close();
+  }
+  const cold = await boot(coldPath);
+  try {
+    const snapshot = latestSnapshot(cold.runtime, sessionId);
+    assert.deepEqual(snapshot.queue, {
+      items: [inFlight, { ...last, text: "edited" }, pending], autoDrain: false, pauseReason: "restarted",
+    });
+    assert.equal(cold.provider.calls.length, 0);
+    cold.runtime.queue.setAutoDrain(sessionId, true);
+    await waitFor(() => !cold.runtime.isRunning(sessionId));
+    const finished = latestSnapshot(cold.runtime, sessionId);
+    assert.deepEqual(finished.rows.window.flatMap(row => row.kind === "userInput" ? [row.text] : []),
+      ["accepted", "handoff", "edited", "pending"]);
+    assert.deepEqual(finished.queue.items, []);
+    assert.equal(cold.provider.calls.length, 3);
+    assert.match(String(cold.provider.calls[0]?.messages.at(-1)?.content), /note\.txt[^]*note[^]*handoff/);
+  } finally {
+    await cold.close();
+  }
+});
+
 test("queue: user stop pauses auto-drain and keeps the item", async () => {
   let release = (): void => {};
   const gate = new Promise<void>((resolve) => {
@@ -618,7 +792,8 @@ test("queue: user stop pauses auto-drain and keeps the item", async () => {
   try {
     const first = harness.runtime.startTurn(harness.sessionId, "one");
     await waitFor(() => harness.runtime.isRunning(harness.sessionId));
-    harness.runtime.queue.enqueue(harness.sessionId, "two");
+    const selected = harness.runtime.queue.enqueue(harness.sessionId, "two");
+    harness.runtime.queue.sendNow(harness.sessionId, selected.queueItemId);
 
     harness.runtime.cancel(harness.sessionId);
     release();
@@ -633,6 +808,7 @@ test("queue: user stop pauses auto-drain and keeps the item", async () => {
     );
     assert.equal(snapshot.queue.autoDrain, false);
     assert.equal(snapshot.queue.pauseReason, "stopped");
+    assert.deepEqual(snapshot.queue.items[0], selected);
 
     // 「继续」之后 idle 立即消费队首（ZCode setAutoDrain(true) 语义）。
     harness.runtime.queue.setAutoDrain(harness.sessionId, true);
@@ -710,7 +886,7 @@ test("queue: edit + reorder rewrite pending items (ZCode editQueueItem / reorder
   }
 });
 
-test("requestedDelivery=startNow preempts the running turn and keeps queued items", async () => {
+test("requestedDelivery=startNow and sendNow preserve every input during preemption", async () => {
   let release = (): void => {};
   const gate = new Promise<void>((resolve) => {
     release = resolve;
@@ -733,14 +909,19 @@ test("requestedDelivery=startNow preempts the running turn and keeps queued item
   const harness = await createHarness(provider);
   try {
     const first = harness.runtime.startTurn(harness.sessionId, "one");
-    await waitFor(() => harness.runtime.isRunning(harness.sessionId));
+    await waitFor(() => calls.length === 1);
     harness.runtime.submit(harness.sessionId, "two");
-
-    // startNow 抢占（ZCode requestedDelivery）：不经过队列接纳，队列原样保留。
+    const selected = harness.runtime.queue.enqueue(harness.sessionId, "selected");
+    assert.throws(() => harness.runtime.queue.reorder(harness.sessionId, selected.queueItemId, "stale-target"));
     assert.equal(
       harness.runtime.submit(harness.sessionId, "preempt", "startNow"),
       "startNow",
     );
+    harness.runtime.queue.sendNow(harness.sessionId, selected.queueItemId);
+    harness.runtime.queue.sendNow(harness.sessionId, selected.queueItemId);
+    harness.runtime.submit(harness.sessionId, "urgent", "startNow");
+    assert.deepEqual(latestSnapshot(harness.runtime, harness.sessionId).queue.items.map((item) => item.text),
+      ["preempt", "selected", "urgent", "two"]);
     release();
     await first;
 
@@ -750,7 +931,7 @@ test("requestedDelivery=startNow preempts the running turn and keeps queued item
     const userTexts = snapshot.rows.window.flatMap((row) =>
       row.kind === "userInput" ? [row.text] : [],
     );
-    assert.deepEqual(userTexts, ["one", "preempt", "two"]);
+    assert.deepEqual(userTexts, ["one", "preempt", "selected", "urgent", "two"]);
     // 被抢占的轮是 interrupted；抢占不触发队列暂停（这是抢占不是停止）。
     const headerStates = snapshot.rows.window.flatMap((row) =>
       row.kind === "turnHeader" ? [row.state] : [],
@@ -1064,12 +1245,13 @@ test("TodoWrite 写入会话清单并随快照下发，TodoRead 能读回", asyn
   }
 });
 
-test("手动压缩：跳过阈值判断，marker origin=manual", async () => {
+test("手动压缩保留最近一轮原文，文本附件在首轮和重建的请求中一致", async () => {
   const provider = scriptedProvider([
     [
       { type: "text.delta", text: "first answer" },
       { type: "finish", reason: "stop" },
     ],
+    [{ type: "text.delta", text: "second answer" }, { type: "finish", reason: "stop" }],
     [
       {
         type: "text.delta",
@@ -1077,10 +1259,22 @@ test("手动压缩：跳过阈值判断，marker origin=manual", async () => {
       },
       { type: "finish", reason: "stop" },
     ],
+    [{ type: "finish", reason: "stop" }],
   ]);
-  const harness = await createHarness(provider);
+  const harness = await createHarness(provider, {
+    attachmentReader: {
+      async readTextContent(ref) { return ref.id === "att_1" ? "attachment-sentinel" : null; },
+      async readImageBase64() { return null; },
+    },
+  });
   try {
     await harness.runtime.startTurn(harness.sessionId, "hello");
+    assert.deepEqual(await harness.runtime.compactNow(harness.sessionId), { compacted: false });
+    await harness.runtime.startTurn(harness.sessionId, "read", [{
+      id: "att_1", name: "note.txt", mediaType: "text/plain", sizeBytes: 19, kind: "text",
+    }]);
+    const original = provider.calls[1]?.messages.at(-1);
+    assert.equal(original?.content, '<attached-file name="note.txt">\nattachment-sentinel\n</attached-file>\n\nread');
     const result = await harness.runtime.compactNow(harness.sessionId);
     assert.deepEqual(result, { compacted: true });
 
@@ -1094,6 +1288,22 @@ test("手动压缩：跳过阈值判断，marker origin=manual", async () => {
     assert.equal(marker.marker.origin, "manual");
     assert.equal(marker.marker.status, "success");
     assert.equal(marker.marker.summary, "MANUAL SUMMARY");
+    await harness.runtime.startTurn(harness.sessionId, "continue");
+    const messages = provider.calls[3]?.messages;
+    assert.ok(messages);
+    assert.match(String(messages[0]?.content), /MANUAL SUMMARY/);
+    assert.deepEqual(messages.slice(1), [
+      original,
+      { role: "assistant", content: [{ type: "text", text: "second answer" }] },
+      { role: "user", content: "continue" },
+    ]);
+    await harness.runtime.startTurn(harness.sessionId, "missing", [{
+      id: "att_missing", name: "gone.txt", mediaType: "text/plain", sizeBytes: 1, kind: "text",
+    }]);
+    const failure = latestSnapshot(harness.runtime, harness.sessionId).control.lastError;
+    assert.equal(failure?.code, "fault.attachmentUnavailable");
+    assert.match(failure.message, /gone\.txt/);
+    assert.equal(provider.calls.length, 4);
   } finally {
     harness.dispose();
   }
@@ -1122,6 +1332,7 @@ test("上下文接近窗口时自动压缩，summary 进入下一轮历史", asy
       { type: "text.delta", text: "three" },
       { type: "finish", reason: "stop" },
     ],
+    [{ type: "finish", reason: "stop" }],
   ]);
   const harness = await createHarness(provider);
   try {
@@ -1145,6 +1356,12 @@ test("上下文接近窗口时自动压缩，summary 进入下一轮历史", asy
     assert.ok(mainCall);
     assert.equal(mainCall.messages[0]?.role, "user");
     assert.match(String(mainCall.messages[0]?.content), /SUMMARY BODY/);
+    await harness.runtime.startTurn(harness.sessionId, "fourth request");
+    assert.deepEqual(provider.calls[4]?.messages.slice(0, 3), [
+      mainCall.messages[0],
+      { role: "user", content: "second request" },
+      { role: "assistant", content: [{ type: "text", text: "two" }] },
+    ]);
 
     const marker = harness.sessions
       .readRows(harness.sessionId)
@@ -1159,6 +1376,40 @@ test("上下文接近窗口时自动压缩，summary 进入下一轮历史", asy
       (marker.marker.tokensAfter ?? 0) < (marker.marker.tokensBefore ?? 0),
     );
   } finally {
+    harness.dispose();
+  }
+});
+
+test("手动压缩期间收到新输入，迟到的摘要不能覆盖历史", async () => {
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const provider: ModelProvider = {
+    id: "mock", modelId: "mock",
+    async *streamChat(params) {
+      if (params.tools.length === 0) {
+        started.resolve();
+        await release.promise;
+        yield { type: "text.delta", text: "<summary>STALE</summary>" };
+      }
+      yield { type: "finish", reason: "stop" };
+    },
+  };
+  const harness = await createHarness(provider);
+  let compact: Promise<{ compacted: boolean }> | undefined;
+  try {
+    await harness.runtime.startTurn(harness.sessionId, "old");
+    await harness.runtime.startTurn(harness.sessionId, "recent");
+    compact = harness.runtime.compactNow(harness.sessionId);
+    await started.promise;
+    await assert.rejects(harness.runtime.compactNow(harness.sessionId), /session.busy/);
+    await harness.runtime.startTurn(harness.sessionId, "new input");
+    release.resolve();
+    assert.deepEqual(await compact, { compacted: false });
+    const marker = harness.sessions.readRows(harness.sessionId).find((row) => row.kind === "timelineMarker");
+    assert.equal(marker?.marker.status, "cancelled");
+  } finally {
+    release.resolve();
+    await compact;
     harness.dispose();
   }
 });

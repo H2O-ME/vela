@@ -30,6 +30,8 @@ modules:
     publicEntrypoints:
       - packages/shared/src/index.ts
       - packages/shared/src/protocol/index.ts
+      - packages/shared/src/domain/index.ts
+      - packages/shared/src/channels.ts
     layers: { contract: . }
     owner: platform
 
@@ -48,6 +50,7 @@ modules:
     requires: [shared]
     publicEntrypoints:
       - packages/db/src/index.ts
+      - packages/db/src/schema.ts
     layers: { adapters: . }
     owner: platform
 
@@ -65,7 +68,7 @@ modules:
   - id: provider
     roots: [packages/provider/src]
     managed: true
-    requires: [shared]
+    requires: [shared, agent-core]
     publicEntrypoints:
       - packages/provider/src/index.ts
     layers: { adapters: . }
@@ -81,7 +84,7 @@ modules:
       # Node 实现（含 SQLite / PTY）只能从这里进，且只允许 host 侧导入。
       - packages/services/src/node.ts
     layers:
-      contract: [descriptors.ts, accessor.ts, collection.ts]
+      contract: [descriptors.ts, accessor.ts, collection.ts, project/contract.ts, session/contract.ts, agent/contract.ts, provider/contract.ts, file/contract.ts, git/contract.ts, terminal/contract.ts, app/contract.ts, attachment/contract.ts, models-catalog/contract.ts, subagent/contract.ts, skills/contract.ts]
       app: [project, session, agent, provider, file, git, terminal, app]
       adapters: []
     owner: platform
@@ -102,8 +105,9 @@ modules:
     publicEntrypoints:
       - packages/ui/src/index.ts
       - packages/ui/src/styles.css
+      - packages/ui/src/globals.d.ts
     layers:
-      ui: [components, store, App.tsx]
+      ui: [components, store, App.tsx, lib/useAddProject.ts, lib/useWorkspaceFileSearch.ts]
       contract: [lib]
     owner: interface
 

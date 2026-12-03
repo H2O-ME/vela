@@ -1,7 +1,9 @@
-import { mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises";
-import { basename, dirname, extname, join } from "node:path";
+import { mkdir, readFile, readdir, realpath, stat, writeFile } from "node:fs/promises";
+import { basename, dirname, extname } from "node:path";
+import { isUtf8 } from "node:buffer";
+import { MAX_TEXT_BYTES, readTextLines } from "./text-lines.js";
 import type { AgentTool } from "../tool.js";
-import { resolveWorkspacePath, toDisplayPath } from "./path.js";
+import { resolveReadablePath, resolveWritablePath, toDisplayPath } from "./path.js";
 import {
   errorResult,
   optionalInteger,
@@ -32,11 +34,11 @@ import {
  * 搜索类工具（Glob/Grep）在 `search.ts`，共用同一套入参辅助。
  */
 
-const MAX_READ_BYTES = 256 * 1024;
 const DEFAULT_READ_LINES = 2_000;
 
 export const readFileTool: AgentTool = {
   name: "Read",
+  requiresReadPath: true,
   description:
     "Read a file. Returns numbered lines. Use offset/limit for large files.",
   sideEffect: "read",
@@ -68,10 +70,9 @@ export const readFileTool: AgentTool = {
   },
   async invoke(args, context) {
     const input = parseArgs(args);
-    const absolute = resolveWorkspacePath({
-      rootPath: context.rootPath,
-      inputPath: requireString(input, "file_path"),
-    });
+    const { path: absolute, workspace, external } = await resolveReadablePath(
+      context, requireString(input, "file_path"), "file",
+    );
 
     let stats;
     try {
@@ -82,6 +83,8 @@ export const readFileTool: AgentTool = {
       // 工作目录提示与相近文件名（先同 stem 再 Levenshtein ≤ 3），与 Skill
       // 工具的未知名建议共用 levenshteinDistance，避免阈值漂移。
       if (isNotFound(error)) {
+        // A grant for one external file does not include a listing of its siblings.
+        if (external) return errorResult("File does not exist.");
         return errorResult(await createMissingReadFileMessage(absolute, context.rootPath));
       }
       throw error;
@@ -89,21 +92,40 @@ export const readFileTool: AgentTool = {
     if (stats.isDirectory()) {
       return errorResult("Path is a directory, not a file");
     }
+    if (!stats.isFile()) return errorResult("Read requires a regular file.");
 
     const requestedOffset = optionalInteger(input, "offset") ?? 0;
     const limit = optionalInteger(input, "limit") ?? DEFAULT_READ_LINES;
-    if (
-      stats.size > MAX_READ_BYTES &&
-      input.offset === undefined &&
-      input.limit === undefined
-    ) {
-      // 照 ZCode：整文件过大时引导分页，而不是直接拒绝整个读取。
-      return errorResult(
-        "File content exceeds the maximum allowed size. Use offset and limit to read specific portions.",
-      );
+    if (limit < 1) return errorResult("limit must be at least 1");
+    if (stats.size > MAX_TEXT_BYTES) {
+      if (input.offset === undefined && input.limit === undefined) {
+        return errorResult("File content exceeds the maximum allowed size. Use offset and limit to read specific portions.");
+      }
+      const first = Math.max(1, requestedOffset);
+      const page: string[] = [];
+      let lineNumber = 0;
+      let used = 0;
+      for await (const line of readTextLines(absolute, context.signal)) {
+        if (++lineNumber < first) continue;
+        const size = Buffer.byteLength(line) + 1;
+        if (page.length >= limit || (page.length > 0 && used + size > MAX_TEXT_BYTES)) {
+          page.unshift(`[Truncated: Call Read with offset=${lineNumber} limit=${limit} for the next page.]`);
+          break;
+        }
+        page.push(String(lineNumber) + "\t" + line);
+        used += size;
+      }
+      setReadState(context.readFileState, createReadStateEntry({
+        path: absolute, mtimeMs: stats.mtimeMs, sizeBytes: stats.size, isPartialView: true,
+      }));
+      return { text: page.join("\n") };
     }
 
-    const raw = await readFile(absolute, "utf8");
+    const bytes = await readFile(absolute);
+    if (bytes.includes(0) || !isUtf8(bytes)) {
+      return errorResult("Read supports UTF-8 text files. This file appears to be binary or uses another encoding.");
+    }
+    const raw = bytes.toString("utf8");
     const lines = raw.split("\n");
     // ZCode 的 offset 是行号（1 起），0 与 1 都表示从头读。
     // 曾经按 0 起解释，导致截断提示里的 "offset=下一页行号" 会多读一行。
@@ -134,7 +156,7 @@ export const readFileTool: AgentTool = {
     const banner =
       lastShown < lines.length
         ? formatTruncationBanner({
-            display: toDisplayPath(context.rootPath, absolute),
+            display: toDisplayPath(workspace, absolute),
             startLine,
             lastShown,
             totalLines: lines.length,
@@ -179,18 +201,16 @@ export const writeFileTool: AgentTool = {
   },
   async invoke(args, context) {
     const input = parseArgs(args);
-    const absolute = resolveWorkspacePath({
-      rootPath: context.rootPath,
-      inputPath: requireString(input, "file_path"),
-      allowCreate: true,
-    });
+    const absolute = await resolveWritablePath(context.rootPath, requireString(input, "file_path"));
     const content = requireString(input, "content", true);
 
-    const existing = await stat(absolute).catch(() => null);
+    const existing = await stat(absolute).catch((error: unknown) => {
+      if (isNotFound(error)) return null;
+      throw error;
+    });
     // 覆盖写入要先留一份旧内容，否则这一轮无法撤销。读不出来（二进制/权限）
     // 时不伪造 checkpoint：把"未知旧内容"当成 null 会让撤销误删已有文件。
     let before: string | null = null;
-    let checkpointable = existing === null;
     if (existing !== null) {
       // 已存在的文件必须先完整读过：否则模型可能用几分钟前的认知覆盖
       // 用户或 linter 刚刚做过的修改（ZCode 同款 read-before-write 约束）。
@@ -199,18 +219,14 @@ export const writeFileTool: AgentTool = {
         sizeBytes: existing.size,
       });
       if (!freshness.ok) return errorResult(freshness.message);
-      try {
-        before = await readFile(absolute, "utf8");
-        checkpointable = true;
-      } catch {
-        checkpointable = false;
-      }
+      before = await readFile(absolute, "utf8");
     }
 
     // 新建文件允许带目录：模型经常直接写 `src/foo/bar.ts`，
     // 父目录不存在时失败会迫使其额外调用一次 shell（ZCode Write 同样自动建目录）。
     if (existing === null) await mkdir(dirname(absolute), { recursive: true });
-    await writeFile(absolute, content, "utf8");
+    context.signal.throwIfAborted();
+    await writeFile(absolute, content, { encoding: "utf8", flag: existing ? "w" : "wx" });
     const written = await stat(absolute);
     setReadState(
       context.readFileState,
@@ -222,14 +238,8 @@ export const writeFileTool: AgentTool = {
       }),
     );
 
-    const display = toDisplayPath(context.rootPath, absolute);
-    if (checkpointable) {
-      context.recordFileChange?.({
-        relativePath: display,
-        before,
-        after: content,
-      });
-    }
+    const display = toDisplayPath(await realpath(context.rootPath), absolute);
+    context.recordFileChange?.({ relativePath: display, before, after: content });
     const bytes = Buffer.byteLength(content, "utf8");
     return {
       text: JSON.stringify({
@@ -264,10 +274,7 @@ export const editFileTool: AgentTool = {
   },
   async invoke(args, context) {
     const input = parseArgs(args);
-    const absolute = resolveWorkspacePath({
-      rootPath: context.rootPath,
-      inputPath: requireString(input, "file_path"),
-    });
+    const absolute = await resolveWritablePath(context.rootPath, requireString(input, "file_path"));
     const oldString = requireString(input, "old_string", true);
     const newString = requireString(input, "new_string", true);
     const replaceAll = input.replace_all === true;
@@ -304,7 +311,8 @@ export const editFileTool: AgentTool = {
 
     const updated = replaceAll
       ? original.split(oldString).join(newString)
-      : original.replace(oldString, newString);
+      : original.replace(oldString, () => newString);
+    context.signal.throwIfAborted();
     await writeFile(absolute, updated, "utf8");
     const written = await stat(absolute);
     setReadState(
@@ -317,7 +325,7 @@ export const editFileTool: AgentTool = {
       }),
     );
 
-    const display = toDisplayPath(context.rootPath, absolute);
+    const display = toDisplayPath(await realpath(context.rootPath), absolute);
     context.recordFileChange?.({
       relativePath: display,
       before: original,

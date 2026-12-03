@@ -1,0 +1,30 @@
+# Vela
+
+Vela 是一个 Windows 桌面 Agent 工作台。打开项目文件夹，接入自己的云端模型，就可以在同一窗口对话、审批文件操作、查看修改和使用终端。
+
+## Windows 首次使用
+
+1. 在 64 位 x64 Windows 上打开 `Vela Setup 0.1.0.exe`，按安装向导选择安装位置。安装包包含桌面应用、后台服务和终端组件。
+2. 启动 Vela，点工作台上的「配置模型」。选择 OpenAI、Anthropic 或「自定义云端服务」。准备好供应商签发的 API Key 和有权访问的模型 ID。自定义服务还需填写 HTTPS 接口地址并选择 API 格式。
+3. 点「验证并使用」。Vela 会向该模型发送一条简短文本请求，供应商可能计费。连接成功后打开项目文件夹。例如，选择一份自己的笔记项目，发送「阅读这个项目的 README，用三句话介绍它」。
+4. Agent 需要读取项目外的文档时，在审批卡核对路径。可以仅允许这一次、在当前会话允许读取该文件或目录，或者拒绝。要撤销授权，在输入框的权限菜单打开「本会话的项目外只读权限」。也可以直接把某个文档作为附件发给模型。
+
+模型可从设置里重新配置。内置文件工具的只读授权只覆盖所选范围。终端和获准执行的命令使用当前 Windows 用户的权限。需要 Git 功能时，系统中应有可用的 Git。
+
+## 从源码构建
+
+需要 Node.js ≥ 22.12 和 pnpm 10.33.0。在仓库根目录运行：
+
+```powershell
+pnpm install --frozen-lockfile
+pnpm dev
+```
+
+制作 Windows x64 安装包：
+
+```powershell
+pnpm build
+pnpm --filter @vela/desktop exec electron-builder --win nsis --x64 --publish never
+```
+
+安装程序生成在 `apps/desktop/release/`。开发流程、源码入口和验收要求见[开发约定](AGENTS.md)。

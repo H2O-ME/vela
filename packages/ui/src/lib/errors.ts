@@ -15,6 +15,7 @@ const ERROR_MESSAGES: Record<string, MessageId> = {
   "session.subscribe-timeout": "vela.error.subscribeTimeout",
   "project.not-found": "vela.error.projectNotFound",
   "provider.not-found": "vela.error.providerNotFound",
+  "provider.model-unavailable": "vela.error.modelUnavailable",
   "provider.persist-failed": "vela.error.providerPersistFailed",
   "permission.not-found": "vela.error.permissionNotFound",
 };

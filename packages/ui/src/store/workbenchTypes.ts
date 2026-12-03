@@ -53,6 +53,7 @@ export interface WorkbenchState {
   projects: Project[];
   sessions: Session[];
   providers: ProviderView[];
+  providersLoaded: boolean;
   activeProjectId: string | null;
   activeSessionId: string | null;
 
@@ -70,7 +71,7 @@ export interface WorkbenchState {
   pendingInteractions: PendingInteraction[];
   /** Host 权威输入路由：运行中提交是 enqueue，空闲是 startNow。 */
   inputRouting: InputRouting;
-  /** 运行中追加的输入（Host 内存队列，不落库）。 */
+  /** 运行中追加的输入，由 Host 持久化并投影到界面。 */
   queue: QueueState;
   /** 会话任务清单（TodoWrite 整体替换）。 */
   todos: TodoItem[];
@@ -82,7 +83,7 @@ export interface WorkbenchState {
    */
   subagents: SubagentProjectionState;
   /** 正在编辑的队列项（ZCode 编辑锁的 Vela 单窗口简化）：发送 = 原地替换。 */
-  queueEditing: { queueItemId: string } | null;
+  queueEditing: { sessionId: string; queueItemId: string; text: string } | null;
   revision: number;
   /** 已收到的最大 seq，用于检测 delta 断档。 */
   seq: number;
@@ -221,6 +222,7 @@ export interface WorkbenchActions {
   respondPermission(input: {
     interactionId: string;
     decision: "allow" | "deny";
+    optionId?: import("@vela/shared").PermissionOptionId;
     /** "本会话始终允许"：裁决仍是 allow，规则由 Host 的 broker 记住。 */
     sessionPermissionUpdates?: PermissionUpdate[];
   }): Promise<void>;

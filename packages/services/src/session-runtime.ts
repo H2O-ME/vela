@@ -5,6 +5,7 @@ import type {
   InputRouting,
   PermissionDecision,
   PermissionUpdate,
+  QueueItem,
   RequestedDelivery,
   SessionControl,
   SessionErrorInfo,
@@ -50,9 +51,10 @@ import { createServiceLogger } from "./service-logger.js";
 import {
   buildSystemPrompt,
   buildUserMessageContent,
+  UnavailableAttachmentError,
   deriveTitle,
   isAbort,
-  toChatHistory,
+  hydrateChatHistory,
 } from "./session-turn-input.js";
 import { TurnProjection } from "./session-turn-projection.js";
 import { SessionSubagentProjection } from "./session-subagent-projection.js";
@@ -106,6 +108,9 @@ export class SessionRuntime {
    */
   private readonly frames: SessionFramePublisher;
   private readonly activeTurns = new Map<string, ActiveTurn>();
+  private readonly manualCompactions = new Map<string, AbortController>();
+  private readonly pendingWork = new Set<Promise<unknown>>();
+  private closing = false;
   /**
    * 挂起的权限交互与用量。interactionId 与 `pendingInteractions[].interactionId`
    * 一一对应；Map 的插入顺序即交互顺序，快照按此顺序下发。
@@ -120,7 +125,7 @@ export class SessionRuntime {
   private readonly todosBySession = new Map<string, TodoItem[]>();
   /** 统一 logger（AGENTS.md「日志」节；不再直接 console.*）。 */
   private readonly logger = createServiceLogger("vela-session");
-  /** 输入队列（Host 内存权威，不落库）；AgentService 直接调用，runtime 不再逐个转发。 */
+  /** Host 管理的持久输入队列；AgentService 直接调用。 */
   readonly queue: SessionInputQueue;
   private readonly permissionBroker: PolicyPermissionBroker;
   /** 挂起审批状态机（拆分原因见 session-permission-coordinator.ts 文件头）。 */
@@ -151,10 +156,10 @@ export class SessionRuntime {
 
   constructor(private readonly deps: SessionRuntimeDeps) {
     this.queue = new SessionInputQueue({
+      store: deps.sessions.queuedInputs,
       isRunning: (sessionId) => this.activeTurns.has(sessionId),
-      cancel: (sessionId) => this.cancel(sessionId),
-      startTurn: (sessionId, text, attachments) =>
-        this.startQueuedTurn(sessionId, text, attachments),
+      cancel: (sessionId) => this.abortCurrentTurn(sessionId),
+      startTurn: (sessionId, item) => this.startQueuedTurn(sessionId, item),
       // 队列变化立刻广播（ZCode onChange 同语义）：面板增删/重排不能等下一帧。
       onChange: (sessionId) =>
         this.frames.broadcastState(sessionId, {
@@ -175,6 +180,7 @@ export class SessionRuntime {
     });
     // 投影要经 frames 广播 state.updated，构造顺序必须在 frames 之后。
     this.subagents = new SessionSubagentProjection(this.frames);
+    this.hydrateSubagentProjection();
     // 公告钩子依赖 frames（落行），必须排在它之后构造。
     this.skillsAnnouncer = new SessionSkillsAnnouncer(
       deps.skills?.announcerFactory,
@@ -225,7 +231,7 @@ export class SessionRuntime {
   }
 
   isRunning(sessionId: string): boolean {
-    return this.activeTurns.has(sessionId);
+    return this.activeTurns.has(sessionId) || this.manualCompactions.has(sessionId);
   }
 
   /** 会话是否仍存在。订阅前校验用：已删除的会话不能假装订阅成功。 */
@@ -238,7 +244,17 @@ export class SessionRuntime {
    * 前置校验在 assertCanSend（session-send-guard.ts），startTurn 内再查一次防
    * 校验与调用之间的并发插入（TOCTOU）。方法名不用 `send`：避免与 RPC 发送入口混淆。
    */
-  async startTurn(
+  startTurn(
+    sessionId: string,
+    text: string,
+    attachments?: readonly ChatAttachmentRef[],
+    turn?: StartTurnOptions,
+  ): Promise<void> {
+    if (this.closing) return Promise.reject(new Error("session.host-closing"));
+    return this.trackWork(this.executeTurn(sessionId, text, attachments, turn));
+  }
+
+  private async executeTurn(
     sessionId: string,
     text: string,
     attachments?: readonly ChatAttachmentRef[],
@@ -246,6 +262,8 @@ export class SessionRuntime {
   ): Promise<void> {
     const prepared = assertCanSend(this.deps, this.activeTurns, sessionId);
     const { session, project, model, providerConfig } = prepared;
+    // 新输入优先。放弃旧快照上的手动压缩，防止迟到的摘要落入新一轮历史。
+    this.manualCompactions.get(sessionId)?.abort();
 
     const turnId = createId("evt");
     const abort = new AbortController();
@@ -282,16 +300,6 @@ export class SessionRuntime {
     try {
       this.deps.sessions.setPhase(sessionId, "running", null);
 
-      const provider = this.deps.createProvider({
-        providerId: model.providerId,
-        modelId: model.modelId,
-        baseUrl: providerConfig.baseUrl,
-        apiKey: providerConfig.apiKey,
-        kind: providerConfig.kind,
-        // 照 ZCode：推理档位随 ModelSelection 进入 provider 请求装配。
-        reasoningLevel: model.options?.reasoningLevel,
-      });
-
       // 先登记 running 再异步水合（附件要读盘）：否则队列续跑会出现
       // "上一轮已结束、下一轮还没开始"的空闲窗口（isRunning=false），
       // UI 与等待方都会把它当成真正空闲；ZCode 同样先进入 running 再读历史。
@@ -314,48 +322,47 @@ export class SessionRuntime {
       // 清单公告（技能 + Agent 类型）在这个间隙落库，下一轮截取历史时自然
       // 进入 provider 输入（ZCode 的 attachment 收集同位置）。
       const rowsBeforeTurn = this.deps.sessions.readRows(sessionId);
-      await this.skillsAnnouncer.afterHistoryCaptured(
-        sessionId,
-        turnId,
-        rowsBeforeTurn,
-      );
-      this.agentListingAnnouncer.afterHistoryCaptured(
-        sessionId,
-        turnId,
-        rowsBeforeTurn,
-        // ZCode 判据：工具表里有 Agent 才公告类型清单。
-        this.deps.subagentPort !== undefined &&
-          !isAuxiliarySessionKind(session.sessionKind),
-      );
+      let textWithSkillContext: string | undefined;
+      try {
+        if (!isAuxiliarySessionKind(session.sessionKind) && header.origin === "userInput") {
+          const activated = await this.deps.skills?.buildPromptContext?.({ workspacePath: project.rootPath, prompt: text });
+          if (activated?.activatedSkillNames.length) textWithSkillContext = activated.prompt;
+        }
+        await this.skillsAnnouncer.afterHistoryCaptured(sessionId, turnId, rowsBeforeTurn);
+        this.agentListingAnnouncer.afterHistoryCaptured(
+          sessionId, turnId, rowsBeforeTurn,
+          this.deps.subagentPort !== undefined && !isAuxiliarySessionKind(session.sessionKind),
+        );
+      } finally {
+        // 输入已接纳。即使公告、附件水合或压缩失败，用户仍能在历史中找到原文。
+        this.frames.appendRow(sessionId, turnId, {
+          kind: "userInput",
+          text,
+          ...(textWithSkillContext === undefined ? {} : { textWithSkillContext }),
+          ...(attachments?.length ? { attachments: [...attachments] } : {}),
+        }, turn?.queueItemId);
+      }
+      abort.signal.throwIfAborted();
+      const provider = this.deps.createProvider({
+        providerId: model.providerId,
+        modelId: model.modelId,
+        baseUrl: providerConfig.baseUrl,
+        apiKey: providerConfig.apiKey,
+        kind: providerConfig.kind,
+        reasoningLevel: model.options?.reasoningLevel,
+      });
       const reader = this.deps.attachmentReader;
-      const history = await toChatHistory(rowsBeforeTurn, reader);
-      // 自动压缩必须在写本轮 userInput 之前：marker 落在上一轮末尾。
+      const userContent = await buildUserMessageContent(textWithSkillContext ?? text, attachments, reader, "error");
+      const history = await hydrateChatHistory(rowsBeforeTurn, reader);
+      // 压缩仅使用本轮开始前截取的历史；marker 显式记录保留边界。
       const compacted = await this.compactor.compactIfNeeded({
         sessionId,
-        turnId,
         provider,
         model,
         history,
         signal: abort.signal,
       });
-      const effectiveHistory = compacted ?? history;
-      // 本轮输入同上：图片附件进视觉输入，文本附件内联进 prompt 文本。
-      const userContent = await buildUserMessageContent(
-        text,
-        attachments,
-        reader,
-      );
-
-      // 2) 用户输入行：先落库再广播，保证"看到的"与"存下的"一致。
-      //    附件只存引用元数据；文件本体已在 attachment.put 时落盘。
-      this.frames.appendRow(sessionId, turnId, {
-        kind: "userInput",
-        text,
-        ...(attachments && attachments.length > 0
-          ? { attachments: [...attachments] }
-          : {}),
-      });
-
+      const effectiveHistory = compacted ?? history.messages;
       // 3) 自动标题（照 ZCode titleSource）：只覆盖 default，生成后置 generated。
       if (session.titleSource === "default" && text.trim().length > 0) {
         const nextTitle = deriveTitle(text);
@@ -377,7 +384,8 @@ export class SessionRuntime {
         toolPolicy,
       );
 
-      await runTurn({        sessionId,
+      await runTurn({
+        sessionId,
         turnId,
         rootPath: project.rootPath,
         systemPrompt: buildSystemPrompt(
@@ -385,7 +393,7 @@ export class SessionRuntime {
           turn?.systemPromptAppend,
         ),
         history: effectiveHistory,
-        userInput: text,
+        userInput: typeof userContent === "string" ? userContent : text,
         ...(typeof userContent === "string" ? {} : { userContent }),
         provider,
         tools: toolTable
@@ -415,7 +423,8 @@ export class SessionRuntime {
       // 收尾：把流式行标记为完成，避免 UI 一直显示"正在输入"。
       projection.settle("complete");
     } catch (error) {
-      if (isAbort(error)) {
+      if (turn?.queueItemId) this.queue.restore(sessionId, turn.queueItemId);
+      if (abort.signal.aborted || isAbort(error)) {
         // 用户停止：终态是 completedInterrupted，不是"失败"。
         outcome = "completedInterrupted";
         projection.settle("interrupted");
@@ -424,13 +433,15 @@ export class SessionRuntime {
         // Provider 错误分类（ZCode `normalizeStreamError` 的宿主化）：窗口超限 /
         // 内容过滤 / 一般请求错误给不同的 code 与 recoverable，UI 才能决定
         // 是否给重试入口，而不是一律"轮失败了"。
-        const classified = classifyModelError(error);
+        const classified = error instanceof UnavailableAttachmentError
+          ? { code: "fault.attachmentUnavailable", message: error.message, recoverable: true, detail: undefined }
+          : classifyModelError(error, providerConfig.apiKey);
         lastError = {
           code: classified.code,
           message: classified.message,
           recoverable: classified.recoverable,
           at: nowMs(),
-          source: "provider",
+          source: error instanceof UnavailableAttachmentError ? "runtime" : "provider",
           ...(classified.detail ? { detail: classified.detail } : {}),
         };
         // 错误进控制面（control.lastError），不再往时间线塞一条自造的 notice 行。
@@ -641,14 +652,9 @@ export class SessionRuntime {
     requestedDelivery?: RequestedDelivery,
     attachments?: readonly ChatAttachmentRef[],
   ): InputRouting["mode"] {
-    if (requestedDelivery === "startNow") {
-      // 运行中抢占不做前置校验（会话忙对抢占无意义）；空闲路径照常校验。
-      if (!this.activeTurns.has(sessionId))
-        assertCanSend(this.deps, this.activeTurns, sessionId);
-      this.queue.preemptWith(sessionId, text, attachments);
-      return "startNow";
-    }
-    if (requestedDelivery === "queue" || this.activeTurns.has(sessionId)) {
+    if (this.closing) throw new Error("session.host-closing");
+    const running = this.activeTurns.has(sessionId);
+    if (requestedDelivery === "queue" || (running && requestedDelivery !== "startNow")) {
       // 入队不写行：队列项还不是对话内容（ZCode enqueue 同语义）。
       if (!this.hasSession(sessionId)) throw new Error("session.not-found");
       if (text.trim().length === 0 && (attachments?.length ?? 0) === 0) {
@@ -657,8 +663,9 @@ export class SessionRuntime {
       this.queue.enqueue(sessionId, text, attachments);
       return "enqueue";
     }
-    assertCanSend(this.deps, this.activeTurns, sessionId);
-    this.launchTurn(sessionId, text, attachments);
+    if (!running) assertCanSend(this.deps, this.activeTurns, sessionId);
+    // Persist the handoff before acknowledging the submission, even on the idle path.
+    this.queue.preemptWith(sessionId, text, attachments);
     return "startNow";
   }
 
@@ -686,14 +693,22 @@ export class SessionRuntime {
     );
   }
 
-  compactNow(sessionId: string): Promise<{ compacted: boolean }> {
-    if (this.activeTurns.has(sessionId)) throw new Error("session.busy");
+  async compactNow(sessionId: string): Promise<{ compacted: boolean }> {
+    if (this.closing) throw new Error("session.host-closing");
+    if (this.isRunning(sessionId)) throw new Error("session.busy");
     const prepared = assertCanSend(this.deps, this.activeTurns, sessionId);
-    return this.compactor.compactNow({
-      sessionId,
-      model: prepared.model,
-      providerConfig: prepared.providerConfig,
-    });
+    const abort = new AbortController();
+    this.manualCompactions.set(sessionId, abort);
+    try {
+      return await this.trackWork(this.compactor.compactNow({
+        sessionId,
+        model: prepared.model,
+        providerConfig: prepared.providerConfig,
+        signal: abort.signal,
+      }));
+    } finally {
+      this.manualCompactions.delete(sessionId);
+    }
   }
 
   fileChangesFor(sessionId: string, turnId: string) {
@@ -707,6 +722,12 @@ export class SessionRuntime {
     return this.fileChangeService.rewindFiles(sessionId, turnId);
   }
   cancel(sessionId: string): void {
+    this.manualCompactions.get(sessionId)?.abort();
+    this.queue.cancelPromotions(sessionId);
+    this.abortCurrentTurn(sessionId);
+  }
+
+  private abortCurrentTurn(sessionId: string): void {
     const active = this.activeTurns.get(sessionId);
     if (!active || active.stopping) {
       active?.abort.abort();
@@ -733,47 +754,27 @@ export class SessionRuntime {
    * 标题优先取 child 会话标题（= 派发时的任务描述），行里的 summaryText 是
    * 完成通知措辞（`Agent "…" finished`），不能当标题显示。
    */
-  hydrateSubagentProjection(): void {
-    const bySession = new Map<
-      string,
-      Array<{
-        childSessionId: string;
-        subagentType: string;
-        title: string;
-        status: "success" | "failed" | "cancelled";
-        startedAt?: number;
-        endedAt?: number;
-      }>
-    >();
+  private hydrateSubagentProjection(): void {
     for (const { sessionId, row } of this.deps.sessions.readSubagentRows()) {
       const childSessionId = row.childSessionId;
       if (!childSessionId) continue;
       const title =
         this.deps.sessions.findById(childSessionId)?.title?.trim() ||
         row.subagentType;
-      const entry = {
+      this.subagents.seed(sessionId, {
         childSessionId,
+        toolCallId: row.parentToolCallId,
         subagentType: row.subagentType,
         title,
-        status:
-          row.status === "success"
-            ? ("success" as const)
-            : row.status === "failed"
-              ? ("failed" as const)
-              : ("cancelled" as const),
-        ...(row.startedAt !== undefined ? { startedAt: row.startedAt } : {}),
+        summary: row.summaryText,
+        status: row.status === "running" ? "cancelled" : row.status,
+        startedAt: row.startedAt,
         endedAt:
           row.status === "running"
             ? // 崩溃遗留：没有真实结束时刻，用最后已知时刻收口，不伪造时长。
               (row.endedAt ?? row.startedAt ?? row.createdAt)
             : row.endedAt,
-      };
-      const list = bySession.get(sessionId);
-      if (list) list.push(entry);
-      else bySession.set(sessionId, [entry]);
-    }
-    for (const [sessionId, entries] of bySession) {
-      this.subagents.seed(sessionId, entries);
+      });
     }
   }
 
@@ -794,8 +795,13 @@ export class SessionRuntime {
     this.frames.forget(sessionId);
     this.subagents.forget(sessionId);
     this.permissionBroker.forgetSession(sessionId);
+    this.permissions.externalReads.forget(sessionId);
     // 被删会话的挂起后台通知一并丢弃：向不存在的会话开轮只会撞 session.not-found。
     this.backgroundNotifications.forget(sessionId);
+  }
+
+  get externalReads() {
+    return this.permissions.externalReads;
   }
 
   /** 回应用户裁决（会话校验与"始终允许"规则的处理在协调器里）。 */
@@ -805,15 +811,24 @@ export class SessionRuntime {
     this.permissions.respond(...args);
   }
 
-  dispose(): void {
-    for (const [, active] of this.activeTurns) active.abort.abort();
-    this.activeTurns.clear();
+  private trackWork<T>(operation: Promise<T>): Promise<T> {
+    this.pendingWork.add(operation);
+    return operation.finally(() => this.pendingWork.delete(operation));
+  }
+
+  async dispose(): Promise<void> {
+    this.closing = true;
+    this.queue.clear();
     this.backgroundNotifications.clear();
+    for (const abort of this.manualCompactions.values()) abort.abort();
+    for (const [, active] of this.activeTurns) active.abort.abort();
+    await Promise.allSettled(this.pendingWork);
+    this.activeTurns.clear();
+    this.permissions.externalReads.clear();
     this.frames.dispose();
     this.readFileStates.clear();
     this.todosBySession.clear();
     this.compactor.clear();
-    this.queue.clear();
     this.state.clear();
   }
 
@@ -862,12 +877,11 @@ export class SessionRuntime {
    */
   private startQueuedTurn(
     sessionId: string,
-    text: string,
-    attachments?: readonly ChatAttachmentRef[],
+    item: QueueItem,
   ): void {
-    if (this.activeTurns.has(sessionId) || !this.hasSession(sessionId)) return;
-    this.launchTurn(sessionId, text, attachments, undefined, () =>
-      this.queue.restore(sessionId, text, attachments),
+    if (!this.hasSession(sessionId)) return;
+    this.launchTurn(sessionId, item.text, item.attachments, { queueItemId: item.queueItemId }, () =>
+      this.queue.restore(sessionId, item.queueItemId),
     );
   }
 

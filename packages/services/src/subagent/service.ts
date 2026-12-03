@@ -182,6 +182,7 @@ export class SubagentService implements SubagentPort {
     const candidates = this.deps.listProfiles
       ? [...(await this.deps.listProfiles(projectRoot))]
       : undefined;
+    if (this.closed) throw new Error("subagent.service-closed");
     const profile = resolveAgentProfile(request.agentType, candidates);
 
     // ZCode createSubagentLifecycle：agentId = agent_<uuid>，
@@ -503,10 +504,12 @@ export class SubagentService implements SubagentPort {
 
   async close(): Promise<void> {
     this.closed = true;
-    // 统一停止在跑的 child（ZCode 关闭路径：正常停止后 child 有终态，
-    // finish 由各自轮次的 settle 驱动，不在此等待）。
+    this.completionListeners.clear();
+    const pending = [];
+    // 子代理轮次会写入终态，等待收尾后 Host 才能关闭数据库。
     for (const task of this.tasks.values()) {
       if (task.snapshot.status !== "running") continue;
+      pending.push(this.waitForTask(task.snapshot.taskId));
       task.stoppedBy = "model";
       if (task.snapshot.childSessionId && this.runtime) {
         this.runtime.cancel(task.snapshot.childSessionId);
@@ -514,7 +517,7 @@ export class SubagentService implements SubagentPort {
         this.finishTask(task.snapshot.taskId, "killed", { stoppedBy: "model" });
       }
     }
-    this.completionListeners.clear();
+    await Promise.all(pending);
   }
 
   private writeMetadata(

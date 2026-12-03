@@ -25,7 +25,7 @@ export function ComposerThoughtLevelControl() {
   const setDraftModel = useVelaStore((state) => state.setDraftModel);
 
   const selection: ModelSelection | null =
-    session?.model ?? draftModel ?? pickDefaultModel(providers);
+    session ? session.model : pickDefaultModel(providers, draftModel);
   if (!selection) return null;
 
   const option = resolveModelThoughtOption({

@@ -18,11 +18,14 @@ import {
   toReasoningApiKind,
 } from "./reasoningMap.js";
 import {
+  classifyModelFailure,
+  ModelFailureReason,
   resolveRetryOptions,
   type ModelRetryOptions,
   type ResolvedRetryOptions,
 } from "./retry.js";
 import { createRetryableStream } from "./stream-retry.js";
+import type { CloudModelSetupResult } from "@vela/shared";
 
 /**
  * 基于 Vercel AI SDK 的 Provider 实现。
@@ -64,6 +67,54 @@ function normalizeAnthropicBaseUrl(url: string): string {
   return trimmed.endsWith("/v1") ? trimmed : trimmed + "/v1";
 }
 
+/** Both the saved-key check and the SDK must use the same effective destination. */
+export function modelBaseUrl(kind: string, baseUrl: string | null): string {
+  return kind === "anthropic"
+    ? normalizeAnthropicBaseUrl(baseUrl ?? DEFAULT_ANTHROPIC_BASE_URL)
+    : (baseUrl ?? DEFAULT_OPENAI_BASE_URL).replace(/\/+$/, "");
+}
+
+type ProbeFailure = Extract<CloudModelSetupResult, { ok: false }>["reason"];
+
+/** One streamed request with no tools, project data or automatic retries. */
+export async function probeCloudModel(input: ProviderCreateInput): Promise<ProbeFailure | null> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 20_000);
+  let receivedResponse = false;
+  try {
+    const model = resolveLanguageModel(input, async (url, init) => {
+      const response = await fetchFromConfiguredEndpoint(url, init);
+      receivedResponse = true;
+      return response;
+    });
+    const response = streamText({
+      model,
+      prompt: "Reply with just the word OK.",
+      maxRetries: 0,
+      abortSignal: controller.signal,
+      // SDK errors may contain provider response bodies. Only a code leaves this probe.
+      onError: () => {},
+    });
+    for await (const part of response.fullStream) {
+      if (part.type === "error") throw part.error;
+      if (part.type === "text-delta" && part.text.trim()) return null;
+    }
+    return controller.signal.aborted ? "timeout" : "response";
+  } catch (error) {
+    const failure = classifyModelFailure(error, controller.signal);
+    if (controller.signal.aborted || failure.reason === ModelFailureReason.Timeout) return "timeout";
+    if (failure.statusCode === 401) return "authentication";
+    if (failure.statusCode === 403) return "permission";
+    if (failure.statusCode === 429) return "rate-limit";
+    if (failure.statusCode === 404 || failure.statusCode === 400) return "model";
+    if (failure.statusCode && failure.statusCode >= 500) return "service";
+    return receivedResponse ? "response" : "network";
+  } finally {
+    clearTimeout(timer);
+    controller.abort();
+  }
+}
+
 export function createModelProvider(input: ProviderCreateInput): ModelProvider {
   // 照 ZCode：档位在 Model 绑定期确定（编译一次），请求期按它改写 body。
   // Vela 用 fetch 中间件承载同一职责（model-option-map-fetch 等价物）。
@@ -93,11 +144,14 @@ type ReasoningFetch = (
   init?: RequestInit,
 ) => Promise<Response>;
 
+const fetchFromConfiguredEndpoint: ReasoningFetch = (url, init) =>
+  fetch(url, { ...init, redirect: "error" });
+
 function createReasoningFetch(
   level: string | undefined,
   apiKind: ReturnType<typeof toReasoningApiKind>,
-): ReasoningFetch | undefined {
-  if (!level) return undefined;
+): ReasoningFetch {
+  if (!level) return fetchFromConfiguredEndpoint;
   return async (input, init) => {
     const body = init?.body;
     // 非字符串 body（流式/二进制）fail-closed：不静默丢档位（ZCode 同语义）。
@@ -118,30 +172,28 @@ function createReasoningFetch(
       apiKind,
       level,
     );
-    return fetch(input, { ...init, body: JSON.stringify(patched) });
+    return fetchFromConfiguredEndpoint(input, { ...init, body: JSON.stringify(patched) });
   };
 }
 
 function resolveLanguageModel(
   input: ProviderCreateInput,
-  reasoningFetch: ReasoningFetch | undefined,
+  reasoningFetch: ReasoningFetch,
 ): LanguageModel {
   if (input.kind === "anthropic") {
     const anthropic = createAnthropic({
-      baseURL: normalizeAnthropicBaseUrl(
-        input.baseUrl ?? DEFAULT_ANTHROPIC_BASE_URL,
-      ),
+      baseURL: modelBaseUrl(input.kind, input.baseUrl),
       apiKey: input.apiKey ?? undefined,
-      ...(reasoningFetch ? { fetch: reasoningFetch } : {}),
+      fetch: reasoningFetch,
     });
     return anthropic(input.modelId);
   }
 
   const compatible = createOpenAICompatible({
     name: input.providerId,
-    baseURL: input.baseUrl ?? DEFAULT_OPENAI_BASE_URL,
+    baseURL: modelBaseUrl(input.kind, input.baseUrl),
     apiKey: input.apiKey ?? undefined,
-    ...(reasoningFetch ? { fetch: reasoningFetch } : {}),
+    fetch: reasoningFetch,
   });
   return compatible(input.modelId);
 }
@@ -176,6 +228,8 @@ async function* streamOnce(
     system: params.systemPrompt,
     messages: toModelMessages(params.messages) as ModelMessage[],
     tools: buildToolSet(params),
+    // fullStream routes errors to the Host, where diagnostics are redacted before storage.
+    onError: () => {},
     maxRetries: 0,
     abortSignal: params.signal,
   });

@@ -30,11 +30,7 @@ export function ConversationQueuePanel() {
       {!queue.autoDrain ? (
         <div className="mb-1 flex min-h-10 items-center gap-3 rounded-xl border border-[var(--color-border)]/70 bg-[var(--color-background)] px-3 py-2 text-ui-base text-[var(--color-foreground)]">
           <span className="min-w-0 flex-1">
-            {queue.pauseReason === "stopped"
-              ? t("chat.queue.paused.stopped")
-              : queue.pauseReason === "error"
-                ? t("chat.queue.paused.error")
-                : t("chat.queue.paused.stopped")}
+            {t(`chat.queue.paused.${queue.pauseReason ?? "manual"}`)}
           </span>
           <Button
             variant="ghost"
@@ -53,6 +49,7 @@ export function ConversationQueuePanel() {
           const previous = queue.items[index - 1];
           const next = queue.items[index + 1];
           const afterNext = queue.items[index + 2];
+          const promoting = item.state === "promoting";
           return (
             <li
               key={item.queueItemId}
@@ -79,16 +76,18 @@ export function ConversationQueuePanel() {
                 variant="secondary"
                 size="sm"
                 className="gap-1"
+                disabled={promoting}
                 onClick={() => void sendQueuedNow(item.queueItemId)}
               >
                 <ArrowUpFromLine className="size-3.5" />
-                {t("chat.queue.sendNow")}
+                {promoting ? t("chat.queue.promoting") : t("chat.queue.sendNow")}
               </Button>
               <Button
                 variant="ghost"
                 size="icon"
                 aria-label={t("chat.queue.edit")}
                 title={t("chat.queue.edit")}
+                disabled={promoting}
                 className="opacity-0 transition-opacity group-hover/queue-item:opacity-100 focus-visible:opacity-100"
                 onClick={() => startQueueEdit(item.queueItemId, item.text)}
               >
@@ -101,7 +100,7 @@ export function ConversationQueuePanel() {
                 size="icon"
                 aria-label={t("chat.queue.moveUp")}
                 title={t("chat.queue.moveUp")}
-                disabled={previous === undefined}
+                disabled={promoting || previous?.state !== "queued"}
                 className="opacity-0 transition-opacity group-hover/queue-item:opacity-100 focus-visible:opacity-100"
                 onClick={() =>
                   void reorderQueuedItem(item.queueItemId, previous?.queueItemId ?? null)
@@ -114,7 +113,7 @@ export function ConversationQueuePanel() {
                 size="icon"
                 aria-label={t("chat.queue.moveDown")}
                 title={t("chat.queue.moveDown")}
-                disabled={next === undefined}
+                disabled={promoting || next === undefined}
                 className="opacity-0 transition-opacity group-hover/queue-item:opacity-100 focus-visible:opacity-100"
                 onClick={() =>
                   void reorderQueuedItem(item.queueItemId, afterNext?.queueItemId ?? null)
@@ -127,6 +126,7 @@ export function ConversationQueuePanel() {
                 size="icon"
                 aria-label={t("chat.queue.remove")}
                 title={t("chat.queue.remove")}
+                disabled={promoting}
                 onClick={() => void removeQueuedItem(item.queueItemId)}
               >
                 <Trash2 className="size-4" />

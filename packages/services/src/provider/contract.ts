@@ -1,5 +1,5 @@
 import { ServiceChannels } from "@vela/shared";
-import type { ProviderChange, ProviderView } from "@vela/shared";
+import type { CloudModelSetupInput, CloudModelSetupResult, ProviderChange, ProviderView } from "@vela/shared";
 import type { Event } from "@vela/rpc";
 import { createServiceDescriptor } from "../descriptors.js";
 
@@ -11,6 +11,7 @@ import { createServiceDescriptor } from "../descriptors.js";
  */
 export interface IProviderService {
   list(): Promise<ProviderView[]>;
+  connectCloudModel(input: CloudModelSetupInput): Promise<CloudModelSetupResult>;
   upsert(input: {
     id?: string;
     name: string;

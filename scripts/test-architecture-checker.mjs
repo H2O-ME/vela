@@ -40,6 +40,7 @@ function runChecker(policyText) {
     );
     writeFileSync(join(fixture, "packages/beta/src/index.ts"), "export const beta = 1;\n");
     writeFileSync(join(fixture, "packages/beta/src/deep.ts"), "export const betaDeep = 2;\n");
+    writeFileSync(join(fixture, "packages/beta/src/consumer.ts"), 'import "@vela/alpha/deep";\n');
 
     writeFileSync(join(fixture, "architecture-policy.yaml"), policyText.replaceAll("__ROOT__", fixture));
 
@@ -115,6 +116,8 @@ expect(
   output.split("\n").slice(0, 6).join(" | "),
 );
 expect("reports deep-import", /deep-import/.test(output));
+expect("resolves scoped package subpaths", output.includes('import "@vela/alpha/deep"'));
+expect("retains edges from different files and relative imports", /\[cycle\]/.test(output));
 expect("reports max-file-lines", /max-file-lines/.test(output));
 
 console.log("");

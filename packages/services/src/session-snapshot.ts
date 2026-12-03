@@ -9,8 +9,8 @@ import type {
   SessionControl,
   SessionErrorInfo,
   SessionUsageState,
+  SubagentProjectionState,
   TodoItem,
-  WireConversationRow,
 } from "@vela/shared";
 import type { ReadFileStateMap } from "@vela/agent-core";
 import {
@@ -153,7 +153,7 @@ export function logEpochOf(session: Session): string {
  */
 export function buildSnapshotFrame(input: {
   session: Session;
-  rows: readonly WireConversationRow[];
+  rows: readonly ConversationRow[];
   /**
    * 全量行数。rows 只带尾部窗口时必须单独传——
    * `rows.length` 是窗口大小，不是会话总行数，错值会让客户端误判 hasMore。
@@ -171,6 +171,7 @@ export function buildSnapshotFrame(input: {
   inputRouting: InputRouting;
   queue: QueueState;
   todos: TodoItem[];
+  subagents: SubagentProjectionState;
 }): ConversationFrame {
   const window = toDisplayWindow(
     input.rows.slice(-PROTOCOL_LIMITS.snapshotTailWindowRows),
@@ -196,6 +197,7 @@ export function buildSnapshotFrame(input: {
       inputRouting: input.inputRouting,
       queue: input.queue,
       todos: input.todos,
+      subagents: input.subagents,
       rows: {
         window,
         totalCount: input.totalCount ?? input.rows.length,
@@ -213,7 +215,7 @@ export function buildSnapshotFrame(input: {
  * 它们本来就无法参与排序与 upsert。
  */
 function toDisplayWindow(
-  rows: readonly WireConversationRow[],
+  rows: readonly ConversationRow[],
 ): ConversationRow[] {
   const window: ConversationRow[] = [];
   for (const row of rows) {

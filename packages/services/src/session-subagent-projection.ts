@@ -67,6 +67,11 @@ export class SessionSubagentProjection {
     private readonly frames: Pick<SessionFramePublisher, "broadcastState">,
   ) {}
 
+  /** 冷启动时按行序恢复；首次订阅会读快照，回放无需产生实时帧。 */
+  seed(sessionId: string, entry: EndedSubagentSummary): void {
+    this.tableFor(sessionId).set(entry.childSessionId, entry);
+  }
+
   /**
    * 记录一次子代理启动（running）。
    *

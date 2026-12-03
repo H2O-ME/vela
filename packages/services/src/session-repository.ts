@@ -2,10 +2,11 @@ import type { DatabaseSync } from "node:sqlite";
 import type { VelaDb } from "@vela/db";
 import {
   createId,
-  displayConversationRowSchema,
   isAuxiliarySessionKind,
   isSessionEnded,
+  isWireConversationRow,
   nowMs,
+  subagentRowSchema,
   type ConversationRow,
   type ModelSelection,
   type Session,
@@ -21,8 +22,11 @@ import {
 } from "@vela/shared";
 import { Emitter, type Event } from "@vela/rpc";
 import { readRow, readRows, transaction } from "./sqlite-util.js";
+import { decodeStoredRow, displayRowColumns, type StoredDisplayRow } from "./stored-conversation-row.js";
+export type { SessionRowRecord } from "./stored-conversation-row.js";
 import { resetInterruptedStatuses } from "./session-startup-repair.js";
 import { TurnFileCheckpointRepository } from "./turn-file-checkpoint-repository.js";
+import { SessionQueueRepository } from "./session-queue-repository.js";
 
 /**
  * 会话仓储。`seq` 是增量协议序号（行与状态补丁共用，客户端据此判连续性），
@@ -31,26 +35,19 @@ import { TurnFileCheckpointRepository } from "./turn-file-checkpoint-repository.
  * 列名仍是 `status`（迁移只追加），值域由 0002 迁移对齐。
  */
 
-export interface SessionRowRecord {
-  sessionId: string;
-  rowId: number;
-  turnId: string;
-  kind: string;
-  payload: string;
-  createdAt: number;
-}
-
 export class SessionRepository {
   /** 会话列表变更事件；挂仓储而非服务：SessionRuntime 直接写库（标题/phase），挂服务会漏推送。 */
   private readonly changes = new Emitter<SessionChange>();
   /** 文件 checkpoint 独立仓储；会话行与它的读写节奏完全不同（见该文件头）。 */
   readonly fileCheckpoints: TurnFileCheckpointRepository;
+  readonly queuedInputs: SessionQueueRepository;
 
   constructor(
     private readonly db: VelaDb,
     private readonly sqlite: DatabaseSync,
   ) {
     this.fileCheckpoints = new TurnFileCheckpointRepository(sqlite);
+    this.queuedInputs = new SessionQueueRepository(sqlite);
   }
 
   readonly onDidChange: Event<SessionChange> = (listener) =>
@@ -362,7 +359,7 @@ export class SessionRepository {
     return (row?.max_row ?? 0) + 1;
   }
 
-  appendRow(sessionId: string, row: WireConversationRow): number {
+  appendRow(sessionId: string, row: WireConversationRow, queueItemId?: string): number {
     // allocate + insert + bump 必须原子（ZCode 写路径统一在 transaction 内）：
     // 分离执行时两个并发 append 可能拿到同一 rowId，或 bump 与读取之间被
     // 其它写插入，产生 seq 空洞 → 客户端永远 resync。
@@ -379,6 +376,10 @@ export class SessionRepository {
           JSON.stringify(row),
           row.createdAt,
         );
+      if (queueItemId !== undefined) {
+        if (row.kind !== "userInput") throw new Error("queue.handoff-requires-user-input");
+        this.queuedInputs.consume(sessionId, queueItemId);
+      }
       this.bumpSeq(sessionId);
       return this.currentSeq(sessionId);
     });
@@ -403,47 +404,49 @@ export class SessionRepository {
     });
   }
 
-  /**
-   * 读取全部行。
-   *
-   * 返回 wire 行：库里可能有旧版本写入的、已删除的行类型（turnDivider/notice），
-   * 逐行降级发生在消费端（`displayConversationRowSchema`），仓储不做类型校验——
-   * 在存储边界吞掉读不懂的行，历史会静默丢失。
-   */
+  /** Model history and tool projections consume only understood rows. */
   readRows(sessionId: string): WireConversationRow[] {
-    const rows = readRows<{ payload: string }>(
+    return this.readDisplayRows(sessionId).filter(isWireConversationRow);
+  }
+
+  readDisplayRows(sessionId: string): ConversationRow[] {
+    return readRows<StoredDisplayRow>(
       this.sqlite,
-      "SELECT payload FROM rows WHERE session_id = ? ORDER BY row_id ASC",
+      `SELECT ${displayRowColumns} FROM rows WHERE session_id = ? ORDER BY row_id ASC`,
       sessionId,
-    );
-    return rows.map((row) => JSON.parse(row.payload) as WireConversationRow);
+    ).map(decodeStoredRow);
+  }
+
+  readRowById(sessionId: string, rowId: number): ConversationRow | null {
+    const row = readRow<StoredDisplayRow>(this.sqlite,
+      `SELECT ${displayRowColumns} FROM rows WHERE session_id = ? AND row_id = ?`, sessionId, rowId);
+    return row ? decodeStoredRow(row) : null;
   }
 
   /** 只读尾部窗口（快照专用）：倒序 LIMIT 后反转，避免 JSON.parse 整段历史。
    * 快照只带 60 行，长会话每次订阅/resync 都重复全量解析没有意义。 */
-  readTailRows(sessionId: string, limit: number): WireConversationRow[] {
-    const rows = readRows<{ payload: string }>(
+  readTailRows(sessionId: string, limit: number): ConversationRow[] {
+    const rows = readRows<StoredDisplayRow>(
       this.sqlite,
-      "SELECT payload FROM rows WHERE session_id = ? ORDER BY row_id DESC LIMIT ?",
+      `SELECT ${displayRowColumns} FROM rows WHERE session_id = ? ORDER BY row_id DESC LIMIT ?`,
       sessionId,
       Math.max(1, Math.trunc(limit)),
     );
-    return rows
-      .map((row) => JSON.parse(row.payload) as WireConversationRow)
-      .reverse();
+    return rows.reverse().map(decodeStoredRow);
   }
 
   /** 跨会话读取全部子智能体行（Host 启动回填投影用）；按 (session_id, row_id) 排序。 */
   readSubagentRows(): Array<{ sessionId: string; row: SubagentRow }> {
     const rows = readRows<{ session_id: string; payload: string }>(
       this.sqlite,
-      "SELECT session_id, payload FROM rows WHERE kind = 'subagent' ORDER BY session_id, row_id",
+      "SELECT session_id, payload FROM rows WHERE kind = 'subagent' AND json_valid(payload) ORDER BY session_id, row_id",
     );
     const result: Array<{ sessionId: string; row: SubagentRow }> = [];
     for (const row of rows) {
-      const parsed = JSON.parse(row.payload) as WireConversationRow;
-      if (parsed.kind === "subagent") {
-        result.push({ sessionId: row.session_id, row: parsed });
+      // 旧行可能缺少当前投影所需字段。跳过它，避免一次历史回放阻断所有会话启动。
+      const parsed = subagentRowSchema.safeParse(JSON.parse(row.payload));
+      if (parsed.success) {
+        result.push({ sessionId: row.session_id, row: parsed.data });
       }
     }
     return result;
@@ -491,27 +494,15 @@ export class SessionRepository {
     }
     params.push(query.limit + 1);
 
-    const rows = readRows<{ payload: string }>(
+    const rows = readRows<StoredDisplayRow>(
       this.sqlite,
-      `SELECT payload FROM rows WHERE ${clauses.join(" AND ")} ORDER BY row_id DESC LIMIT ?`,
+      `SELECT ${displayRowColumns} FROM rows WHERE ${clauses.join(" AND ")} ORDER BY row_id DESC LIMIT ?`,
       ...params,
     );
     const hasMore = rows.length > query.limit;
     const page = (hasMore ? rows.slice(0, query.limit) : rows).reverse();
 
-    const parsed: ConversationRow[] = [];
-    for (const row of page) {
-      let value: unknown;
-      try {
-        value = JSON.parse(row.payload);
-      } catch {
-        // 连 JSON 都坏的行走不到 unreadable 合成（缺 rowId/turnId/createdAt），只能丢弃。
-        continue;
-      }
-      const result = displayConversationRowSchema.safeParse(value);
-      if (result.success) parsed.push(result.data);
-    }
-    return { rows: parsed, hasMore };
+    return { rows: page.map(decodeStoredRow), hasMore };
   }
 
   currentSeq(sessionId: string): number {

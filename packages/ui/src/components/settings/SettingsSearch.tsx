@@ -5,14 +5,7 @@ import { cn } from "../../lib/cn.js";
 import { usePresence } from "../../lib/usePresence.js";
 import { t } from "../../i18n/messages.js";
 
-export type SettingsSectionId =
-  | "general"
-  | "appearance"
-  | "modelProvider"
-  | "mcp"
-  | "skills"
-  | "subagents"
-  | "archives";
+import type { SettingsSectionId } from "../../lib/settingsPreferences.js";
 
 interface SearchEntry {
   id: string;

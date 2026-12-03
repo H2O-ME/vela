@@ -126,6 +126,7 @@ const coreMessages = {
   "chat.queue.enqueue": "加入队列",
   "chat.queue.title": "待发送消息（{count}）",
   "chat.queue.sendNow": "立即",
+  "chat.queue.promoting": "等待切换",
   "chat.queue.remove": "移除待发送消息",
   // 编辑 / 重排照 ZCode `ConversationQueuePanel` 的动作语义；编辑锁（多窗口）未实现，
   // 编辑态是 Vela 单窗口简化：文本进 composer，发送 = 原地替换（editQueueItem）。
@@ -140,6 +141,8 @@ const coreMessages = {
   "chat.queue.enqueue.description":
     "把当前草稿加入发送队列，等这一轮回复结束后自动继续。",
   "chat.queue.paused.stopped": "由于你中断了当前响应，队列已暂停",
+  "chat.queue.paused.manual": "队列已暂停",
+  "chat.queue.paused.restarted": "已恢复上次排队的消息，点击继续后按顺序发送",
   "chat.queue.paused.error": "由于当前响应出错，队列已暂停（内容未丢失）",
   "chat.queue.resume": "继续",
   "chat.queue.resume.description": "继续按顺序自动发送队列中的内容",
@@ -211,7 +214,8 @@ const coreMessages = {
     "当前任务还没有配置模型，请先在设置中选择模型。",
   "vela.error.subscribeTimeout": "会话加载超时，请重试。",
   "vela.error.projectNotFound": "项目不存在或已被移除。",
-  "vela.error.providerNotFound": "模型供应商不存在或已被删除，请在设置中检查。",
+  "vela.error.providerNotFound": "当前供应商已停用或移除。请在输入框的模型菜单中切换模型，或在设置中启用供应商。",
+  "vela.error.modelUnavailable": "当前模型已停用或移除。请在输入框的模型菜单中选择可用模型，再发送消息。",
   "vela.error.providerPersistFailed": "供应商配置保存失败，请重试。",
   "vela.error.permissionNotFound": "这条授权请求已失效，请等待任务继续。",
 

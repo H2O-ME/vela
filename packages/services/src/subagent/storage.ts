@@ -1,8 +1,9 @@
-import { mkdir, readdir, readFile, rename, stat, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { dirname, join } from "node:path";
 import {
   createAgentStateId,
+  modelSelectionSchema,
   parseSubagentMarkdown,
   type AgentDiagnostic,
   type AgentScope,
@@ -150,13 +151,15 @@ function normalizeOverrides(value: unknown): Record<string, ModelSelection> {
   const result: Record<string, ModelSelection> = {};
   for (const [key, candidate] of Object.entries(value)) {
     if (typeof candidate !== "object" || candidate === null) continue;
-    const record = candidate as { providerId?: unknown; modelId?: unknown };
+    const record = candidate as { providerId?: unknown; modelId?: unknown; options?: unknown };
     if (typeof record.providerId !== "string" || !record.providerId.trim()) continue;
     if (typeof record.modelId !== "string" || !record.modelId.trim()) continue;
-    result[key] = {
+    const base = {
       providerId: record.providerId.trim(),
       modelId: record.modelId.trim(),
     };
+    const selection = modelSelectionSchema.safeParse(record.options ? { ...base, options: record.options } : base);
+    result[key] = selection.success ? selection.data : base;
   }
   return result;
 }
@@ -174,8 +177,12 @@ export async function writeAgentsState(
 ): Promise<void> {
   await mkdir(dirname(stateFilePath), { recursive: true });
   const tempPath = `${stateFilePath}.${randomUUID()}.tmp`;
-  await writeFile(tempPath, `${JSON.stringify(state, null, 2)}\n`, "utf8");
-  await rename(tempPath, stateFilePath);
+  try {
+    await writeFile(tempPath, `${JSON.stringify(state, null, 2)}\n`, { encoding: "utf8", flag: "wx" });
+    await rename(tempPath, stateFilePath);
+  } finally {
+    await rm(tempPath, { force: true });
+  }
 }
 
 /** 把启停状态套到清单上：只有用户可编辑的 profile 才可能被禁用。 */export function attachAgentEnabledState(

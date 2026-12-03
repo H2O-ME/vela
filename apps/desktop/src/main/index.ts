@@ -9,6 +9,8 @@ import {
 } from "electron";
 import { isAbsolute, join, normalize } from "node:path";
 import { realpath } from "node:fs/promises";
+import { pathToFileURL } from "node:url";
+import type { HostProcessHandle } from "./host-process.js";
 import { PlatformChannels } from "@vela/shared/channels";
 import {
   confirmExecutableOpen,
@@ -37,11 +39,36 @@ import { attachWindowsWindowRepaint } from "./windows-repaint.js";
 
 let mainWindow: BrowserWindow | null = null;
 /** 当前窗口的 Host 句柄；renderer reload / macOS 重开窗口时用它重新 attach。 */
-let hostHandle: {
-  attachToWindow(window: BrowserWindow): Promise<void>;
-} | null = null;
+let hostHandle: HostProcessHandle | null = null;
+let windowAwaitingHostPort: BrowserWindow | null = null;
 
-const isDev = !app.isPackaged;
+function deliverHostPort(): void {
+  if (!hostHandle || !windowAwaitingHostPort) return;
+  const target = windowAwaitingHostPort;
+  windowAwaitingHostPort = null;
+  hostHandle.attachToWindow(target);
+}
+let startingHost: Promise<HostProcessHandle> | null = null;
+const devUrl = !app.isPackaged ? process.env.ELECTRON_RENDERER_URL : undefined;
+const rendererFile = join(app.getAppPath(), "out", "renderer", "index.html");
+const rendererEntry = new URL(devUrl || pathToFileURL(rendererFile).href);
+
+function isTrustedPage(url: string): boolean {
+  try {
+    const page = new URL(url);
+    page.hash = "";
+    page.search = "";
+    return page.href === rendererEntry.href;
+  } catch {
+    return false;
+  }
+}
+
+function trustedSender(event: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent): boolean {
+  const contents = mainWindow?.webContents;
+  return !!contents && !contents.isDestroyed() && event.sender === contents &&
+    event.senderFrame === contents.mainFrame && isTrustedPage(contents.mainFrame.url);
+}
 
 function createMainWindow(
   persisted: Awaited<ReturnType<typeof readPersistedWindowState>>,
@@ -107,55 +134,35 @@ function createMainWindow(
   });
 
   window.webContents.on("will-navigate", (event, url) => {
-    if (isAllowedNavigation(url, process.env.ELECTRON_RENDERER_URL)) return;
+    if (isTrustedPage(url)) return;
     event.preventDefault();
     // 只把 http(s) 交给系统浏览器；file: / 自定义 scheme 一律丢弃。
     if (url.startsWith("https://") || url.startsWith("http://"))
       void shell.openExternal(url);
   });
 
-  const devUrl = process.env.ELECTRON_RENDERER_URL;
-  if (isDev && devUrl) {
-    void window.loadURL(devUrl);
-  } else {
-    void window.loadFile(join(__dirname, "../renderer/index.html"));
-  }
-
-  // renderer reload / macOS 重开窗口：Host 仍在运行，重新牵一条 MessagePort。
-  // 首次加载时 Host 尚未启动（hostHandle 为空），由 startHostProcess 负责首次投递；
-  // 之后每次 did-finish-load 都复用同一个 Host，运行中的会话不会因为 reload 消失
-  //（ZCode `desktopWindowLifecycle` 的 reattach 分支同语义）。
-  window.webContents.on("did-finish-load", () => {
-    if (!hostHandle || window.isDestroyed()) return;
-    void hostHandle.attachToWindow(window).catch((error: unknown) => {
-      console.error("[vela-main] host reattach failed", error);
-    });
+  window.webContents.on("will-redirect", (event, url) => {
+    if (!isTrustedPage(url)) event.preventDefault();
   });
+  // 主文档和 Host 可以以任意顺序就绪。仅在当前文档加载完成后投递一次端口。
+  window.webContents.on("did-start-navigation", (details) => {
+    if (details.isMainFrame && !details.isSameDocument && windowAwaitingHostPort === window) {
+      windowAwaitingHostPort = null;
+    }
+  });
+  window.webContents.on("did-finish-load", () => {
+    windowAwaitingHostPort = window;
+    deliverHostPort();
+  });
+  if (devUrl) void window.loadURL(devUrl);
+  else void window.loadFile(rendererFile);
 
   window.on("closed", () => {
+    if (windowAwaitingHostPort === window) windowAwaitingHostPort = null;
     mainWindow = null;
   });
 
   return window;
-}
-
-/**
- * 允许的应用内导航。
- *
- * 不能用 `url.startsWith(devUrl)`：`http://localhost:5173.evil.com`
- * 也会通过前缀检查。按 origin 精确比较，再要求 pathname 在 dev 根路径下。
- */
-function isAllowedNavigation(url: string, devUrl: string | undefined): boolean {
-  if (!devUrl) return url.startsWith("file://");
-  try {
-    const target = new URL(url);
-    const dev = new URL(devUrl);
-    return (
-      target.origin === dev.origin && target.pathname.startsWith(dev.pathname)
-    );
-  } catch {
-    return false;
-  }
 }
 
 /**
@@ -186,12 +193,23 @@ if (!app.requestSingleInstanceLock()) {
     // 而真实产物是 out/main/host.js。
     const { startHostProcess } = await import("./host-process.js");
     try {
-      hostHandle = await startHostProcess(mainWindow, {
+      startingHost = startHostProcess({
         hostEntryPath: join(app.getAppPath(), "out", "main", "host.js"),
         userDataDir: app.getPath("userData"),
         version: app.getVersion(),
+        isTrustedPage,
+        onExit: (code) => {
+          hostHandle = null;
+          if (mainWindow && !mainWindow.isDestroyed()) {
+            mainWindow.webContents.send(PlatformChannels.HostExited, { code });
+          }
+        },
       });
+      hostHandle = await startingHost;
+      startingHost = null;
+      deliverHostPort();
     } catch (error) {
+      startingHost = null;
       // 启动失败必须让用户看到明确原因，而不是停在一个"连接中"的窗口。
       dialog.showErrorBox(
         "Vela host failed to start",
@@ -210,6 +228,25 @@ if (!app.requestSingleInstanceLock()) {
   app.on("window-all-closed", () => {
     if (process.platform !== "darwin") app.quit();
   });
+  let quitting = false;
+  app.on("before-quit", (event) => {
+    if (!hostHandle && !startingHost) return;
+    event.preventDefault();
+    if (quitting) return;
+    quitting = true;
+    void (async () => {
+      try {
+        const host = hostHandle ?? await startingHost;
+        await host?.dispose();
+      } catch (error) {
+        console.error("[vela-main] host shutdown failed", error);
+      } finally {
+        hostHandle = null;
+        startingHost = null;
+        app.quit();
+      }
+    })();
+  });
 }
 
 /**
@@ -220,8 +257,8 @@ if (!app.requestSingleInstanceLock()) {
  * 刻意不暴露任意文件读写——那些必须经 Host 的权限裁决。
  */
 function registerPlatformHandlers(): void {
-  ipcMain.handle(PlatformChannels.PickDirectory, async () => {
-    if (!mainWindow) return null;
+  ipcMain.handle(PlatformChannels.PickDirectory, async (event) => {
+    if (!mainWindow || !trustedSender(event)) return null;
     const result = await dialog.showOpenDialog(mainWindow, {
       properties: ["openDirectory", "createDirectory"],
       title: "Open project folder",
@@ -235,30 +272,33 @@ function registerPlatformHandlers(): void {
   );
 
   ipcMain.on(PlatformChannels.WindowMinimize, (event) => {
+    if (!trustedSender(event)) return;
     BrowserWindow.fromWebContents(event.sender)?.minimize();
   });
   ipcMain.on(PlatformChannels.WindowToggleMaximize, (event) => {
+    if (!trustedSender(event)) return;
     const window = BrowserWindow.fromWebContents(event.sender);
     if (!window) return;
     if (window.isMaximized()) window.unmaximize();
     else window.maximize();
   });
   ipcMain.on(PlatformChannels.WindowClose, (event) => {
+    if (!trustedSender(event)) return;
     BrowserWindow.fromWebContents(event.sender)?.close();
   });
   // 路径由 renderer 的 Host 服务产生（项目根 / 文件相对路径拼接），但主进程仍
   // 重新校验：只接受绝对路径，避免把相对路径按主进程 cwd 解析成意外位置。
   ipcMain.handle(
     PlatformChannels.ShowItemInFolder,
-    (_event, target: unknown) => {
-      if (typeof target !== "string" || !isAbsolute(target)) return;
+    (event, target: unknown) => {
+      if (!trustedSender(event) || typeof target !== "string" || !isAbsolute(target)) return;
       shell.showItemInFolder(target);
     },
   );
 
-  ipcMain.handle(PlatformChannels.OpenPath, async (_event, target: unknown) => {
+  ipcMain.handle(PlatformChannels.OpenPath, async (event, target: unknown) => {
     if (
-      typeof target !== "string" ||
+      !trustedSender(event) || typeof target !== "string" ||
       !isAbsolute(target) ||
       // 空字节可以截断系统调用的路径解析，任何入口都不接受。
       target.includes("\0")

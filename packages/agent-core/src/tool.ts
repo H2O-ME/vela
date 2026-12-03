@@ -11,7 +11,7 @@
  * 避免留下永远没人读的字段。
  */
 
-import type { TodoItem } from "@vela/shared";
+import type { ExternalReadScope, TodoItem } from "@vela/shared";
 import type { ReadFileStateMap } from "./read-state.js";
 
 export type ToolSideEffect = "none" | "read" | "write" | "execute";
@@ -23,6 +23,9 @@ export interface ToolContext {
   /** 本次工具调用 id（ZCode `context.toolCallId`）：子代理完成通知据此回写父会话工具行。 */
   readonly toolCallId: string;
   readonly signal: AbortSignal;
+  /** Host grants access to this external target before the file tool reads it. */
+  requestExternalRead?(scope: ExternalReadScope): Promise<void>;
+  onReadAccessReady?(): void;
   /** 供工具向 UI 汇报中间进度（例如长命令输出）。 */
   reportProgress(text: string): void;
   /**
@@ -87,6 +90,8 @@ export interface AgentTool {
    * 也会让"谁在决定授权"变成两处逻辑各判一遍。
    */
   readonly needsApproval: boolean;
+  /** Read/Glob/Grep notify the dispatcher after their path-specific authorization. */
+  readonly requiresReadPath?: true;
   /**
    * 执行体。方法名用 `invoke` 而非 `execute`：工具接收的是已解析的结构化参数，
    * 不是待执行的命令文本；命名上避免与"执行外部命令"混淆。

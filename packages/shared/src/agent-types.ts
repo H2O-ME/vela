@@ -182,7 +182,7 @@ export const agentUpdateParamsSchema = z
 export type AgentUpdateParams = z.infer<typeof agentUpdateParamsSchema>;
 
 export const agentDeleteParamsSchema = z
-  .object({ agentId: z.string().min(1), filePath: z.string().min(1) })
+  .object({ agentId: z.string().min(1), filePath: z.string().min(1), workspacePath: z.string().optional() })
   .strict();
 export type AgentDeleteParams = z.infer<typeof agentDeleteParamsSchema>;
 

@@ -2,6 +2,7 @@
   "name": "@vela/desktop",
   "version": "0.1.0",
   "private": true,
+  "description": "Vela desktop workspace for AI agents",
   "type": "module",
   "main": "./out/main/index.js",
   "scripts": {
@@ -11,14 +12,14 @@
     "dist": "electron-vite build && electron-builder"
   },
   "dependencies": {
-    "@lydell/node-pty": "1.2.0-beta.18",
+    "@lydell/node-pty": "1.2.0-beta.18"
+  },
+  "devDependencies": {
     "@vela/client": "workspace:*",
     "@vela/rpc": "workspace:*",
     "@vela/services": "workspace:*",
     "@vela/shared": "workspace:*",
-    "@vela/ui": "workspace:*"
-  },
-  "devDependencies": {
+    "@vela/ui": "workspace:*",
     "@tailwindcss/vite": "4.3.5",
     "@types/react": "19.3.0",
     "@types/react-dom": "19.3.0",

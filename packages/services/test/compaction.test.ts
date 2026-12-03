@@ -12,7 +12,6 @@ import {
   extractCompactSummary,
   resolveCompactThreshold,
   shouldCompact,
-  splitHistoryForCompact,
 } from "../src/session-compaction.js";
 
 const dir = mkdtempSync(join(tmpdir(), "vela-compaction-"));
@@ -101,30 +100,6 @@ test("摘要解析：取 summary 段，缺失返回 null", () => {
   );
   assert.equal(extractCompactSummary("<analysis>only</analysis>"), null);
   assert.equal(extractCompactSummary("<summary>   </summary>"), null);
-});
-
-test("保留最后一轮 user 之后的消息，其余进入摘要", () => {
-  const messages: ChatMessage[] = [
-    { role: "user", content: "u1" },
-    { role: "assistant", content: "a1" },
-    { role: "user", content: "u2" },
-    {
-      role: "assistant",
-      content: [
-        {
-          type: "toolCall",
-          toolCallId: "c1",
-          toolName: "Read",
-          inputText: "{}",
-        },
-      ],
-    },
-    { role: "tool", content: "result", toolCallId: "c1", toolName: "Read" },
-  ];
-  const { summarized, preserved } = splitHistoryForCompact(messages);
-  assert.equal(summarized.length, 2);
-  assert.equal(preserved.length, 3);
-  assert.equal(preserved[0]?.role, "user");
 });
 
 test("microcompact 策略门控与阈值推导（ZCode resolveLocalMicrocompactConfig 同职责）", async () => {

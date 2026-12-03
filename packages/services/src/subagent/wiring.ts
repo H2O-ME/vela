@@ -22,6 +22,7 @@ import { toRuntimeAgentProfile } from "./profiles.js";
 export interface SubagentWiringInput {
   /** 用户主目录（可被测试指向临时目录）。 */
   homeDirectory?: string;
+  workspaceRoots?: () => string[];
 }
 
 export interface SubagentWiring {
@@ -41,7 +42,7 @@ export function createSubagentWiring(input: SubagentWiringInput = {}): SubagentW
   const homeDirectory = input.homeDirectory ?? homedir();
   const userAgentsDir = join(homeDirectory, ".zcode", "agents");
   const stateFilePath = join(homeDirectory, ".zcode", "v2", "agents-state.json");
-  const service = createSubagentsService({ userAgentsDir, stateFilePath });
+  const service = createSubagentsService({ userAgentsDir, stateFilePath, workspaceRoots: input.workspaceRoots });
   return {
     service,
     userAgentsDir,

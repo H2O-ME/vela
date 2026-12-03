@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   CHAT_ATTACHMENT_LIMITS,
   inferAttachmentMediaType,
@@ -70,7 +70,7 @@ export interface ComposerAttachmentsApi {
   acceptFiles(files: readonly File[]): void;
   remove(localId: string): void;
   /** 发送成功后调用：清掉已上传成功的项，保留失败项供用户处理。 */
-  clearReady(): void;
+  clearSent(refs: readonly ChatAttachmentRef[]): void;
   /** 切换会话/项目时清空全部（附件是 composer 局部状态，不跨 scope 继承）。 */
   clearAll(): void;
   /** 已就绪的引用（发送时冻结）。 */
@@ -83,6 +83,11 @@ export function useComposerAttachments({ disabled }: { disabled: boolean }): Com
   const inputRef = useRef<HTMLInputElement | null>(null);
   const itemsRef = useRef<StagedAttachment[]>([]);
   itemsRef.current = items;
+  useEffect(() => () => {
+    for (const item of itemsRef.current) {
+      if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
+    }
+  }, []);
 
   function patchItem(localId: string, patch: Partial<StagedAttachment>): void {
     setItems((current) =>
@@ -188,16 +193,12 @@ export function useComposerAttachments({ disabled }: { disabled: boolean }): Com
     setItems((current) => current.filter((item) => item.localId !== localId));
   }
 
-  function clearReady(): void {
-    const ready = itemsRef.current.filter(
-      (item) => item.status === "ready" || item.status === "uploading",
-    );
-    for (const item of ready) {
-      if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
+  function clearSent(refs: readonly ChatAttachmentRef[]): void {
+    const ids = new Set(refs.map((ref) => ref.id));
+    for (const item of itemsRef.current) {
+      if (item.ref && ids.has(item.ref.id) && item.previewUrl) URL.revokeObjectURL(item.previewUrl);
     }
-    setItems((current) =>
-      current.filter((item) => item.status !== "ready" && item.status !== "uploading"),
-    );
+    setItems((current) => current.filter((item) => !item.ref || !ids.has(item.ref.id)));
   }
 
   function readyRefs(): ChatAttachmentRef[] {
@@ -224,7 +225,7 @@ export function useComposerAttachments({ disabled }: { disabled: boolean }): Com
     handleInputChange,
     acceptFiles,
     remove,
-    clearReady,
+    clearSent,
     clearAll,
     readyRefs,
   };

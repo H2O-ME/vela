@@ -15,8 +15,9 @@ coverage/
 .cache/
 .tmp-probe/
 
-# 开发期文档：只保留在本地，不进入版本库
+# 根目录的开发约定随源码共享，接手笔记、设计草稿和其他开发期文档留在本地。
 AGENTS.md
+!/AGENTS.md
 DESIGN.md
 CONTEXT.md
 docs/
