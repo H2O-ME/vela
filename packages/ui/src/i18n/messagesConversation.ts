@@ -63,6 +63,10 @@ export const conversationMessages = {
   "chat.attachments.preview.unavailableText": "这个附件已无法预览。",
   // 助手正文操作行（ZCode ConversationAssistantTextActions 的 Vela 子集：复制 + 时间）。
   "chat.message.copy": "复制",
+  // Git 变更胶囊（照 ZCode `StatusCapsule id="git"`）。
+  "chat.capsule.files": "{count} 个文件已更改",
+  "chat.capsule.gitTooltip": "查看未提交的文件变更",
+  "chat.capsule.gitTitle": "未提交的变更",
   "chat.message.time.yesterday": "昨天 {time}",
   // Markdown 表格工具栏（照 ZCode `markdownTable.*`）。
   "chat.table.copy": "复制表格（Markdown）",

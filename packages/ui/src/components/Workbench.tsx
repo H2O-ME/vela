@@ -14,6 +14,7 @@ import { Composer } from "./Composer.js";
 import { PermissionBar } from "./PermissionBar.js";
 import { ConversationPlanCapsule } from "./ConversationPlanCapsule.js";
 import { ConversationActivityCapsule } from "./ConversationActivityCapsule.js";
+import { ConversationGitCapsule } from "./ConversationGitCapsule.js";
 import { ComposerStatusRow } from "./ComposerStatusRow.js";
 import { ConversationQueuePanel } from "./ConversationQueuePanel.js";
 import { ScopedErrorBoundary } from "./ErrorBoundary.js";
@@ -394,6 +395,9 @@ export function Workbench() {
                             <ConversationActivityCapsule
                               onOpenChildSession={openChildSession}
                             />
+                            <ConversationGitCapsule
+                              onOpenFilePreview={openFilePreview}
+                            />
                           </ComposerStatusRow>
                           <PermissionBar />
                           <Composer onOpenSettings={openSettings} />
@@ -425,6 +429,9 @@ export function Workbench() {
                                     点击展开可停止或打开右侧只读时间线。 */}
                                 <ConversationActivityCapsule
                                   onOpenChildSession={openChildSession}
+                                />
+                                <ConversationGitCapsule
+                                  onOpenFilePreview={openFilePreview}
                                 />
                               </ComposerStatusRow>
                               <PermissionBar />
