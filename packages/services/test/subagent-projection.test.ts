@@ -142,24 +142,23 @@ test("空会话返回空投影（revision 0）", () => {
 
 test("seed 静默回填历史终态：不广播、revision 仍为 0", () => {
   const { projection, broadcasts } = harness();
-  projection.seed("s", [
-    {
-      childSessionId: "child_a",
-      subagentType: "Explore",
-      title: "调查权限链路",
-      status: "success",
-      startedAt: 10,
-      endedAt: 20,
-    },
-    {
-      childSessionId: "child_b",
-      subagentType: "general-purpose",
-      title: "重建附件索引",
-      status: "cancelled",
-      startedAt: 11,
-      endedAt: 12,
-    },
-  ]);
+  // ZCode 冷启动按行序恢复（`seed` 单条），由运行时逐行调用。
+  projection.seed("s", {
+    childSessionId: "child_a",
+    subagentType: "Explore",
+    title: "调查权限链路",
+    status: "success",
+    startedAt: 10,
+    endedAt: 20,
+  });
+  projection.seed("s", {
+    childSessionId: "child_b",
+    subagentType: "general-purpose",
+    title: "重建附件索引",
+    status: "cancelled",
+    startedAt: 11,
+    endedAt: 12,
+  });
 
   const state = projection.stateFor("s");
   assert.deepEqual(state.childSessionIds, ["child_a", "child_b"]);

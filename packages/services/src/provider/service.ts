@@ -1,5 +1,7 @@
 import type { Event } from "@vela/rpc";
-import type { ProviderChange, ProviderView } from "@vela/shared";
+import { checkEndpointUrl } from "@vela/shared";
+import type { CloudModelSetupInput, CloudModelSetupResult, ProviderChange, ProviderView } from "@vela/shared";
+import { modelBaseUrl, probeCloudModel } from "@vela/provider";
 import type { IProviderService } from "#src/provider/contract.js";
 import type { ProviderRepository } from "#src/provider-repository.js";
 
@@ -21,6 +23,49 @@ export class ProviderService implements IProviderService {
     return this.providers.listViews();
   }
 
+  async connectCloudModel(input: CloudModelSetupInput): Promise<CloudModelSetupResult> {
+    const findExisting = () => this.providers.listViews().find((p) => p.id === input.providerId);
+    const existing = input.providerId ? findExisting() : undefined;
+    if (input.providerId && !existing) return { ok: false, reason: "changed" };
+    const destination = checkEndpointUrl(input.baseUrl ?? modelBaseUrl(input.kind, null));
+    if (!destination.ok || !destination.url || destination.url.protocol !== "https:" ||
+        /[?#]/.test(destination.url.href)) {
+      return { ok: false, reason: "address" };
+    }
+
+    if (!input.apiKey && existing?.hasApiKey &&
+        (existing.kind !== input.kind ||
+         modelBaseUrl(existing.kind, existing.baseUrl) !== modelBaseUrl(input.kind, input.baseUrl))) {
+      return { ok: false, reason: "endpoint-changed" };
+    }
+    const key = input.apiKey ?? (existing ? this.providers.readSecret(existing.id) : null);
+    if (!key) return { ok: false, reason: "missing-key" };
+    const reason = await probeCloudModel({
+      providerId: existing?.id ?? "cloud-setup", modelId: input.modelId,
+      kind: input.kind, baseUrl: input.baseUrl, apiKey: key,
+    });
+    if (reason) return { ok: false, reason };
+
+    const latest = existing ? findExisting() : undefined;
+    if (existing && (!latest || latest.kind !== existing.kind || latest.baseUrl !== existing.baseUrl ||
+        (!input.apiKey && this.providers.readSecret(existing.id) !== key))) {
+      return { ok: false, reason: "changed" };
+    }
+    const models = [...(latest?.models ?? [])];
+    const index = models.findIndex((model) => model.id === input.modelId);
+    if (index >= 0) {
+      models[index] = { ...models[index]!, enabled: true };
+    } else {
+      models.push({ id: input.modelId, name: input.modelId, contextWindow: null, enabled: true, supportsTools: true });
+    }
+    const provider = this.providers.upsert({
+      ...(latest ? { id: latest.id } : {}), name: latest?.name ?? input.name,
+      kind: input.kind, baseUrl: input.baseUrl, enabled: true, models,
+      ...(input.apiKey ? { apiKey: input.apiKey } : {}),
+    });
+    return { ok: true, provider };
+  }
+
   async upsert(input: {
     id?: string;
     name: string;
@@ -36,6 +81,15 @@ export class ProviderService implements IProviderService {
     }>;
     enabled?: boolean;
   }): Promise<ProviderView> {
+    if (input.id && !input.apiKey) {
+      const saved = this.providers.listViews().find((provider) => provider.id === input.id);
+      if (saved?.hasApiKey) {
+        const baseUrl = input.baseUrl === undefined ? saved.baseUrl : input.baseUrl;
+        if (input.kind !== saved.kind || modelBaseUrl(input.kind, baseUrl) !== modelBaseUrl(saved.kind, saved.baseUrl)) {
+          throw new Error("接口地址或协议已改变，请重新输入用于此地址的 API Key。");
+        }
+      }
+    }
     return this.providers.upsert(input);
   }
 

@@ -50,3 +50,10 @@ test("非 Error 抛出值也能分类", () => {
   );
   assert.equal(classified.code, "fault.contextExceeded");
 });
+test("provider errors redact the configured credential from the displayed summary and nested detail", () => {
+  const key = "fixture-credential";
+  const error = new Error("Auth failed: " + key, { cause: new Error("rejected " + key) });
+  const result = classifyModelError(error, key);
+  assert.equal(result.message, "Auth failed: [redacted]");
+  assert.equal(result.detail, "rejected [redacted]");
+});

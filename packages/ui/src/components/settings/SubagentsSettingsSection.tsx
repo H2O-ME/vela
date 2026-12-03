@@ -154,6 +154,7 @@ export function SubagentsSettingsSection() {
       await services.subagentsService.deleteAgent({
         agentId: agent.id,
         filePath: agent.path,
+        ...(agent.projectPath ? { workspacePath: agent.projectPath } : {}),
       });
       if (form?.agent?.id === agent.id) closeForm();
       await load({ block: false });

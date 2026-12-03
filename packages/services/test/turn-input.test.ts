@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { WireConversationRow } from "@vela/shared";
-import { toChatHistory } from "../src/session-turn-input.js";
+import { hydrateChatHistory } from "../src/session-turn-input.js";
+
+async function toChatHistory(rows: WireConversationRow[]) {
+  return (await hydrateChatHistory(rows)).messages;
+}
 
 /**
  * 历史水合（ZCode provider-visible 规则）：
@@ -103,6 +107,21 @@ test("未完成的工具调用补一条失败结果，避免 dangling tool-call"
   assert.ok(result);
   assert.equal(result.isError, true);
   assert.equal(result.content, "The tool call did not complete.");
+});
+
+test("旧压缩记录按所属轮次恢复用户原文和成对的工具结果", async () => {
+  const messages = await toChatHistory([
+    row({ kind: "userInput", text: "old", turnId: "old" }),
+    user("recent"),
+    toolCall({ id: "read", status: "success", output: "file contents" }),
+    row({ kind: "timelineMarker", marker: { type: "compact", status: "success", summary: "earlier" } }),
+    row({ kind: "userInput", text: "next", turnId: "next" }),
+  ]);
+  assert.deepEqual(messages.map((message) => message.role), ["user", "user", "assistant", "tool", "user"]);
+  assert.match(String(messages[0]?.content), /earlier/);
+  assert.equal(messages[1]?.content, "recent");
+  assert.equal(messages[3]?.toolCallId, "read");
+  assert.equal(messages[3]?.content, "file contents");
 });
 
 test("失败与取消的工具结果带 isError", async () => {

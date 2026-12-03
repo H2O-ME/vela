@@ -17,7 +17,8 @@ import { VelaLogoBadge } from "../VelaLogo.js";
 import { WindowControls } from "../WindowControls.js";
 import { Button } from "../ui/button.js";
 import { ConfirmDialog } from "../ui/prompt-dialog.js";
-import { SettingsSearch, type SettingsSectionId } from "./SettingsSearch.js";
+import { SettingsSearch } from "./SettingsSearch.js";
+import type { SettingsSectionId } from "../../lib/settingsPreferences.js";
 import {
   readLastSettingsSection,
   writeLastSettingsSection,

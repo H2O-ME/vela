@@ -20,6 +20,7 @@ import { ConversationQueuePanel } from "./ConversationQueuePanel.js";
 import { ScopedErrorBoundary } from "./ErrorBoundary.js";
 import { SessionErrorBanner } from "./SessionErrorBanner.js";
 import { SettingsPage } from "./settings/SettingsPage.js";
+import { CloudModelSetupEntry } from "./settings/CloudModelSetup.js";
 import { WorkspaceTerminalPanel } from "./WorkspaceTerminalPanel.js";
 import { DraftGreeting } from "./DraftGreeting.js";
 import { WorkspaceSidePane } from "./WorkspaceSidePane.js";
@@ -29,7 +30,6 @@ import { WorkspaceHeader, ErrorBanner, NoProjectSelected } from "./WorkspaceHead
 import { SessionLoadErrorPanel } from "./SessionLoadErrorPanel.js";
 import { CommandCenterDialog } from "./CommandCenterDialog.js";
 import { useCommandCenter } from "../commandCenter/useCommandCenter.js";
-import type { SettingsSectionId } from "./settings/SettingsSearch.js";
 import {
   ResizablePanel,
   ResizablePanelGroup,
@@ -357,6 +357,7 @@ export function Workbench() {
                     />
                   </ScopedErrorBoundary>
 
+                  <CloudModelSetupEntry firstRun />
                   {errorMessage ? (
                     <ErrorBanner
                       message={errorMessage}

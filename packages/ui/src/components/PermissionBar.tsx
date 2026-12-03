@@ -44,7 +44,11 @@ export function PermissionBar() {
   const { payload } = interaction;
 
   function optionLabel(option: PermissionOption): string {
+    if (option.optionId === "allowReadFile") return "本会话允许读取此文件";
+    if (option.optionId === "allowReadDirectory") return "本会话允许读取此目录及其内容";
+    if (option.optionId === "allow" && payload.externalRead) return "仅允许本次读取";
     if (option.optionId === "deny") return t("chat.permission.deny");
+    if (option.optionId === "allowSession" && payload.toolName === "Bash") return "本会话允许这条命令";
     if (option.optionId === "allowSession")
       return t("chat.permission.allowForSession");
     return t("chat.permission.approve");
@@ -74,6 +78,7 @@ export function PermissionBar() {
         await respond({
           interactionId: interaction.interactionId,
           decision: option.optionId === "deny" ? "deny" : "allow",
+          optionId: option.optionId,
           ...(option.permissionUpdates
             ? { sessionPermissionUpdates: option.permissionUpdates }
             : {}),
@@ -104,7 +109,7 @@ export function PermissionBar() {
     if (target?.closest('input, textarea, [role="menu"], [role="menuitem"]'))
       return;
 
-    if (event.key === "1" || event.key === "2" || event.key === "3") {
+    if (/^[1-9]$/.test(event.key)) {
       const option = options[Number(event.key) - 1];
       if (!option) return;
       event.preventDefault();
@@ -216,7 +221,11 @@ export function PermissionBar() {
                           <span className="inline-flex items-center gap-1 text-ui-base font-medium text-[var(--color-foreground)]">
                             {optionLabel(option)}
                           </span>
-                          {ruleScopes.length > 0 ? (
+                          {option.description ? (
+                            <code className="break-all text-ui-sm text-[var(--color-foreground-subtle)]">
+                              {option.description}
+                            </code>
+                          ) : ruleScopes.length > 0 ? (
                             <span className="flex min-w-0 flex-1 basis-48 flex-col gap-1">
                               {ruleScopes.map((scope, scopeIndex) => (
                                 <code

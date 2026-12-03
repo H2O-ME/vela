@@ -144,6 +144,28 @@ export const providerUpsertInputSchema = z
 
 export type ProviderUpsertInput = z.infer<typeof providerUpsertInputSchema>;
 
+/** Explicit cloud setup. Only the Host reads a previously saved API key. */
+export const cloudModelSetupInputSchema = z.object({
+  providerId: z.string().trim().min(1).optional(),
+  name: z.string().trim().min(1),
+  kind: providerKindSchema,
+  baseUrl: z.string().trim().min(1).nullable(),
+  modelId: z.string().trim().min(1),
+  apiKey: z.string().trim().min(1).optional(),
+}).strict();
+
+export const cloudModelSetupResultSchema = z.discriminatedUnion("ok", [
+  z.object({ ok: z.literal(true), provider: providerViewSchema }).strict(),
+  z.object({
+    ok: z.literal(false),
+    reason: z.enum(["address", "missing-key", "endpoint-changed", "authentication",
+      "permission", "model", "rate-limit", "timeout", "network", "service", "response", "changed"]),
+  }).strict(),
+]);
+
+export type CloudModelSetupInput = z.infer<typeof cloudModelSetupInputSchema>;
+export type CloudModelSetupResult = z.infer<typeof cloudModelSetupResultSchema>;
+
 /**
  * Provider 变更事件（ZCode `useModelProviders` 的 onDidChange 双通道；会话事件同款模式）。
  */

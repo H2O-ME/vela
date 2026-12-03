@@ -1,4 +1,5 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
 import { dirname } from "node:path";
 import { z } from "zod";
 import { mcpServerConfigSchema, type McpServerConfig } from "@vela/shared";
@@ -51,7 +52,13 @@ export function loadMcpConfig(filePath: string): LoadedMcpConfig {
 export function saveMcpConfig(filePath: string, servers: Record<string, McpServerConfig>): void {
   mkdirSync(dirname(filePath), { recursive: true });
   const payload: McpConfigFile = { mcpServers: servers };
-  writeFileSync(filePath, JSON.stringify(payload, null, 2) + "\n", "utf8");
+  const temporary = `${filePath}.${randomUUID()}.tmp`;
+  try {
+    writeFileSync(temporary, JSON.stringify(payload, null, 2) + "\n", { encoding: "utf8", mode: 0o600, flag: "wx" });
+    renameSync(temporary, filePath);
+  } finally {
+    rmSync(temporary, { force: true });
+  }
 }
 
 function formatIssues(error: z.ZodError): string {

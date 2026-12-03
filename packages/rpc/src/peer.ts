@@ -70,7 +70,12 @@ export class RpcPeer {
   private readonly unsubscribers: Array<() => void> = [];
   /** 关闭通知：传输断开时让上层（ChannelServer）释放订阅，而不是等 Host.dispose。 */
   private readonly closeEmitter = new Emitter<void>();
-  readonly onDidClose: Event<void> = (listener) => this.closeEmitter.event(listener);
+  readonly onDidClose: Event<void> = (listener) => {
+    if (!this.closed) return this.closeEmitter.event(listener);
+    listener();
+    return { dispose() {} };
+  };
+  private receivedReady = false;
   private nextId = 1;
   private closed = false;
   private readonly requestTimeoutMs: number;
@@ -115,6 +120,8 @@ export class RpcPeer {
       throw new Error(`RPC notification already registered: ${method}`);
     }
     this.notificationHandlers.set(method, handler);
+    // A buffered port can deliver ready before the ChannelClient is attached.
+    if (method === RpcVerbs.Ready && this.receivedReady) handler(undefined);
     return () => {
       this.notificationHandlers.delete(method);
     };
@@ -151,14 +158,20 @@ export class RpcPeer {
     const onOuterAbort = (): void => this.cancelCall(key, id);
     signal?.addEventListener("abort", onOuterAbort, { once: true });
 
-    this.transport.send({
-      jsonrpc: "2.0",
-      id,
-      method,
-      ...(params === undefined ? {} : { params }),
-    } satisfies JsonRpcRequest);
-
     try {
+      try {
+        this.transport.send({
+          jsonrpc: "2.0",
+          id,
+          method,
+          ...(params === undefined ? {} : { params }),
+        } satisfies JsonRpcRequest);
+      } catch (error) {
+        const pending = this.pending.get(key);
+        this.pending.delete(key);
+        clearTimeout(pending?.timer);
+        pending?.reject(error);
+      }
       return await promise;
     } finally {
       signal?.removeEventListener("abort", onOuterAbort);
@@ -177,18 +190,8 @@ export class RpcPeer {
 
   dispose(): void {
     if (this.closed) return;
-    this.closed = true;
-    for (const off of this.unsubscribers) off();
-    this.unsubscribers.length = 0;
-    for (const [id, pending] of this.pending) {
-      clearTimeout(pending.timer);
-      pending.reject(new RpcError(RpcErrorCode.InternalError, "RPC peer disposed"));
-      this.pending.delete(id);
-    }
-    this.abortActiveRequests();
-    this.handlers.clear();
-    this.notificationHandlers.clear();
-    this.closeEmitter.fire();
+    this.handleClose("RPC peer disposed");
+    this.transport.close?.();
   }
 
   private async handleMessage(raw: unknown): Promise<void> {
@@ -232,6 +235,7 @@ export class RpcPeer {
     }
 
     if (isJsonRpcNotification(message)) {
+      if (message.method === RpcVerbs.Ready) this.receivedReady = true;
       // 通知不返回任何内容；处理器异常只上报，不产生响应。
       // 先查通知专用表，再退回到普通方法表——这样服务端也能用 notify 触发
       // 一个"只读副作用"的方法（例如日志落盘），而不必再造一套动词。
@@ -277,6 +281,7 @@ export class RpcPeer {
     this.activeRequests.set(key, abort);
     try {
       const result = await handler(request.params, abort.signal);
+      if (this.closed) return;
       // result 为 undefined 时必须写成 null：JSON-RPC 2.0 要求响应必备 result 字段。
       this.transport.send({
         jsonrpc: "2.0",
@@ -307,8 +312,12 @@ export class RpcPeer {
     if (!pending) return;
     this.pending.delete(key);
     clearTimeout(pending.timer);
-    this.notify(RpcVerbs.Cancel, { id });
     pending.reject(new RpcError(RpcErrorCode.RequestCancelled, "Cancelled"));
+    try {
+      this.notify(RpcVerbs.Cancel, { id });
+    } catch (error) {
+      this.onError?.(error, { method: RpcVerbs.Cancel });
+    }
   }
 
   /** 对端取消：中止对应请求的 AbortSignal（ZCode 的 `cts.cancel()`）。 */
@@ -321,6 +330,7 @@ export class RpcPeer {
   private handleClose(reason?: string): void {
     if (this.closed) return;
     this.closed = true;
+    for (const off of this.unsubscribers.splice(0)) off();
     for (const [id, pending] of this.pending) {
       clearTimeout(pending.timer);
       pending.reject(
@@ -329,7 +339,10 @@ export class RpcPeer {
       this.pending.delete(id);
     }
     this.abortActiveRequests();
+    this.handlers.clear();
+    this.notificationHandlers.clear();
     this.closeEmitter.fire();
+    this.closeEmitter.dispose();
   }
 
   /** 连接/进程收尾：让所有在途 handler 看到取消，而不是悄悄泄漏。 */

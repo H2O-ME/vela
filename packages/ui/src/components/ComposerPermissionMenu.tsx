@@ -13,6 +13,7 @@ import { requestPermissionModeChange, permissionScopeKey } from "../store/yoloCo
 import { cn } from "../lib/cn.js";
 import { t, type MessageId } from "../i18n/messages.js";
 import { MenuPopover } from "./ui/menu-popover.js";
+import { ExternalReadGrants } from "./ExternalReadGrants.js";
 
 /**
  * composer 左下角的权限模式菜单。
@@ -149,6 +150,7 @@ export function ComposerPermissionMenu() {
             </button>
           );
         })}
+        {open && sessionId ? <ExternalReadGrants key={sessionId} sessionId={sessionId} /> : null}
       </MenuPopover>
     </div>
   );

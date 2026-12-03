@@ -27,19 +27,17 @@ export interface HostProcessHandle {
    * renderer reload 会丢掉旧端口，Host 进程本身不该重启——那会杀掉正在跑的
    * 会话。主进程在 did-finish-load 时调用它，等价于 ZCode 的 reattach 分支。
    */
-  attachToWindow(window: BrowserWindow): Promise<void>;
-  dispose(): void;
+  attachToWindow(window: BrowserWindow): void;
+  dispose(): Promise<void>;
 }
 
-/** Host 初始化（DB 迁移 + MCP 连接）可能超过 10s；给足时间再由主进程报错。 */
+/** 为数据库迁移保留启动时间。MCP 在 Host 就绪后可继续后台连接。 */
 const HOST_READY_TIMEOUT_MS = 30_000;
 
 /**
  * 服务端口投递通道，与 preload/renderer 共用 shared 里的常量。
  */
 const SERVICE_PORT_CHANNEL = PlatformChannels.ServicePort;
-
-let activeHost: HostProcessHandle | null = null;
 
 export interface HostProcessOptions {
   /**
@@ -53,10 +51,11 @@ export interface HostProcessOptions {
   hostEntryPath: string;
   userDataDir: string;
   version: string;
+  isTrustedPage(url: string): boolean;
+  onExit(code: number): void;
 }
 
 export async function startHostProcess(
-  window: BrowserWindow,
   options: HostProcessOptions,
 ): Promise<HostProcessHandle> {
   const child = utilityProcess.fork(options.hostEntryPath, [], {
@@ -92,49 +91,63 @@ export async function startHostProcess(
   // 主进程不保留 port1：一旦保留就意味着主进程也能读写业务消息，
   // 那会破坏"业务状态只在 Host 内"这条边界。
   const { port1, port2 } = new MessageChannelMain();
+  const ready = waitForHostReady(child);
   child.postMessage({ type: "attach-port" }, [port1]);
-
-  // 等 Host 完成 createHost 再交付 port2：
-  // 之前 spawn 后立即交付，renderer 的首个 RPC 可能早于频道注册，
-  // 落进"未知频道"挂起路径（最终超时），表现为启动偶发失败。
-  await waitForHostReady(child);
-
-  // 发送带标记的消息：renderer 只接受本窗口、本标记的端口，
-  // 防止其他 frame / opener 用任意消息抢占服务端口。
-  window.webContents.postMessage(SERVICE_PORT_CHANNEL, SERVICE_PORT_CHANNEL, [port2]);
+  try {
+    await ready;
+  } catch (error) {
+    port2.close();
+    child.kill();
+    throw error;
+  }
+  let initialPort: Electron.MessagePortMain | null = port2;
+  let disposed = false;
+  let shutdown: Promise<void> | undefined;
 
   const handle: HostProcessHandle = {
     child,
-    attachToWindow: async (target) => {
-      const { port1, port2 } = new MessageChannelMain();
-      child.postMessage({ type: "attach-port" }, [port1]);
-      target.webContents.postMessage(SERVICE_PORT_CHANNEL, SERVICE_PORT_CHANNEL, [port2]);
+    attachToWindow: (target) => {
+      if (disposed || target.isDestroyed()) return;
+      const contents = target.webContents;
+      const frame = contents.mainFrame;
+      if (!options.isTrustedPage(frame.url)) return;
+      let port = initialPort;
+      if (!port) {
+        const channel = new MessageChannelMain();
+        child.postMessage({ type: "attach-port" }, [channel.port1]);
+        port = channel.port2;
+      }
+      initialPort = null;
+      frame.postMessage(SERVICE_PORT_CHANNEL, SERVICE_PORT_CHANNEL, [port]);
     },
     dispose: () => {
-      try {
-        child.kill();
-      } catch {
-        // 进程可能已退出。
-      }
-      activeHost = null;
+      if (shutdown) return shutdown;
+      if (disposed) return Promise.resolve();
+      disposed = true;
+      initialPort?.close();
+      initialPort = null;
+      shutdown = new Promise<void>((resolve) => {
+        const fallback = setTimeout(() => {
+          child.kill();
+          resolve();
+        }, 5_000);
+        child.once("exit", () => {
+          clearTimeout(fallback);
+          resolve();
+        });
+        child.postMessage({ type: "shutdown" });
+      });
+      return shutdown;
     },
   };
 
   child.on("exit", (code) => {
-    if (activeHost !== handle) return;
-    activeHost = null;
-    // 崩溃必须让用户可见；静默重启会让"数据没保存"这件事被掩盖。
-    if (code !== 0 && !window.isDestroyed()) {
-      window.webContents.send(PlatformChannels.HostExited, { code });
-    }
+    if (disposed) return;
+    disposed = true;
+    initialPort?.close();
+    options.onExit(code);
   });
-
-  activeHost = handle;
   return handle;
-}
-
-export function disposeHostProcess(): void {
-  activeHost?.dispose();
 }
 
 /**

@@ -11,7 +11,7 @@ import type { ProjectRepository } from "./project-repository.js";
 export interface SendGuardDeps {
   sessions: SessionRepository;
   projects: ProjectRepository;
-  resolveProviderConfig(providerId: string): {
+  resolveProviderConfig(providerId: string, modelId: string): {
     baseUrl: string | null;
     apiKey: string | null;
     kind: string;
@@ -42,7 +42,7 @@ export function assertCanSend(
   const model = session.model;
   if (!model) throw new Error("session.model-not-configured");
 
-  const providerConfig = deps.resolveProviderConfig(model.providerId);
+  const providerConfig = deps.resolveProviderConfig(model.providerId, model.modelId);
   if (!providerConfig) throw new Error("provider.not-found");
 
   return { session, project, model, providerConfig };

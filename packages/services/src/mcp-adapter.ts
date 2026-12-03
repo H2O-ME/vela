@@ -37,8 +37,7 @@ import {
  *
  * 分层照 ZCode `apps/zcode-cli/packages/adapters/src/mcp/index.ts`：
  * - 本文件是唯一 import SDK 的文件；契约层与工具桥接层都不认识 SDK。
- * - 每个服务器一条 record，连接是**按需**的（不在启动时全连），
- *   因为 stdio 服务器会真的拉起子进程，配置里躺着的服务器不该常驻内存。
+ * - 每个已启用服务器一条连接，启动时在后台建立，后续调用复用。
  *
  * 与 ZCode 的差异（明确记录，避免被误认为遗漏）：
  * - 不实现 OAuth（ZCode 有 authorization_code / client_credentials 两套流程）。
@@ -92,6 +91,7 @@ export interface McpAdapterOptions {
 
 export class McpAdapter implements McpPort {
   private readonly records = new Map<string, McpServerRecord>();
+  private closed = false;
   private readonly env: NodeJS.ProcessEnv;
   private readonly createClient: (options: {
     onToolsChanged: (tools: readonly McpSdkTool[]) => void;
@@ -135,10 +135,10 @@ export class McpAdapter implements McpPort {
     // 配置是权威来源：先断开已不在配置里的服务器，并**删除 record**。
     // 漏掉删除的表现是"用户删掉了服务器，但状态列表里还留着一个 disconnected
     // 条目"——配置里已经不存在的名字不应该继续出现在 status() 里。
-    for (const name of [...this.records.keys()]) {
+    for (const [name, record] of [...this.records]) {
       if (name in servers) continue;
-      await this.closeRecord(name);
       this.records.delete(name);
+      await this.closeRecord(record);
     }
 
     const entries = Object.entries(servers);
@@ -160,16 +160,17 @@ export class McpAdapter implements McpPort {
     config: McpServerConfig,
     options: McpConnectOptions = {},
   ): Promise<McpServerStatus> {
+    if (this.closed) throw new Error("mcp.closed");
+    const existing = this.records.get(name);
     // enabled: false 不建立连接，但要留一条 record，让 UI 能看到"它被禁用了"，
     // 而不是从列表里凭空消失。
     if (config.enabled === false) {
-      await this.closeRecord(name);
       const status: McpServerStatus = { kind: "disabled", toolCount: 0 };
       this.records.set(name, { serverName: name, config, status, tools: [] });
+      if (existing) await this.closeRecord(existing);
       return status;
     }
 
-    const existing = this.records.get(name);
     // 已经连上且配置没变：直接复用。配置变了必须重连，否则用户改了 command
     // 却继续用旧进程，属最难排查的一类问题。
     if (
@@ -179,18 +180,12 @@ export class McpAdapter implements McpPort {
     ) {
       return existing.status;
     }
-    if (existing?.connecting) return existing.connecting;
-
-    await this.closeRecord(name);
+    if (existing?.connecting && sameConfig(existing.config, config)) return existing.connecting;
 
     const abort = new AbortController();
-    if (options.signal) {
-      if (options.signal.aborted) abort.abort();
-      else
-        options.signal.addEventListener("abort", () => abort.abort(), {
-          once: true,
-        });
-    }
+    options.signal?.throwIfAborted();
+    const cancelConnect = () => abort.abort();
+    options.signal?.addEventListener("abort", cancelConnect, { once: true });
 
     const record: McpServerRecord = {
       serverName: name,
@@ -201,11 +196,12 @@ export class McpAdapter implements McpPort {
     };
     this.records.set(name, record);
 
-    const connecting = this.openConnection(
-      name,
-      record,
-      options.workingDirectory,
-    ).finally(() => {
+    const connecting = (async () => {
+      if (existing) await this.closeRecord(existing);
+      abort.signal.throwIfAborted();
+      return this.openConnection(name, record, options.workingDirectory);
+    })().finally(() => {
+      options.signal?.removeEventListener("abort", cancelConnect);
       record.connecting = undefined;
     });
     record.connecting = connecting;
@@ -215,7 +211,6 @@ export class McpAdapter implements McpPort {
   async disconnectServer(name: string): Promise<McpServerStatus | undefined> {
     const record = this.records.get(name);
     if (!record) return undefined;
-    await this.closeRecord(name);
     const status: McpServerStatus = { kind: "disconnected", toolCount: 0 };
     this.records.set(name, {
       serverName: name,
@@ -223,6 +218,7 @@ export class McpAdapter implements McpPort {
       status,
       tools: [],
     });
+    await this.closeRecord(record);
     return status;
   }
 
@@ -250,18 +246,14 @@ export class McpAdapter implements McpPort {
         options.timeoutMs ?? DEFAULT_PING_TIMEOUT_MS,
         `MCP server ${name} did not answer ping`,
       );
-      return true;
+      return this.records.get(name) === record && Boolean(record.client);
     } catch (error) {
+      if (this.records.get(name) !== record || !record.client) return false;
       // server 回了 JSON-RPC 错误（例如未实现 ping）说明连接本身是活的，
       // 不能据此拆连接（ZCode `isPeerAnsweredError` 同判断）。
       if (isPeerAnsweredError(error)) return true;
-      // 真正探活失败：先关掉这条已死的连接，再按 failed 落状态。
-      // 只改 status 不关连接会让 stdio 子进程继续挂在后台。
-      await this.closeRecord(name);
-      const current = this.records.get(name);
-      if (current) {
-        this.fail(name, current, error, "unexpected_disconnect");
-      }
+      await this.closeRecord(record);
+      this.fail(name, record, error, "unexpected_disconnect");
       return false;
     }
   }
@@ -279,16 +271,19 @@ export class McpAdapter implements McpPort {
     options: McpConnectOptions = {},
   ): Promise<McpServerStatus> {
     const record = this.records.get(name);
-    const state = record?.status.kind;
     // 进行中的连接 / 已禁用只报告当前状态，重复刷新不能替换已有任务。
-    if (state === "connecting" || state === "disabled") {
-      return record!.status;
+    if (record?.status.kind === "connecting" || record?.status.kind === "disabled") {
+      return record.status;
     }
-    if (state === "connected") {
+    if (record?.status.kind === "connected") {
       // 探测无副作用；活则直接复用当前连接。
       const alive = await this.pingServer(name);
       const afterPing = this.records.get(name);
-      if (alive) return afterPing?.status ?? { kind: "connected", toolCount: 0 };
+      // 等待探活时，设置页可能已替换或删除服务器。只恢复被探测的那条连接。
+      if (afterPing !== record) {
+        return afterPing?.status ?? { kind: "disconnected", toolCount: 0 };
+      }
+      if (alive) return record.status;
       // pingServer 已把状态落成 failed 并关闭连接，这里继续走重连。
     }
     return this.connectServer(name, config, options);
@@ -331,6 +326,7 @@ export class McpAdapter implements McpPort {
           },
           {
             signal: options.signal,
+            timeout: timeoutMs,
             onprogress: (progress) => {
               options.onProgress?.({
                 progress:
@@ -355,21 +351,24 @@ export class McpAdapter implements McpPort {
 
       return normalizeToolCallResult(result);
     } catch (error) {
-      // 照 ZCode：只有"连接没了"才重连重试一次。其它错误（工具自己抛的、
-      // 超时的）重试会重复副作用，绝不能无条件重试。
-      if (isNotConnectedError(error)) {
-        await this.connectServer(request.serverName, record.config);
-        return this.callTool(request, options);
+      // 已交给远端的操作可能已经生效；把断开状态交给下一次显式调用恢复。
+      if (
+        isNotConnectedError(error) &&
+        this.records.get(request.serverName) === record &&
+        record.client === client
+      ) {
+        await this.closeRecord(record);
+        this.fail(request.serverName, record, error, "unexpected_disconnect");
       }
       throw error;
     }
   }
 
   async close(): Promise<void> {
-    await Promise.all(
-      [...this.records.keys()].map((name) => this.closeRecord(name)),
-    );
+    this.closed = true;
+    const records = [...this.records.values()];
     this.records.clear();
+    await Promise.all(records.map((record) => this.closeRecord(record)));
   }
 
   // -------------------------------------------------------------------------
@@ -417,7 +416,7 @@ export class McpAdapter implements McpPort {
         record.abort?.signal,
       );
     } catch (error) {
-      await this.closeRecord(name);
+      await this.closeRecord(record);
       return this.fail(
         name,
         record,
@@ -438,7 +437,7 @@ export class McpAdapter implements McpPort {
         normalizeToolDescriptor(name, tool, config.timeoutMs),
       );
     } catch (error) {
-      await this.closeRecord(name);
+      await this.closeRecord(record);
       return this.fail(name, record, error, "tool_list_failed");
     }
 
@@ -447,15 +446,15 @@ export class McpAdapter implements McpPort {
     client.onclose = () => {
       const current = this.records.get(name);
       if (!current || current.client !== client) return;
-      current.status = {
-        kind: "disconnected",
-        toolCount: current.tools.length,
-        error: "MCP server connection closed unexpectedly",
-        failureKind: "unexpected_disconnect",
-      };
       current.client = undefined;
       current.transport = undefined;
-      this.logger?.warn("mcp server connection lost", { server: name });
+      this.bumpToolListRevision();
+      this.fail(
+        name,
+        current,
+        new Error("MCP server connection closed unexpectedly"),
+        "unexpected_disconnect",
+      );
     };
 
     record.status = { kind: "connected", toolCount: tools.length };
@@ -489,7 +488,8 @@ export class McpAdapter implements McpPort {
         // 服务器环境变量覆盖在基准环境之上：服务器自己声明的值优先，
         // 但基准环境（PATH 等）必须存在，否则多数服务器根本起不来。
         env: { ...filterEnv(this.env), ...config.env },
-        stderr: "pipe",
+        // 无 stderr 消费者时不能设置 pipe，否则大量日志会堵住子进程及握手。
+        stderr: "ignore",
       });
     }
 
@@ -541,6 +541,8 @@ export class McpAdapter implements McpPort {
     error: unknown,
     failureKind: McpServerFailureKind,
   ): McpServerStatus {
+    // 配置替换或 Host 退出已主动取消本次握手，不覆盖新记录或记录为启动故障。
+    if (this.records.get(name) !== record) return { kind: "disconnected", toolCount: 0 };
     const message = error instanceof Error ? error.message : String(error);
     record.status = {
       kind: "failed",
@@ -557,10 +559,9 @@ export class McpAdapter implements McpPort {
     return record.status;
   }
 
-  private async closeRecord(name: string): Promise<void> {
-    const record = this.records.get(name);
-    if (!record) return;
-
+  private async closeRecord(record: McpServerRecord): Promise<void> {
+    if (record.tools.length) this.bumpToolListRevision();
+    record.tools = [];
     record.abort?.abort();
     const client = record.client;
     const transport = record.transport;

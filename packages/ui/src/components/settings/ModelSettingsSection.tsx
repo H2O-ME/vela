@@ -6,6 +6,7 @@ import { cn } from "../../lib/cn.js";
 import { t } from "../../i18n/messages.js";
 import { Button } from "../ui/button.js";
 import { ProviderDetailForm } from "./ProviderDetailForm.js";
+import { CloudModelSetupEntry } from "./CloudModelSetup.js";
 import { ProviderGlyph } from "./SettingsControls.js";
 
 /**
@@ -89,7 +90,8 @@ export function ModelSettingsSection({
         <p className="max-w-xl text-ui-base leading-6 text-[var(--color-foreground-subtle)]">
           {t("settings.modelProviderDescription")}
         </p>
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <CloudModelSetupEntry />
           <Button
             variant="secondary"
             size="sm"

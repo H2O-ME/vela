@@ -1,6 +1,6 @@
 import { useCallback, useState } from "react";
 import { usePresence } from "./usePresence.js";
-import type { SettingsSectionId } from "../components/settings/SettingsSearch.js";
+import type { SettingsSectionId } from "./settingsPreferences.js";
 
 /**
  * 设置页的打开态与目标分区（ZCode `App.tsx` 的 `settingsOpen` +

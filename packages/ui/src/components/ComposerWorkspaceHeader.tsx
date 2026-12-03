@@ -25,24 +25,23 @@ export function ComposerWorkspaceHeader() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [adding, setAdding] = useState(false);
   const [branch, setBranch] = useState<string | null>(null);
+  const [gitError, setGitError] = useState<string | null>(null);
 
   const activeProject = projects.find((project) => project.id === activeProjectId) ?? null;
   const rootPath = activeProject?.rootPath ?? null;
 
   useEffect(() => {
-    if (!rootPath) {
-      setBranch(null);
-      return;
-    }
+    setGitError(null);
+    setBranch(null);
+    if (!rootPath) return;
     let disposed = false;
-    // 分支只读 git status 的现有契约：失败或非仓库时整段隐藏，不留空胶囊。
     void gitService
       .status({ rootPath })
       .then((result) => {
         if (!disposed) setBranch(result.isRepository ? result.branch : null);
       })
-      .catch(() => {
-        if (!disposed) setBranch(null);
+      .catch((error: unknown) => {
+        if (!disposed) setGitError(error instanceof Error ? error.message : String(error));
       });
     return () => {
       disposed = true;
@@ -128,6 +127,7 @@ export function ComposerWorkspaceHeader() {
         ) : null}
       </div>
 
+      {gitError ? <span role="status" title={gitError} className="text-ui-xs text-[var(--color-foreground-subtle)]">{gitError}</span> : null}
       {branch ? (
         <span
           title={branch}

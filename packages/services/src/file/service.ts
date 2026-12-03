@@ -22,6 +22,7 @@ import type { FileSystemService } from "#src/filesystem-service.js";
 export class FileService implements IFileService {
   private readonly treeChanges = new Emitter<FileTreeChange>();
   private readonly watchers = new Map<string, FSWatcher>();
+  private readonly subscriberCounts = new Map<string, number>();
   private readonly pendingPaths = new Map<string, Set<string>>();
   private readonly flushTimers = new Map<
     string,
@@ -81,11 +82,28 @@ export class FileService implements IFileService {
   onDynamicFileTreeChanged(params: {
     rootPath: string;
   }): Event<FileTreeChange> {
-    this.ensureWatcher(params.rootPath);
-    return (listener) =>
-      this.treeChanges.event((change) => {
-        if (change.rootPath === params.rootPath) listener(change);
+    const { rootPath } = params;
+    return (listener) => {
+      this.subscriberCounts.set(rootPath, (this.subscriberCounts.get(rootPath) ?? 0) + 1);
+      this.ensureWatcher(rootPath);
+      const subscription = this.treeChanges.event((change) => {
+        if (change.rootPath === rootPath) listener(change);
       });
+      let disposed = false;
+      return {
+        dispose: () => {
+          if (disposed) return;
+          disposed = true;
+          subscription.dispose();
+          const remaining = (this.subscriberCounts.get(rootPath) ?? 1) - 1;
+          if (remaining > 0) this.subscriberCounts.set(rootPath, remaining);
+          else {
+            this.subscriberCounts.delete(rootPath);
+            this.releaseWatcher(rootPath);
+          }
+        },
+      };
+    };
   }
 
   /** 释放所有 watcher（Host dispose / 测试收尾）；应用退出时由进程回收兜底。 */
@@ -95,6 +113,7 @@ export class FileService implements IFileService {
     this.pendingPaths.clear();
     for (const watcher of this.watchers.values()) watcher.close();
     this.watchers.clear();
+    this.subscriberCounts.clear();
     this.treeChanges.dispose();
   }
 
@@ -117,7 +136,7 @@ export class FileService implements IFileService {
     };
 
     watcher.on("change", (_event, filename) => {
-      if (!filename) return;
+      if (!filename || this.watchers.get(rootPath) !== watcher) return;
       const relative = String(filename).split(sep).join("/");
       // .git 内部对象频繁变动，刷新文件树也不会显示它们。
       if (relative === ".git" || relative.startsWith(".git/")) return;
@@ -133,15 +152,21 @@ export class FileService implements IFileService {
       this.flushTimers.set(rootPath, setTimeout(flush, 250));
     });
 
-    const close = (): void => {
-      this.watchers.delete(rootPath);
-      this.pendingPaths.delete(rootPath);
-      const timer = this.flushTimers.get(rootPath);
-      if (timer) clearTimeout(timer);
-      this.flushTimers.delete(rootPath);
-    };
-    watcher.on("error", close);
-    watcher.on("close", close);
+    watcher.on("error", () => {
+      if (this.watchers.get(rootPath) === watcher) this.releaseWatcher(rootPath);
+    });
+    watcher.on("close", () => {
+      if (this.watchers.get(rootPath) === watcher) this.releaseWatcher(rootPath);
+    });
     this.watchers.set(rootPath, watcher);
+  }
+
+  private releaseWatcher(rootPath: string): void {
+    const watcher = this.watchers.get(rootPath);
+    this.watchers.delete(rootPath);
+    watcher?.close();
+    this.pendingPaths.delete(rootPath);
+    clearTimeout(this.flushTimers.get(rootPath));
+    this.flushTimers.delete(rootPath);
   }
 }

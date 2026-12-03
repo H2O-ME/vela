@@ -12,7 +12,7 @@ import type { SessionRepository } from "./session-repository.js";
 import type { SessionFramePublisher } from "./session-frame-publisher.js";
 import type { AttachmentContentReader } from "./attachment-store.js";
 import { createServiceLogger } from "./service-logger.js";
-import { isAbort, toChatHistory } from "./session-turn-input.js";
+import { hydrateChatHistory, isAbort, type HydratedChatHistory } from "./session-turn-input.js";
 import {
   buildCompactPrompt,
   buildCompactSummaryMessage,
@@ -21,7 +21,6 @@ import {
   resolveCompactThreshold,
   resolveOutputReserve,
   shouldCompact,
-  splitHistoryForCompact,
 } from "./session-compaction.js";
 
 /**
@@ -150,6 +149,7 @@ export class SessionCompactor {
   async compactNow(input: {
     sessionId: string;
     model: ModelSelection;
+    signal: AbortSignal;
     providerConfig: {
       baseUrl: string | null;
       apiKey: string | null;
@@ -163,17 +163,17 @@ export class SessionCompactor {
       apiKey: input.providerConfig.apiKey,
       kind: input.providerConfig.kind,
     });
-    const history = await toChatHistory(
+    const history = await hydrateChatHistory(
       this.sessions.readRows(input.sessionId),
       this.attachmentReader,
     );
+    if (input.signal.aborted) return { compacted: false };
     const result = await this.compactIfNeeded({
       sessionId: input.sessionId,
-      turnId: "",
       provider,
       model: input.model,
       history,
-      signal: new AbortController().signal,
+      signal: input.signal,
       force: true,
       origin: "manual",
     });
@@ -182,40 +182,30 @@ export class SessionCompactor {
 
   async compactIfNeeded(input: {
     sessionId: string;
-    turnId: string;
     provider: ModelProvider;
     model: ModelSelection;
-    history: ChatMessage[];
+    history: HydratedChatHistory;
     signal: AbortSignal;
     /** 手动 /compact：跳过阈值判断，只要存在可摘要的历史就执行。 */
     force?: boolean;
     origin?: "auto" | "manual";
   }): Promise<ChatMessage[] | null> {
-    const { sessionId, turnId, provider, model, history, signal } = input;
+    const { sessionId, provider, model, history, signal } = input;
+    signal.throwIfAborted();
+    const retained = history.retainedTurn;
+    if (!retained) return null;
     const decision = shouldCompact({
-      messages: history,
+      messages: history.messages,
       lastInputTokens: this.lastInputTokens.get(sessionId) ?? null,
       contextWindow: this.resolveContextWindow?.(model) ?? null,
       maxOutputTokens: this.resolveMaxOutputTokens?.(model) ?? null,
       consecutiveFailures: this.failures.get(sessionId) ?? 0,
     });
-    if (input.force === true) {
-      const userCount = history.filter(
-        (message) => message.role === "user",
-      ).length;
-      if (userCount < 1) return null;
-    } else if (!decision.compact) {
+    if (!input.force && !decision.compact) {
       return null;
     }
 
-    // marker 属于上一轮（压缩发生在上一轮末尾与下一轮输入之间）。
-    const previousTurnId = this.sessions
-      .readRows(sessionId)
-      .filter((row) => row.turnId !== turnId)
-      .at(-1)?.turnId;
-    if (!previousTurnId) return null;
-
-    const marker = this.frames.appendRow(sessionId, previousTurnId, {
+    const marker = this.frames.appendRow(sessionId, retained.turnId, {
       kind: "timelineMarker",
       lane: "assistantWork",
       marker: {
@@ -227,17 +217,19 @@ export class SessionCompactor {
     }) as ConversationRowOf<"timelineMarker">;
 
     try {
-      const { summarized, preserved } = splitHistoryForCompact(history);
+      // 保留最近一轮由 `HydratedChatHistory.retainedTurn` 决定（ZCode auto 模式
+      // 同样只保留最近 1 个 assistant-started round；水合层已有分叉/边界处理，
+      // 不再用 splitHistoryForCompact 按最后一条 user 猜边界）。
+      const summarized = history.messages.slice(0, retained.messageIndex);
+      const preserved = history.messages.slice(retained.messageIndex);
       // 修复依据：ZCode `capCompactSummaryMaxOutputTokens` 把摘要上限直接取
       // Auto Compact 的输出预留。旧的固定 8K 常量（COMPACT_DEFAULTS.summaryMaxTokens）
       // 在大窗口会话上会让摘要被 length 截断，拿不到 </summary> → 连续 3 次
       // compact.summary-missing 后熔断。预留就是触发压缩时正好空出来的窗口，
       // 用它作摘要上限既足够又不会挤掉保留段。
-      const contextWindow = this.resolveContextWindow?.(model) ?? null;
-      const maxOutputTokens = this.resolveMaxOutputTokens?.(model) ?? null;
       const summaryMaxTokens = resolveOutputReserve(
-        contextWindow ?? 200_000,
-        maxOutputTokens,
+        this.resolveContextWindow?.(model) ?? 200_000,
+        this.resolveMaxOutputTokens?.(model) ?? null,
       );
       let text = "";
       for await (const event of provider.streamChat({
@@ -252,6 +244,7 @@ export class SessionCompactor {
       })) {
         if (event.type === "text.delta") text += event.text;
       }
+      signal.throwIfAborted();
       const summary = extractCompactSummary(text);
       if (summary === null) throw new Error("compact.summary-missing");
 
@@ -264,6 +257,7 @@ export class SessionCompactor {
           status: "success" as const,
           tokensAfter,
           summary,
+          preservedFromRowId: retained.rowId,
         },
       };
       this.frames.updateRow(sessionId, next, { op: "row.upserted", row: next });
@@ -271,7 +265,7 @@ export class SessionCompactor {
       this.lastInputTokens.set(sessionId, tokensAfter);
       return nextHistory;
     } catch (error) {
-      const cancelled = isAbort(error);
+      const cancelled = signal.aborted || isAbort(error);
       const next = {
         ...marker,
         marker: {
@@ -280,7 +274,11 @@ export class SessionCompactor {
         },
       };
       this.frames.updateRow(sessionId, next, { op: "row.upserted", row: next });
-      if (cancelled) throw error;
+      if (cancelled) {
+        if (input.origin === "manual") return null;
+        signal.throwIfAborted();
+        throw error;
+      }
       // 连续失败达到上限后交给 shouldCompact 短路，不再每轮都额外请求一次。
       this.failures.set(sessionId, (this.failures.get(sessionId) ?? 0) + 1);
       return null;

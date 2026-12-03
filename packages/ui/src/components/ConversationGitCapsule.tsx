@@ -31,7 +31,8 @@ export function ConversationGitCapsule({
     state.projects.find((project) => project.id === state.activeProjectId)
       ?.rootPath ?? null,
   );
-  const revision = useVelaStore((state) => state.revision);
+  const phase = useVelaStore((state) => state.control.phase);
+  const [error, setError] = useState<string | null>(null);
   const [files, setFiles] = useState<Array<{ path: string; status: string }>>(
     [],
   );
@@ -39,27 +40,31 @@ export function ConversationGitCapsule({
   const triggerRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
+    setError(null);
     if (!rootPath) {
       setFiles([]);
       return;
     }
     let disposed = false;
-    // 只在挂载、切项目与每轮结束（revision 变化）时重查：git 服务是查询式，
-    // 没有变更事件；运行中不逐帧轮询，避免每次 delta 都跑 git status。
+    // 项目和阶段变化时查询，流式文字增量不触发 Git 子进程。
     void gitService
       .status({ rootPath })
       .then((result) => {
         if (disposed) return;
         setFiles(result.isRepository ? result.files : []);
       })
-      .catch(() => {
-        if (!disposed) setFiles([]);
+      .catch((error: unknown) => {
+        if (!disposed) {
+          setFiles([]);
+          setError(error instanceof Error ? error.message : String(error));
+        }
       });
     return () => {
       disposed = true;
     };
-  }, [gitService, rootPath, revision]);
+  }, [gitService, rootPath, phase]);
 
+  if (error) return <span role="status" title={error} className="max-w-72 truncate text-ui-xs text-[var(--color-foreground-subtle)]">{error}</span>;
   if (files.length === 0) return null;
 
   // 浮层向上展开（side="top"，照 ZCode ConversationStatusPanel）：胶囊在

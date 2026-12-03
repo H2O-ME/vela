@@ -218,4 +218,18 @@ export const migrations: readonly SqliteMigration[] = [
      */
     statements: [`ALTER TABLE sessions ADD COLUMN reasoning_level TEXT`],
   },
+  {
+    id: "0009_session_input_queue",
+    appVersion: "0.1.0",
+    statements: [
+      `CREATE TABLE session_input_queue (
+        session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+        queue_item_id TEXT NOT NULL,
+        position INTEGER NOT NULL,
+        state TEXT NOT NULL CHECK (state IN ('queued', 'promoting', 'starting')),
+        payload TEXT NOT NULL,
+        PRIMARY KEY (session_id, queue_item_id)
+      )`,
+    ],
+  },
 ];

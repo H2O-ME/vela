@@ -1,10 +1,11 @@
 import { z } from "zod";
 import {
   chatAttachmentRefSchema,
-  checkEndpointUrl,
   permissionDecisionSchema,
+  permissionOptionIdSchema,
+  externalReadScopeSchema,
   permissionUpdateSchema,
-  providerModelSchema,
+  providerUpsertInputSchema,
   requestedDeliverySchema,
   sessionCreateInputSchema,
   sessionListQuerySchema,
@@ -78,46 +79,19 @@ export const schemas = {
   agentStopSubagent: z
     .object({ sessionId: id, taskId: id, executionId: id })
     .strict(),
+  revokeExternalRead: z.object({ sessionId: id, scope: externalReadScopeSchema }).strict(),
+  externalReadGrants: z.array(externalReadScopeSchema),
   agentPermission: z
     .object({
       sessionId: id,
       interactionId: id,
       decision: permissionDecisionSchema,
+      optionId: permissionOptionIdSchema.optional(),
       sessionPermissionUpdates: z.array(permissionUpdateSchema).optional(),
     })
     .strict(),
 
-  providerUpsert: z
-    .object({
-      id: id.optional(),
-      name: z.string().min(1),
-      kind: z.string().min(1),
-      // 与 `providerUpsertInputSchema` 同一条校验：频道边界是 renderer
-      // 不可信的那一侧，不能只靠 UI 表单拦。仅 http(s)、不得内嵌凭据；
-      // 环回与私网放行（本地推理服务是一等场景）。
-      baseUrl: z
-        .string()
-        .superRefine((value, ctx) => {
-          if (value.trim().length === 0) return;
-          const checked = checkEndpointUrl(value);
-          if (checked.ok) return;
-          ctx.addIssue({
-            code: "custom",
-            message:
-              checked.error === "unsupported_protocol"
-                ? "Base URL 必须以 http:// 或 https:// 开头"
-                : checked.error === "credentials"
-                  ? "请不要把账号密码写进 Base URL，密钥请填在 API Key 字段"
-                  : "Base URL 格式不正确",
-          });
-        })
-        .nullable()
-        .optional(),
-      apiKey: z.string().optional(),
-      models: z.array(providerModelSchema).optional(),
-      enabled: z.boolean().optional(),
-    })
-    .strict(),
+  providerUpsert: providerUpsertInputSchema,
   providerId: z.object({ providerId: id }).strict(),
 
   fileReaddir: z

@@ -30,192 +30,156 @@ import {
  *    去重表永久占用 key。
  */
 export class ChannelClient implements IChannelClient, IDisposable {
-  private readonly peer: RpcPeer;
   private readonly subscriptions = new Map<string, Subscription>();
   private readonly unsubscribers: Array<() => void> = [];
-  private readonly activeCancellations = new Set<() => void>();
-  /**
-   * Initialize 门（ZCode `whenInitialized`）：服务端 `ready()` 之前，
-   * call/listen 全部入队，收到 `rpc.ready` 后按序回放。
-   * 没有 it 时，客户端先于服务端注册完成的请求会撞"未知频道 1s 超时"。
-   */
-  private ready = false;
-  private readonly queued: Array<() => void> = [];
+  private readonly calls = new Set<AbortController>();
+  private readonly queued = new Set<() => void>();
   private nextSubscriptionId = 1;
+  private ready = false;
   private disposed = false;
 
-  constructor(peer: RpcPeer) {
-    this.peer = peer;
-
-    this.unsubscribers.push(
-      peer.onNotification(RpcVerbs.Ready, () => {
-        this.ready = true;
-        for (const replay of this.queued.splice(0)) replay();
-      }),
-    );
-
-    this.unsubscribers.push(
-      peer.onNotification(RpcVerbs.Event, (params) => {
-        const envelope = params as EventEnvelope | undefined;
-        if (!envelope) return;
-        this.subscriptions.get(envelope.subscriptionId)?.emitter.fire(envelope.data);
-      }),
-    );
-
-    this.unsubscribers.push(
-      peer.onNotification(RpcVerbs.EventError, (params) => {
-        const envelope = params as
-          | (EventEnvelope & { name?: string; message?: string })
-          | undefined;
-        if (!envelope) return;
-        // 订阅失败 = 这条事件流终结。清掉登记并释放 emitter，
-        // 之后不会再有任何推送落到它上面。
-        const subscription = this.subscriptions.get(envelope.subscriptionId);
-        this.subscriptions.delete(envelope.subscriptionId);
-        subscription?.emitter.dispose();
-        console.error(
-          "RPC event subscription failed:",
-          subscription?.channel ?? envelope.subscriptionId,
-          envelope.message ?? "unknown error",
-        );
-      }),
-    );
+  constructor(private readonly peer: RpcPeer) {
+    this.unsubscribers.push(peer.onNotification(RpcVerbs.Ready, () => {
+      this.ready = true;
+      for (const start of this.queued) start();
+      this.queued.clear();
+    }));
+    this.unsubscribers.push(peer.onNotification(RpcVerbs.Event, (params) => {
+      const envelope = params as EventEnvelope | undefined;
+      if (envelope) this.subscriptions.get(envelope.subscriptionId)?.fire(envelope.data);
+    }));
+    this.unsubscribers.push(peer.onNotification(RpcVerbs.EventError, (params) => {
+      const error = params as { subscriptionId: string; message?: string } | undefined;
+      if (error) this.subscriptions.get(error.subscriptionId)?.fail(new Error(error.message ?? "RPC event failed"));
+    }));
+    const closed = peer.onDidClose(() => this.dispose());
+    this.unsubscribers.push(() => closed.dispose());
   }
 
   getChannel<T extends IChannel>(channelName: string): T {
     return {
-      call: <TResult>(
-        command: string,
-        arg?: unknown,
-        cancellationToken?: CancellationToken,
-      ): Promise<TResult> => {
-        if (this.disposed) {
-          return Promise.reject(new Error("ChannelClient is disposed"));
-        }
-        if (cancellationToken?.isCancellationRequested) {
-          return Promise.reject(new Error("Cancelled"));
-        }
-
-        const request: CallRequest = { channel: channelName, command, arg };
-        const signal = cancellationToken ? toAbortSignal(cancellationToken) : undefined;
-        const call = this.peer.call(RpcVerbs.Call, request, signal) as Promise<TResult>;
-        if (this.ready) return call;
-        return new Promise<TResult>((resolve, reject) => {
-          this.queued.push(() => call.then(resolve, reject));
-        });
-      },
-
-      listen: <TEvent>(event: string, arg?: unknown): EventType<TEvent> =>
+      call: <TResult>(command: string, arg?: unknown, token?: CancellationToken) =>
+        this.call<TResult>({ channel: channelName, command, arg }, token),
+      listen: <TEvent>(event: string, arg?: unknown) =>
         this.createEvent<TEvent>(channelName, event, arg),
     } as T;
+  }
+
+  private async call<T>(request: CallRequest, token?: CancellationToken): Promise<T> {
+    if (this.disposed) throw new Error("ChannelClient is disposed");
+    if (token?.isCancellationRequested) throw new Error("Cancelled");
+    const controller = new AbortController();
+    this.calls.add(controller);
+    const cancelled = token?.onCancellationRequested(() => controller.abort());
+    try {
+      return await this.whenReady(
+        () => this.peer.call(RpcVerbs.Call, request, controller.signal) as Promise<T>,
+        controller.signal,
+      );
+    } finally {
+      this.calls.delete(controller);
+      cancelled?.dispose();
+    }
+  }
+
+  private whenReady<T>(send: () => Promise<T>, signal: AbortSignal): Promise<T> {
+    if (signal.aborted) return Promise.reject(new Error("Cancelled"));
+    if (this.ready) return send();
+    return new Promise<T>((resolve, reject) => {
+      // 与桌面启动等待端口的时限一致。只限制握手，正常长任务仍由 RpcPeer 管理。
+      const timer = setTimeout(() => {
+        signal.removeEventListener("abort", cancel);
+        this.queued.delete(start);
+        reject(new Error("Timed out waiting for RPC ready"));
+      }, 30_000);
+      const start = () => {
+        clearTimeout(timer);
+        signal.removeEventListener("abort", cancel);
+        resolve(send());
+      };
+      const cancel = () => {
+        clearTimeout(timer);
+        this.queued.delete(start);
+        reject(new Error(this.disposed ? "ChannelClient is disposed" : "Cancelled"));
+      };
+      this.queued.add(start);
+      signal.addEventListener("abort", cancel, { once: true });
+    });
   }
 
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
-    for (const off of this.unsubscribers) off();
-    this.unsubscribers.length = 0;
-    for (const [id, subscription] of this.subscriptions) {
-      this.disposeOnServer(id);
-      subscription.emitter.dispose();
+    for (const off of this.unsubscribers.splice(0)) off();
+    for (const controller of this.calls) controller.abort();
+    for (const subscription of [...this.subscriptions.values()]) {
+      subscription.fail(new Error("ChannelClient is disposed"));
     }
-    this.subscriptions.clear();
-    for (const cancel of this.activeCancellations) cancel();
-    this.activeCancellations.clear();
+    this.queued.clear();
   }
 
-  private createEvent<TEvent>(
-    channelName: string,
-    event: string,
-    arg: unknown,
-  ): EventType<TEvent> {
-    let subscriptionId: string | null = null;
-    let failure: Error | null = null;
-    // 订阅失败发生在 `rpc.listen` 的回包里，而事件流本身没有错误通道。
-    // 把错误交给调用方注册的 onError 回调，避免 UI 永远停在"加载中"。
+  private createEvent<T>(channel: string, event: string, arg: unknown): EventType<T> {
+    let stop: (() => void) | undefined;
+    let failure: Error | undefined;
     const errorHandlers = new Set<(error: unknown) => void>();
-    const notifyError = (error: unknown): void => {
-      for (const handler of [...errorHandlers]) handler(error);
-    };
-
-    const emitter = new Emitter<TEvent>({
+    const emitter = new Emitter<T>({
       onWillAddFirstListener: () => {
-        if (this.disposed) {
-          failure = new Error("ChannelClient is disposed");
-          notifyError(failure);
-          return;
-        }
-
-        // 先分配 id 并登记，再发请求：推送若先于回包到达，也能找到目标 emitter。
-        subscriptionId = String(this.nextSubscriptionId++);
-        this.subscriptions.set(subscriptionId, {
-          channel: channelName + "." + event,
-          emitter: emitter as Emitter<unknown>,
-        });
-
-        const request: ListenRequest = { channel: channelName, event, arg, subscriptionId };
-        const listen = this.peer.call(RpcVerbs.Listen, request).catch((error: unknown) => {
-          if (!subscriptionId) return;
-          this.subscriptions.delete(subscriptionId);
-          emitter.dispose();
-          failure = error instanceof Error ? error : new Error(String(error));
-          console.error("RPC event subscription failed:", channelName + "." + event, failure);
-          notifyError(failure);
-        });
-        // 服务端 ready 之前订阅也排队；否则首帧事件可能快于频道注册。
-        if (!this.ready) this.queued.push(() => void listen);
+        const id = String(this.nextSubscriptionId++);
+        const controller = new AbortController();
+        let sent = false;
+        // 保留每次订阅的身份。旧 listen 的迟到失败不能终止重新订阅后的事件。
+        const close = () => {
+          this.subscriptions.delete(id);
+          stop = undefined;
+          controller.abort();
+          if (sent) {
+            void this.peer.call(RpcVerbs.Dispose, { subscriptionId: id }).catch(() => {});
+          }
+        };
+        stop = close;
+        const subscription: Subscription = {
+          fire: (data) => emitter.fire(data as T),
+          fail: (error) => {
+            if (stop !== close) return;
+            close();
+            failure = error instanceof Error ? error : new Error(String(error));
+            emitter.dispose();
+            for (const handler of [...errorHandlers]) {
+              try { handler(failure); }
+              catch (listenerError) { console.error("RPC subscription error listener failed", listenerError); }
+            }
+            errorHandlers.clear();
+          },
+        };
+        this.subscriptions.set(id, subscription);
+        const request: ListenRequest = { channel, event, arg, subscriptionId: id };
+        void this.whenReady(() => {
+          sent = true;
+          return this.peer.call(RpcVerbs.Listen, request, controller.signal);
+        }, controller.signal).catch(subscription.fail);
       },
-
-      onDidRemoveLastListener: () => {
-        if (!subscriptionId) return;
-        this.subscriptions.delete(subscriptionId);
-        if (!this.disposed) {
-          this.disposeOnServer(subscriptionId);
-        }
-        subscriptionId = null;
-      },
+      onDidRemoveLastListener: () => stop?.(),
     });
-
-    // 不在构造期判断 failure：listen 是异步的，失败只会发生在首个监听器之后。
-    // 后加入的监听器也必须能拿到已经发生的失败，否则重试方看不到原因。
-    return ((listener, onError) => {
-      if (failure) {
-        onError?.(failure);
+    return (listener, onError) => {
+      if (failure || this.disposed) {
+        onError?.(failure ?? new Error("ChannelClient is disposed"));
         return { dispose() {} };
       }
       if (onError) errorHandlers.add(onError);
       const disposable = emitter.event(listener);
       return {
-        dispose: () => {
+        dispose() {
           if (onError) errorHandlers.delete(onError);
           disposable.dispose();
         },
       };
-    }) as EventType<TEvent>;
-  }
-
-  private disposeOnServer(subscriptionId: string): void {
-    void this.peer.call(RpcVerbs.Dispose, { subscriptionId }).catch(() => {
-      // 释放失败不影响本地状态：本地已经摘掉订阅，服务端多留一个空订阅
-      // 也只会随连接销毁而消失。这里不重试，避免在关闭路径上打出二次错误。
-    });
+    };
   }
 }
 
 interface Subscription {
-  channel: string;
-  emitter: Emitter<unknown>;
-}
-
-/** CancellationToken → AbortSignal。 */
-function toAbortSignal(token: CancellationToken): AbortSignal {
-  const controller = new AbortController();
-  if (token.isCancellationRequested) {
-    controller.abort();
-  } else {
-    token.onCancellationRequested(() => controller.abort());
-  }
-  return controller.signal;
+  fire(data: unknown): void;
+  fail(error: unknown): void;
 }
 
 export type { IDisposable };

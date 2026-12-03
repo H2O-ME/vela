@@ -157,13 +157,11 @@ function subscribe(entry: SessionEntry): void {
   entry.subscription = null;
   clearSnapshotTimer(entry);
 
-  if (!entry.hasSnapshot) {
-    entry.snapshotTimer = setTimeout(() => {
-      entry.snapshotTimer = null;
-      if (generation !== entry.generation) return;
-      fail(entry, new Error("session.subscribe-timeout"));
-    }, SNAPSHOT_TIMEOUT_MS);
-  }
+  entry.snapshotTimer = setTimeout(() => {
+    entry.snapshotTimer = null;
+    if (generation !== entry.generation) return;
+    fail(entry, new Error("session.subscribe-timeout"));
+  }, SNAPSHOT_TIMEOUT_MS);
 
   const event = services.agentService.onDynamicSessionEvent({
     sessionId: entry.sessionId,
@@ -270,7 +268,11 @@ export function loadOlderSession(
       // firstRowId 是全序首行的权威标记，合并只扩窗口不改它。
       entry.projection = { ...current, rows };
     })
-    .catch(() => undefined)
+    .catch((error: unknown) => {
+      if (entries.get(sessionId) === entry && workbench?.getState().activeSessionId === sessionId) {
+        workbench.setState({ errorMessage: describeError(error) });
+      }
+    })
     .finally(() => {
       entry.loadingOlder = false;
       publish(entry);
@@ -279,7 +281,7 @@ export function loadOlderSession(
 
 /** 只有当前会话的更新才写进 workbench；keep-warm 会话只更新自己的 entry。 */
 function publish(entry: SessionEntry): void {
-  if (!workbench || workbench.getState().activeSessionId !== entry.sessionId)
+  if (!workbench || entries.get(entry.sessionId) !== entry || workbench.getState().activeSessionId !== entry.sessionId)
     return;
   if (entry.status === "error") {
     workbench.setState({

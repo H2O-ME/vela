@@ -2,6 +2,8 @@ import { ServiceChannels } from "@vela/shared";
 import type {
   ChatAttachmentRef,
   ConversationFrame,
+  ExternalReadScope,
+  PermissionOptionId,
   PermissionDecision,
   PermissionUpdate,
   RequestedDelivery,
@@ -106,6 +108,8 @@ export interface IAgentService {
     taskId: string;
     executionId: string;
   }): Promise<{ stopped: boolean }>;
+  listExternalReadGrants(input: { sessionId: string }): Promise<ExternalReadScope[]>;
+  revokeExternalReadGrant(input: { sessionId: string; scope: ExternalReadScope }): Promise<{ ok: true }>;
   respondPermission(input: {
     sessionId: string;
     /**
@@ -115,6 +119,7 @@ export interface IAgentService {
      */
     interactionId: string;
     decision: PermissionDecision;
+    optionId?: PermissionOptionId;
     /**
      * 会话级规则更新（例如"本会话始终允许 Write"）。
      * 形状照 ZCode `PermissionUpdate`；当前只消费 `behavior: "allow"`。

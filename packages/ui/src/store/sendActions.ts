@@ -2,6 +2,7 @@ import type { ServiceAccess } from "@vela/client";
 import { composerScopeKey, writeComposerDrafts } from "../lib/composerDrafts.js";
 import { describeError } from "../lib/errors.js";
 import { submitQueueEdit } from "./queueActions.js";
+import { selectQueueEditing } from "./selectors.js";
 import type { WorkbenchActions, WorkbenchState } from "./workbenchTypes.js";
 
 /**
@@ -38,18 +39,14 @@ export async function sendMessageAction(
     return false;
   }
 
-  // 队列编辑态：发送 = 原地替换该项（见 queueActions.submitQueueEdit）。
-  if (get().queueEditing) {
-    const accepted = await submitQueueEdit(set, get, requireServices, text);
-    return accepted !== false;
-  }
-
   // 草稿按发送时所在作用域清空：草稿页首发会换 activeSessionId，事后清会清错框。
   const sourceScope = composerScopeKey(get());
+  const submittedDraft = sourceScope ? get().composerDrafts[sourceScope] : undefined;
 
   // 闸门覆盖 createSession：两次快速 Enter 都看到无会话时会各建一条。
   sendInFlight = true;
   try {
+    if (selectQueueEditing(get())) return await submitQueueEdit(set, get, requireServices, text);
     // ZCode 草稿页不要求先建任务，首次提交才落任务。Vela 的会话即任务载体：
     // 没有活跃会话时先 createSession 并等待选中，再发送这条首条消息。
     let sessionId = get().activeSessionId;
@@ -67,7 +64,7 @@ export async function sendMessageAction(
         ? { attachments: options.attachments }
         : {}),
     });
-    if (sourceScope) {
+    if (sourceScope && get().composerDrafts[sourceScope] === submittedDraft) {
       const drafts = { ...get().composerDrafts };
       delete drafts[sourceScope];
       writeComposerDrafts(drafts);

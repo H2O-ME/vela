@@ -140,11 +140,30 @@ export async function dispatchToolCall(
     };
   }
 
+  let readPromptNumber = 0;
   const context: ToolContext = {
     rootPath: request.rootPath,
     sessionId: request.sessionId,
     toolCallId: call.toolCallId,
     signal: request.signal,
+    onReadAccessReady: reportStart,
+    requestExternalRead: async (scope) => {
+      request.signal.throwIfAborted();
+      const decision = await request.permissions.request({
+        requestId: [request.turnId, call.toolCallId, "read", ++readPromptNumber].join(":"),
+        sessionId: request.sessionId,
+        turnId: request.turnId,
+        toolCallId: call.toolCallId,
+        toolName: call.toolName,
+        sideEffect: "read",
+        needsApproval: true,
+        input: args,
+        reason: "工具申请读取项目外的" + (scope.kind === "file" ? "文件" : "目录"),
+        externalRead: scope,
+      }, request.signal);
+      request.signal.throwIfAborted();
+      if (decision !== "allow") throw new ExternalReadDeniedError(MESSAGES.permissionDenied);
+    },
     reportProgress: () => {
       // 工具进度暂不入行；保留接口以便后续接 toolCall.progress。
     },
@@ -198,11 +217,14 @@ export async function dispatchToolCall(
   }
 
   // 即将真正执行：对应 ZCode `ToolCallStarted` 的投递时机 —— handler 动手之前。
-  try {
-    request.onBeforeInvoke?.();
-  } catch {
-    // 见 onBeforeInvoke 声明：观察者异常不能变成工具失败。
+  function reportStart(): void {
+    try {
+      request.onBeforeInvoke?.();
+    } catch {
+      // Observers cannot abort tool execution.
+    }
   }
+  if (!tool.requiresReadPath) reportStart();
 
   try {
     // 中止必须**立刻**结算，不等工具自己返回（ZCode `tool/executor/timeout.ts:161-185`
@@ -238,6 +260,9 @@ export async function dispatchToolCall(
     return { ok: true, text: truncateResult(text) };
   } catch (error) {
     if (request.signal.aborted) throw error;
+    if (error instanceof ExternalReadDeniedError) {
+      return { ok: false, error: { code: "permission_denied", detail: error.message, disposition: "error" } };
+    }
     // handler 抛错 = 执行路径异常：照 ZCode `call-runner.ts` 的 catch 分支
     // 发 ToolCallError，而不是伪造一条 success:false 的"结果"。
     return {
@@ -254,6 +279,8 @@ export async function dispatchToolCall(
 function describeError(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
+
+class ExternalReadDeniedError extends Error {}
 
 /** 中止时工具结算用的拒绝理由（`isAbort` / `classifyModelError` 认这个 name）。 */
 function toolAbortError(): DOMException {

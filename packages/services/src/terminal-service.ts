@@ -1,4 +1,6 @@
-import pty from "@lydell/node-pty";
+import { statSync } from "node:fs";
+import { createRequire } from "node:module";
+import type { IPty } from "@lydell/node-pty";
 import { Emitter, type Event } from "@vela/rpc";
 import { buildBaseEnv } from "#src/process.js";
 
@@ -20,54 +22,104 @@ import { buildBaseEnv } from "#src/process.js";
 
 interface TerminalSession {
   id: string;
-  process: pty.IPty;
+  process: IPty;
   dataEmitter: Emitter<string>;
   exitEmitter: Emitter<{ exitCode: number | null }>;
-  disposers: Array<() => void>;
+  initialOutput: string | null;
+  exited: Promise<void>;
 }
 
 const DEFAULT_COLS = 100;
 const DEFAULT_ROWS = 30;
+const loadNativeModule = createRequire(import.meta.url);
 
 export class TerminalService {
   private readonly sessions = new Map<string, TerminalSession>();
+  private readonly stopping = new Set<Promise<void>>();
+  private closed = false;
   private counter = 0;
 
-  create(input: { rootPath: string; cols: number; rows: number }): {
+  async create(input: { rootPath: string; cols: number; rows: number }): Promise<{
     terminalId: string;
     shell: string;
-  } {
+  }> {
+    if (this.closed) throw new Error("terminal.connection-closed");
+    if (!statSync(input.rootPath, { throwIfNoEntry: false })?.isDirectory()) {
+      throw new Error("终端工作目录不存在或无法访问。");
+    }
+    // 原生模块缺失时，只影响当前终端的创建；其它 Host 服务仍然可用。
     this.counter += 1;
     const terminalId = "term_" + String(this.counter);
 
     const shell = resolveShell();
-    const child = pty.spawn(shell.file, shell.args, {
-      name: "xterm-256color",
-      cols: input.cols || DEFAULT_COLS,
-      rows: input.rows || DEFAULT_ROWS,
-      cwd: input.rootPath,
-      env: buildBaseEnv() as Record<string, string>,
-    });
+    let pty: typeof import("@lydell/node-pty");
+    try {
+      pty = loadNativeModule("@lydell/node-pty");
+    } catch (cause) {
+      throw new Error("终端组件无法加载，请修复或重新安装 Vela。", { cause });
+    }
+    let child: IPty;
+    try {
+      child = pty.spawn(shell.file, shell.args, {
+        name: "xterm-256color",
+        cols: input.cols || DEFAULT_COLS,
+        rows: input.rows || DEFAULT_ROWS,
+        cwd: input.rootPath,
+        env: buildBaseEnv() as Record<string, string>,
+      });
+    } catch (cause) {
+      throw new Error(`无法启动 ${shell.file}。请检查 shell 路径与工作目录。 ${cause instanceof Error ? cause.message : String(cause)}`, { cause });
+    }
 
     const dataEmitter = new Emitter<string>();
     const exitEmitter = new Emitter<{ exitCode: number | null }>();
 
-    const onData = child.onData((data) => dataEmitter.fire(data));
+    let processExited!: () => void;
+    const exited = new Promise<void>((resolve) => { processExited = resolve; });
+    const session: TerminalSession = { id: terminalId, process: child, dataEmitter, exitEmitter, exited, initialOutput: "" };
+    this.sessions.set(terminalId, session);
+    const onData = child.onData((data) => {
+      if (session.initialOutput !== null) {
+        session.initialOutput = (session.initialOutput + data).slice(-64 * 1024);
+      }
+      dataEmitter.fire(data);
+    });
+    let reportEarlyExit: ((exitCode: number) => void) | undefined;
     const onExit = child.onExit((event) => {
+      reportEarlyExit?.(event.exitCode);
       exitEmitter.fire({ exitCode: event.exitCode ?? null });
-      this.dispose(terminalId);
+      this.sessions.delete(terminalId);
+      onData.dispose();
+      onExit.dispose();
+      dataEmitter.dispose();
+      exitEmitter.dispose();
+      processExited();
     });
 
-    this.sessions.set(terminalId, {
-      id: terminalId,
-      process: child,
-      dataEmitter,
-      exitEmitter,
-      disposers: [() => onData.dispose(), () => onExit.dispose()],
-    });
+    // ConPTY 在工作线程接通管道后才启动 shell；初始 pid 为 0，此时仍可能创建失败。
+    if (child.pid <= 0) {
+      try {
+        await new Promise<void>((resolve, reject) => {
+          const poll = setInterval(() => { if (child.pid > 0) finish(); }, 20);
+          const timeout = setTimeout(() => finish(new Error("终端启动超时。")), 10_000);
+          reportEarlyExit = (code) => finish(new Error(`终端启动失败（退出码 ${code}）。`));
+          function finish(error?: Error) {
+            clearInterval(poll);
+            clearTimeout(timeout);
+            reportEarlyExit = undefined;
+            if (error) reject(error);
+            else resolve();
+          }
+        });
+      } catch (error) {
+        this.dispose(terminalId);
+        throw error;
+      }
+    }
 
     // ZCode 的 terminal service create 同样把解析出的 shell 带回 UI：
     // 终端 tab 用它显示 shell 标签（PowerShell / bash / zsh…）。
+    if (this.closed) throw new Error("terminal.connection-closed");
     return { terminalId, shell: shell.file };
   }
 
@@ -83,9 +135,8 @@ export class TerminalService {
     const session = this.sessions.get(terminalId);
     if (!session) return;
     this.sessions.delete(terminalId);
-    for (const dispose of session.disposers) dispose();
-    session.dataEmitter.dispose();
-    session.exitEmitter.dispose();
+    this.stopping.add(session.exited);
+    void session.exited.then(() => this.stopping.delete(session.exited));
     try {
       session.process.kill();
     } catch {
@@ -93,16 +144,24 @@ export class TerminalService {
     }
   }
 
-  disposeAll(): void {
+  async disposeAll(): Promise<void> {
+    this.closed = true;
     for (const terminalId of [...this.sessions.keys()])
       this.dispose(terminalId);
+    await Promise.all(this.stopping);
   }
 
   /** 该终端的输出流。 */
   onData(terminalId: string): Event<string> {
     const session = this.sessions.get(terminalId);
     if (!session) throw new Error("terminal.not-found");
-    return session.dataEmitter.event;
+    return (listener) => {
+      const subscription = session.dataEmitter.event(listener);
+      const initialOutput = session.initialOutput;
+      session.initialOutput = null;
+      if (initialOutput) listener(initialOutput);
+      return subscription;
+    };
   }
 
   /** 该终端的退出事件。 */

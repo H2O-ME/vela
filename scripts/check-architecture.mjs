@@ -60,6 +60,7 @@ function parsePolicy(text) {
   let block = null;
   let current = null;
   let nestedKey = null;
+  let layerIndent = 0;
 
   for (const raw of lines) {
     const line = raw.replace(/#.*$/, "").trimEnd();
@@ -108,13 +109,18 @@ function parsePolicy(text) {
       }
       if (!current) throw new Error("modules 下的字段前缺少列表项");
       // 多行 layers 映射：`key: value`
-      if (nestedKey === "layers") {
+      if (nestedKey === "layers" && indent > layerIndent) {
         const entry = /^([A-Za-z]+):\s*(.*)$/.exec(trimmed);
         if (!entry) throw new Error(`layers 映射下无法解析: ${trimmed}`);
-        current.layers[entry[1]] = unquote(entry[2].trim());
+        const paths = entry[2].trim();
+        current.layers[entry[1]] = paths.startsWith("[") ? parseInlineList(paths) : unquote(paths);
         continue;
       }
-      if (applyModuleField(current, trimmed, (next) => (nestedKey = next), nestedKey)) continue;
+      if (nestedKey === "layers") nestedKey = null;
+      if (applyModuleField(current, trimmed, (next) => {
+        nestedKey = next;
+        if (next === "layers") layerIndent = indent;
+      }, nestedKey)) continue;
       // 数组续行：`- packages/x/src`
       if (trimmed.startsWith("- ") && nestedKey) {
         current[nestedKey].push(unquote(trimmed.slice(2).trim()));
@@ -251,7 +257,7 @@ function applyModuleField(module, text, rememberNested, nestedKey) {
   if (key === "layers") {
     module.layers = parseInlineMap(rest);
     // 空内联映射（`layers:`）意味着后续是缩进的多行 key: value。
-    rememberNested(rest === "" ? "layers" : rest === "{}" ? null : null);
+    rememberNested(rest === "" ? "layers" : null);
     return true;
   }
 
@@ -377,12 +383,11 @@ function isTypeOnlyImport(source, specifier) {
 /** 把 workspace 内的裸说明符解析到具体包与入口文件。 */
 function resolveWorkspaceSpecifier(specifier, policy) {
   if (!specifier.startsWith("@vela/")) return null;
-  const [scopeName, ...rest] = specifier.split("/");
-  const packageName = scopeName;
+  const [, packageName, ...rest] = specifier.split("/");
   const subpath = rest.length > 0 ? "./" + rest.join("/") : ".";
 
   const module = policy.modules.find((entry) =>
-    entry.roots.some((root) => root === `packages/${packageName.replace("@vela/", "")}/src`),
+    entry.roots.includes(`packages/${packageName}/src`),
   );
   if (!module) return { packageName, subpath, module: null };
 
@@ -395,7 +400,12 @@ function isPublicEntrypoint(module, subpath) {
     // 包的根入口由该模块 roots 下的 index.ts 承担
     return true;
   }
-  return module.publicEntrypoints.some((entry) => entry.endsWith(subpath.replace(/^\.\//, "")));
+  return module.roots.some((root) => {
+    const base = root + "/" + subpath.slice(2);
+    return [base, base + ".ts", base + ".tsx", base + ".d.ts", base + "/index.ts"].some(
+      (file) => module.publicEntrypoints.includes(file),
+    );
+  });
 }
 
 function layerOf(file, module) {
@@ -411,12 +421,14 @@ function layerOf(file, module) {
 
   const layers = Object.entries(module.layers ?? {});
   let best = null;
-  for (const [name, dir] of layers) {
-    if (!dir || dir === "[]") continue;
+  for (const [name, paths] of layers) {
     for (const root of module.roots) {
-      const absolute = join(ROOT, root, dir);
-      if (file === absolute || file.startsWith(absolute + sep)) {
-        if (!best || absolute.length > best.absolute.length) best = { name, absolute };
+      for (const dir of Array.isArray(paths) ? paths : [paths]) {
+        if (!dir) continue;
+        const absolute = join(ROOT, root, dir);
+        if (file === absolute || file.startsWith(absolute + sep)) {
+          if (!best || absolute.length > best.absolute.length) best = { name, absolute };
+        }
       }
     }
   }
@@ -493,7 +505,8 @@ function check() {
     }
 
     const importerLayer = layerOf(file, module);
-    const targets = [];
+    const targets = edges.get(module.id) ?? new Set();
+    edges.set(module.id, targets);
 
     for (const specifier of importSpecifiers(source)) {
       // domain 层禁止 IO / 定时器 / electron（type-only 导入放行）
@@ -530,7 +543,7 @@ function check() {
       if (!resolved?.module) continue;
       const targetModule = resolved.module;
       if (targetModule.id === module.id) continue;
-      targets.push(targetModule.id);
+      targets.add(targetModule.id);
 
       if (!module.requires.includes(targetModule.id)) {
         violations.push({
@@ -563,6 +576,7 @@ function check() {
 
       if (targetFound.module.id !== module.id) {
         const targetModule = targetFound.module;
+        targets.add(targetModule.id);
         const relativeTarget = toPosix(relative(ROOT, target));
         if (!module.requires.includes(targetModule.id)) {
           violations.push({
@@ -602,7 +616,6 @@ function check() {
       }
     }
 
-    edges.set(module.id, targets);
   }
 
   if (policy.global.forbidCycles) {
@@ -690,20 +703,14 @@ const scoped = args.has("--changed") ? filterChanged(all) : all;
 function filterChanged(violations) {
   let changed;
   try {
-    const output = execFileSync("git", ["diff", "--name-only", "HEAD"], {
-      cwd: ROOT,
-      encoding: "utf8",
-    });
-    changed = new Set(
-      output
-        .split(/\r?\n/)
-        .map((line) => line.trim())
-        .filter(Boolean),
-    );
+    const options = { cwd: ROOT, encoding: "utf8" };
+    const tracked = execFileSync("git", ["diff", "--name-only", "-z", "HEAD"], options);
+    const untracked = execFileSync("git", ["ls-files", "--others", "--exclude-standard", "-z"], options);
+    changed = new Set((tracked + untracked).split("\0").filter(Boolean));
   } catch {
     return violations;
   }
-  if (changed.size === 0) return violations;
+  if (changed.size === 0 || changed.has("architecture-policy.yaml") || changed.has("scripts/check-architecture.mjs")) return violations;
   return violations.filter(
     (item) => item.rule === "cycle" || changed.has(item.file),
   );

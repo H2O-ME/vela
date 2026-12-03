@@ -1,7 +1,7 @@
 import { useCallback, useMemo, useState } from "react";
 import { useVelaStore } from "../store/StoreProvider.js";
 import { useCommandCenterCommands } from "./useCommandCenterCommands.js";
-import type { SettingsSectionId } from "../components/settings/SettingsSearch.js";
+import type { SettingsSectionId } from "../lib/settingsPreferences.js";
 
 /**
  * 命令中心在 Workbench 侧的装配（ZCode `App.tsx` 的

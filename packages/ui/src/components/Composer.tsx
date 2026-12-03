@@ -10,7 +10,7 @@ import {
 } from "lucide-react";
 import { formatAttachmentSize } from "@vela/shared";
 import { useVelaStore } from "../store/StoreProvider.js";
-import { selectComposerText } from "../store/selectors.js";
+import { selectComposerText, selectQueueEditing } from "../store/selectors.js";
 import { composerScopeKey } from "../lib/composerDrafts.js";
 import { resolveChatPlaceholderKey } from "../lib/chatPlaceholder.js";
 import { parseAppSlashCommandInput } from "../lib/composerSlashCommands.js";
@@ -82,7 +82,7 @@ export function Composer({
   // 输入历史作用域沿用 composer 草稿的 scope（session:<id> / draft:<projectId>）。
   const historyScope = useVelaStore((state) => composerScopeKey(state));
   // 队列编辑态（ZCode editQueueItem 的单窗口简化）：发送 = 原地替换队列项。
-  const queueEditing = useVelaStore((state) => state.queueEditing);
+  const queueEditing = useVelaStore(selectQueueEditing);
   const cancelQueueEdit = useVelaStore((state) => state.cancelQueueEdit);
   // 布尔选择器只在 0↔n 之间翻转时触发重渲染，不会随流式 delta 抖动。
   const hasHistory = useVelaStore((state) => state.totalCount > 0);
@@ -248,7 +248,7 @@ export function Composer({
       timelineScrollRequests.request();
     }
     // 附件发送成功后清空已就绪项；队列编辑只替换文本，附件保持待发。
-    if (!queueEditing) attachments.clearReady();
+    if (!queueEditing) attachments.clearSent(attachmentRefs);
     // 历史只记"发送"，不记队列编辑（编辑替换的是已排队的旧文本）；空文本不记。
     if (!queueEditing && historyScope && value.length > 0) {
       const next = appendPromptHistoryEntry(historyEntries, value);

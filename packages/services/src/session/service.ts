@@ -150,7 +150,7 @@ export class SessionService implements ISessionService {
   }
 
   async rows(input: { sessionId: string }): Promise<ConversationRow[]> {
-    return this.sessions.readRows(input.sessionId);
+    return this.sessions.readDisplayRows(input.sessionId);
   }
 
   async rowsRange(input: RowsRangeQuery): Promise<RowsRangeResult> {

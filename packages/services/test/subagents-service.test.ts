@@ -178,6 +178,21 @@ test("updateAgent 重命名迁移禁用记录并删除旧文件", async () => {
   assert.throws(() => readFileSync(created.agent.path, "utf8"));
 });
 
+test("旧 profile 按实际文件名编辑，路径与身份不对应时保留两个配置", async () => {
+  const env = makeService("identity");
+  const config = { name: "reviewer", description: "Reviews", systemPrompt: "Review." };
+  writeAgent(env.userAgentsDir, "legacy.markdown", config);
+  const [legacy] = (await env.service.list({ workspacePath: "" })).userAgents;
+  assert.ok(legacy);
+  const other = (await env.service.createAgent({ config: { ...config, name: "writer" } })).agent;
+  const original = readFileSync(other.path, "utf8");
+  await assert.rejects(env.service.deleteAgent({ agentId: legacy.id, filePath: other.path }));
+  await assert.rejects(env.service.updateAgent({ agentId: legacy.id, config, oldFilePath: other.path }));
+  assert.equal(readFileSync(other.path, "utf8"), original);
+  assert.equal((await env.service.updateAgent({ agentId: legacy.id, config })).agent.path, legacy.path);
+  assert.equal((await env.service.list({ workspacePath: "" })).userAgents.length, 2);
+});
+
 test("createAgent 拒绝内置名与非法名称", async () => {
   const env = makeService("validate");
   await assert.rejects(

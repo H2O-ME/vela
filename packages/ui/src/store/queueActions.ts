@@ -1,5 +1,5 @@
 import type { ServiceAccess } from "@vela/client";
-import { composerScopeKey, writeComposerDrafts } from "../lib/composerDrafts.js";
+import { selectQueueEditing } from "./selectors.js";
 import { describeError } from "../lib/errors.js";
 import type { WorkbenchActions, WorkbenchState } from "./workbenchTypes.js";
 
@@ -7,7 +7,7 @@ import type { WorkbenchActions, WorkbenchState } from "./workbenchTypes.js";
  * 队列动作（ZCode queue 命令段的客户端入口）。
  *
  * 从 workbench 拆出：五个动作同构 —— 选会话 → 调服务 → 失败进全局错误条。
- * 状态所有权仍在 Host（队列是 Host 内存权威），这里只表达意图。
+ * 状态所有权在 Host，界面通过指令修改持久队列。
  */
 
 type Get = () => WorkbenchState & WorkbenchActions;
@@ -36,23 +36,18 @@ export async function submitQueueEdit(
   requireServices: () => ServiceAccess,
   text: string,
 ): Promise<boolean> {
-  const editing = get().queueEditing;
+  const editing = selectQueueEditing(get());
   if (!editing) return false;
-  const sessionId = get().activeSessionId;
-  if (!sessionId) return true;
   try {
     await requireServices().agentService.editQueued({
-      sessionId,
+      sessionId: editing.sessionId,
       queueItemId: editing.queueItemId,
       text,
     });
-    const scope = composerScopeKey(get());
-    const drafts = { ...get().composerDrafts };
-    if (scope) delete drafts[scope];
-    writeComposerDrafts(drafts);
-    set({ composerDrafts: drafts, queueEditing: null });
+    if (get().queueEditing === editing) set({ queueEditing: null });
   } catch (error) {
     set({ errorMessage: describeError(error) });
+    return false;
   }
   return true;
 }
@@ -63,9 +58,15 @@ export function queueActions(
   requireServices: () => ServiceAccess,
 ): Pick<
   WorkbenchActions,
-  "removeQueuedItem" | "editQueuedItem" | "reorderQueuedItem" | "sendQueuedNow" | "resumeQueue"
+  "removeQueuedItem" | "editQueuedItem" | "reorderQueuedItem" | "sendQueuedNow" |
+  "resumeQueue" | "startQueueEdit" | "cancelQueueEdit"
 > {
   return {
+    startQueueEdit: (queueItemId, text) => {
+      const sessionId = get().activeSessionId;
+      if (sessionId) set({ queueEditing: { sessionId, queueItemId, text } });
+    },
+    cancelQueueEdit: () => set({ queueEditing: null }),
     removeQueuedItem: (queueItemId) =>
       queueAction(get, requireServices, (services, sessionId) =>
         services.agentService.removeQueued({ sessionId, queueItemId }),

@@ -14,6 +14,7 @@ export class McpServiceImpl implements IMcpService {
   constructor(
     private readonly configPath: string,
     private readonly adapter: McpAdapter,
+    private pendingConfig: Promise<unknown> = Promise.resolve(),
   ) {}
 
   async list(): Promise<McpSnapshot> {
@@ -37,17 +38,20 @@ export class McpServiceImpl implements IMcpService {
         }
       }),
     );
-    return this.snapshot(loaded.servers, loaded.error ?? null);
+    // 探活过程中用户可能已保存新配置，返回与当前配置匹配的状态。
+    return this.list();
   }
 
-  async save(input: {
+  save(input: {
     servers: Record<string, McpServerConfig>;
   }): Promise<McpSnapshot> {
-    saveMcpConfig(this.configPath, input.servers);
-    // 连接失败按服务器记录，不抛出：一条坏配置不该让整次保存失败，
-    // 用户需要在列表里看到"哪条坏了"再修改。
-    await this.adapter.connectConfiguredServers(input.servers);
-    return this.snapshot(input.servers, null);
+    const saved = this.pendingConfig.then(async () => {
+      saveMcpConfig(this.configPath, input.servers);
+      await this.adapter.connectConfiguredServers(input.servers);
+      return this.snapshot(input.servers, null);
+    });
+    this.pendingConfig = saved.catch(() => undefined);
+    return saved;
   }
 
   private snapshot(

@@ -80,6 +80,14 @@ export const rows = sqliteTable(
   ],
 );
 
+export const sessionInputQueue = sqliteTable("session_input_queue", {
+  sessionId: text("session_id").notNull().references(() => sessions.id, { onDelete: "cascade" }),
+  queueItemId: text("queue_item_id").notNull(),
+  position: integer("position").notNull(),
+  state: text("state", { enum: ["queued", "promoting", "starting"] }).notNull(),
+  payload: text("payload").notNull(),
+}, (table) => [primaryKey({ columns: [table.sessionId, table.queueItemId] })]);
+
 export const providers = sqliteTable("providers", {
   id: text("id").primaryKey(),
   name: text("name").notNull(),

@@ -1,6 +1,8 @@
 import type {
   ChatAttachmentRef,
   ConversationFrame,
+  ExternalReadScope,
+  PermissionOptionId,
   PermissionDecision,
   PermissionUpdate,
   RequestedDelivery,
@@ -137,10 +139,20 @@ export class AgentService implements IAgentService {
     return this.runtime.stopSubagent(input.taskId, input.executionId);
   }
 
+  async listExternalReadGrants(input: { sessionId: string }): Promise<ExternalReadScope[]> {
+    return this.runtime.externalReads.list(input.sessionId);
+  }
+
+  async revokeExternalReadGrant(input: { sessionId: string; scope: ExternalReadScope }): Promise<{ ok: true }> {
+    this.runtime.externalReads.revoke(input.sessionId, input.scope);
+    return { ok: true };
+  }
+
   respondPermission(input: {
     sessionId: string;
     interactionId: string;
     decision: PermissionDecision;
+    optionId?: PermissionOptionId;
     sessionPermissionUpdates?: PermissionUpdate[];
   }): Promise<{ ok: true }> {
     this.runtime.respondPermission(
@@ -148,6 +160,7 @@ export class AgentService implements IAgentService {
       input.interactionId,
       input.decision,
       input.sessionPermissionUpdates ?? [],
+      input.optionId,
     );
     return Promise.resolve({ ok: true } as const);
   }

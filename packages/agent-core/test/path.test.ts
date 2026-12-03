@@ -1,15 +1,9 @@
 import assert from "node:assert/strict";
-import { join, resolve, sep } from "node:path";
+import { join, resolve } from "node:path";
 import { test } from "node:test";
-import { resolveWorkspacePath, toDisplayPath } from "../src/tools/path.js";
+import { resolveInsideWorkspace, resolveWorkspacePath, toDisplayPath } from "../src/tools/path.js";
 
-/**
- * 路径解析策略的契约测试（对齐 ZCode `tool/path-policy.ts`）。
- *
- * ZCode 的 `resolveWorkspacePath` 只做规范化：绝对路径原样返回，相对路径
- * 基于工作目录解析，**不夹取到工作区内**。Vela 曾无条件夹取，导致
- * yolo「完全访问」档也读不到工作区外文件（模型误报"Read 限制在工作区内"）。
- */
+// 路径解析可返回项目外的目标，实际读写由文件工具按会话授权和工作区边界裁决。
 
 test("resolveWorkspacePath returns absolute paths as-is, even outside the root", () => {
   const root = resolve(join("work", "project"));
@@ -53,9 +47,5 @@ test("toDisplayPath falls back to the absolute path for outside targets", () => 
   const outside = resolve(join("work", "sibling", "notes.md"));
 
   assert.equal(toDisplayPath(root, outside), outside);
-  // 展示回退不影响访问授权：越界绝对路径仍可被 resolveWorkspacePath 规范化。
-  assert.equal(
-    resolveWorkspacePath({ rootPath: root, inputPath: outside }),
-    outside,
-  );
+  assert.throws(() => resolveInsideWorkspace({ rootPath: root, inputPath: outside }), /outside/);
 });

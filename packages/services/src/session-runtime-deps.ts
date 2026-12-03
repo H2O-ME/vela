@@ -10,6 +10,7 @@ import type { SessionRepository } from "./session-repository.js";
 import type { ProjectRepository } from "./project-repository.js";
 import type { AttachmentContentReader } from "./attachment-store.js";
 import type { SkillsListingAnnouncerFactory } from "./skills/announcement.js";
+import type { ISkillsService } from "./skills/contract.js";
 import type { AgentListingAnnouncerFactory } from "./subagent/listing.js";
 
 /**
@@ -30,7 +31,7 @@ export interface SessionRuntimeDeps {
     /** 推理档位（ZCode `ModelSelection.options.reasoningLevel`），缺席=不覆写。 */
     reasoningLevel?: string;
   }): ModelProvider;
-  resolveProviderConfig(providerId: string): {
+  resolveProviderConfig(providerId: string, modelId: string): {
     baseUrl: string | null;
     apiKey: string | null;
     kind: string;
@@ -50,6 +51,7 @@ export interface SessionRuntimeDeps {
   /** 技能：端口注册 `Skill` 工具；公告工厂决定清单如何写进历史。 */
   skills?: {
     port?: SkillPort;
+    buildPromptContext?: ISkillsService["buildPromptContext"];
     announcerFactory?: SkillsListingAnnouncerFactory;
   };
   /**
@@ -77,7 +79,7 @@ export interface SessionRuntimeDeps {
   };
   /**
    * 附件内容读取（图片 → base64、文本 → 字符串）。Host 注入 AttachmentStore；
-   * 缺省时附件只保留在行里、不进模型输入（历史仍可读）。
+   * 当前输入的附件无法读取时向用户报错；旧消息里缺失的附件跳过，允许继续会话。
    */
   attachmentReader?: AttachmentContentReader;
   /** 轮内 microcompact 策略；enabled !== true 即关闭（ZCode config.microcompact 同职责）。 */
@@ -95,6 +97,8 @@ export interface SessionRuntimeDeps {
  *   缺席 = `["*"]` 不限制）。派发工具对 auxiliary 会话另行强制剔除。
  */
 export interface StartTurnOptions {
+  /** Consumed atomically with the first userInput row for queued turns. */
+  queueItemId?: string;
   origin?: TurnHeaderOrigin;
   systemPromptAppend?: string;
   allowToolNames?: readonly string[];

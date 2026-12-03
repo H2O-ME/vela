@@ -25,8 +25,7 @@ export function finalizeTurnRow(input: {
   /** 本轮 Write/Edit 汇总；没有写文件时缺省，header 不出现文件变更卡。 */
   fileChanges?: TurnFileChangeSummary;
 }): void {
-  const rows = input.sessions.readRows(input.sessionId);
-  const header = rows.find((row) => row.rowId === input.rowId);
+  const header = input.sessions.readRowById(input.sessionId, input.rowId);
   if (!header || header.kind !== "turnHeader") return;
 
   const endedAt = nowMs();

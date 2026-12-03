@@ -1,6 +1,7 @@
 import type {
   PendingInteraction,
   PermissionDecision,
+  PermissionOptionId,
   PermissionRuleValue,
   PermissionUpdate,
   SubagentInteractionOrigin,
@@ -10,6 +11,8 @@ import type { PermissionRequest as RuntimePermissionRequest } from "@vela/agent-
 import type { SessionFramePublisher } from "./session-frame-publisher.js";
 import type { SessionStateStore } from "./session-state.js";
 import { buildPermissionOptions } from "./session-permission-options.js";
+import { SessionExternalReads } from "./session-external-reads.js";
+import { dirname } from "node:path";
 
 /**
  * 权限交互协调器：把 runtime 里"挂起审批"的状态机拆成独立模块。
@@ -38,12 +41,18 @@ export interface SessionPermissionCoordinatorDeps {
 }
 
 export class SessionPermissionCoordinator {
+  readonly externalReads = new SessionExternalReads();
+  private readonly pendingCounts = new WeakMap<PermissionTurnState, number>();
   constructor(private readonly deps: SessionPermissionCoordinatorDeps) {}
 
   request(
     request: RuntimePermissionRequest,
     signal: AbortSignal,
   ): Promise<PermissionDecision> {
+    if (signal.aborted) return Promise.resolve("deny");
+    if (request.externalRead && this.externalReads.allows(request.sessionId, request.externalRead)) {
+      return Promise.resolve("allow");
+    }
     return new Promise<PermissionDecision>((resolve) => {
       const origin = request.origin;
       // 工时归属 = 真正执行工具的会话：子代理的请求在 broker 层已把
@@ -54,15 +63,26 @@ export class SessionPermissionCoordinator {
       );
       // 审批等待起点：allow/deny/abort 任一路径收口时累加，
       // 最终从 turnHeader.activeMs 中扣除（ZCode 同一口径）。
-      if (active !== undefined && active.permissionWaitStartedAt === null) {
-        active.permissionWaitStartedAt = nowMs();
+      if (active) {
+        this.pendingCounts.set(active, (this.pendingCounts.get(active) ?? 0) + 1);
+        active.permissionWaitStartedAt ??= nowMs();
       }
       // 落点会话 = request.sessionId：子代理的请求已在 broker 层被改写成父会话，
       // 这里不再做第二次改写（ZCode 同约定：sessionId 只由离客户端最近的一层写）。
+      let settled = false;
       const settle = (decision: PermissionDecision): void => {
-        if (active !== undefined && active.permissionWaitStartedAt !== null) {
-          active.permissionWaitMs += Math.max(0, nowMs() - active.permissionWaitStartedAt);
-          active.permissionWaitStartedAt = null;
+        if (settled) return;
+        settled = true;
+        if (active) {
+          const remaining = (this.pendingCounts.get(active) ?? 1) - 1;
+          if (remaining > 0) this.pendingCounts.set(active, remaining);
+          else {
+            this.pendingCounts.delete(active);
+            if (active.permissionWaitStartedAt !== null) {
+              active.permissionWaitMs += Math.max(0, nowMs() - active.permissionWaitStartedAt);
+              active.permissionWaitStartedAt = null;
+            }
+          }
         }
         this.deps.state.deletePending(request.requestId);
         signal.removeEventListener("abort", onAbort);
@@ -95,6 +115,7 @@ export class SessionPermissionCoordinator {
           toolName: request.toolName,
           summary: request.reason,
           detail: request.input,
+          ...(request.externalRead ? { externalRead: request.externalRead } : {}),
           // 审批选项由 Host 生成（含"本会话始终允许"的规则粒度），
           // UI 只按 optionId 渲染标签（ZCode `request.options` 同职责）。
           options: buildPermissionOptions(request),
@@ -122,6 +143,7 @@ export class SessionPermissionCoordinator {
     interactionId: string,
     decision: PermissionDecision,
     sessionPermissionUpdates: readonly PermissionUpdate[] = [],
+    optionId?: PermissionOptionId,
   ): void {
     const pending = this.deps.state.getPending(interactionId);
     // 按会话校验：interactionId 全局唯一，但调用方仍必须证明它属于该会话，
@@ -130,10 +152,36 @@ export class SessionPermissionCoordinator {
       throw new Error("permission.not-found");
     }
 
+    const { payload } = pending.interaction;
+    if (optionId && !payload.options.some((option) => option.optionId === optionId)) {
+      throw new Error("permission.invalid-option");
+    }
+    if (optionId && (optionId === "deny") !== (decision === "deny")) {
+      throw new Error("permission.invalid-option");
+    }
+    if (payload.externalRead) {
+      if (sessionPermissionUpdates.length) throw new Error("permission.invalid-option");
+      if (decision === "allow" && (optionId === "allowReadFile" || optionId === "allowReadDirectory")) {
+        const target = payload.externalRead;
+        this.externalReads.grant(sessionId, {
+          kind: optionId === "allowReadFile" ? "file" : "directory",
+          path: optionId === "allowReadDirectory" && target.kind === "file" ? dirname(target.path) : target.path,
+        });
+      }
+      pending.resolve(decision);
+      return;
+    }
     const allowRules = sessionPermissionUpdates.flatMap((update) =>
       update.behavior === "allow" ? update.rules : [],
     );
-    if (allowRules.length > 0) {
+    if (decision === "allow" && allowRules.length > 0) {
+      // Only rules the Host actually offered may outlive this prompt.
+      const offered = payload.options.flatMap((option) =>
+        option.permissionUpdates?.flatMap((update) => update.rules) ?? []);
+      if (!allowRules.every((rule) => offered.some((item) =>
+        item.toolName === rule.toolName && item.ruleContent === rule.ruleContent))) {
+        throw new Error("permission.invalid-option");
+      }
       // 规则记在 `pending.sessionId` 上：子代理请求在 broker 层已被改写成父会话
       // （ZCode `createSubagentInteractionBroker`），而 ZCode 的 sessionRules 也挂在
       // **父子共享**的 PermissionService 上（child runtime 继承父的权限服务）。

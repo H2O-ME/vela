@@ -1,5 +1,6 @@
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
-import { basename, join } from "node:path";
+import { lstat, mkdir, rename, rm, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { dirname, join, relative } from "node:path";
 import {
   AGENT_TYPE,
   assertNotBuiltInName,
@@ -28,6 +29,7 @@ import {
   readAgentsState,
   writeAgentsState,
   type AgentStorageOptions,
+  type AgentsStateFile,
 } from "./storage.js";
 
 /**
@@ -93,7 +95,9 @@ export function resolveWorkspaceAgentsDir(workspacePath: string): string {
   return join(workspacePath, ".zcode", "agents");
 }
 
-export interface SubagentsServiceDeps extends AgentStorageOptions {}
+export interface SubagentsServiceDeps extends AgentStorageOptions {
+  workspaceRoots?: () => string[];
+}
 
 export function createSubagentsService(
   deps: SubagentsServiceDeps,
@@ -192,12 +196,35 @@ export function createSubagentsService(
     scope: "user" | "workspace",
     workspacePath: string | undefined,
   ): Promise<string> {
+    let dir = deps.userAgentsDir;
     if (scope === "workspace") {
       const value = workspacePath?.trim();
       if (!value) throw new Error("Workspace path is required for workspace subagents");
-      return resolveWorkspaceAgentsDir(value);
+      if (deps.workspaceRoots && !deps.workspaceRoots().some((root) => relative(root, value) === "")) {
+        throw new Error("Unknown workspace for agent profile");
+      }
+      dir = resolveWorkspaceAgentsDir(value);
     }
-    return deps.userAgentsDir;
+    for (const path of [dirname(dir), dir]) {
+      const entry = await lstat(path).catch((error: NodeJS.ErrnoException) => {
+        if (error.code !== "ENOENT") throw error;
+        return undefined;
+      });
+      if (entry && !entry.isDirectory()) throw new Error("Invalid agent profile directory");
+    }
+    return dir;
+  }
+
+  async function findEditableAgent(
+    agentId: string, scope: "user" | "workspace", dir: string, expectedPath?: string,
+  ): Promise<AgentSummary> {
+    const agents = await discoverAgentsUnderRoot({ rootPath: dir, scope, diagnostics: [] });
+    const matches = agents.filter((agent) =>
+      agent.id === agentId && !agent.readOnly &&
+      (expectedPath === undefined || relative(agent.path, expectedPath) === ""),
+    );
+    if (matches.length !== 1) throw new Error("Agent profile does not match its scope or identity");
+    return matches[0]!;
   }
 
   async function createAgent(
@@ -210,9 +237,6 @@ export function createSubagentsService(
       const dir = await resolveAgentDir(scope, params.workspacePath);
       const filePath = join(dir, `${params.config.name.trim().toLowerCase()}.md`);
       await mkdir(dir, { recursive: true });
-      if (await fileExists(filePath)) {
-        throw new Error(`Agent file "${basename(filePath)}" already exists`);
-      }
       const content = serializeSubagentMarkdown(normalizeConfig(params.config));
       const agent = parseSaved(content, filePath, scope, params.workspacePath);
       // `wx`：并发创建同名文件时第二次失败，而不是静默覆盖。
@@ -230,26 +254,32 @@ export function createSubagentsService(
       assertNotBuiltInName(params.config.name);
       const scope = params.scope ?? "user";
       const dir = await resolveAgentDir(scope, params.workspacePath);
-      const filePath = join(dir, `${params.config.name.trim().toLowerCase()}.md`);
-      await mkdir(dir, { recursive: true });
-      if (
-        params.oldFilePath &&
-        params.oldFilePath !== filePath &&
-        (await fileExists(filePath))
-      ) {
-        throw new Error(`Agent file "${basename(filePath)}" already exists`);
-      }
+      const previous = await findEditableAgent(params.agentId, scope, dir, params.oldFilePath);
+      const newName = params.config.name.trim().toLowerCase();
+      const filePath = previous.name.toLowerCase() === newName
+        ? previous.path : join(dir, newName + ".md");
       const content = serializeSubagentMarkdown(normalizeConfig(params.config));
       const agent = parseSaved(content, filePath, scope, params.workspacePath);
       // 先解析再覆盖：serializer 回归时不能破坏已有用户 agent。
-      await writeFile(filePath, content, "utf-8");
-      await mutateDisabledAgentId(
-        deps.stateFilePath,
-        params.agentId,
-        agent.id,
-      );
-      if (params.oldFilePath && params.oldFilePath !== filePath) {
-        await rm(params.oldFilePath, { force: true });
+      if (relative(previous.path, filePath) === "") {
+        const temp = join(dir, randomUUID() + ".tmp");
+        await writeFile(temp, content, { flag: "wx", encoding: "utf8" });
+        try {
+          await rename(temp, previous.path);
+        } finally {
+          await rm(temp, { force: true });
+        }
+      } else {
+        await writeFile(filePath, content, { flag: "wx", encoding: "utf8" });
+        let previousState: AgentsStateFile | undefined;
+        try {
+          previousState = await mutateDisabledAgentId(deps.stateFilePath, previous.id, agent.id);
+          await rm(previous.path);
+        } catch (error) {
+          await rm(filePath, { force: true });
+          if (previousState) await writeAgentsState(deps.stateFilePath, previousState);
+          throw error;
+        }
       }
       logger.info("agent updated", { path: filePath, scope });
       return { agent };
@@ -258,14 +288,21 @@ export function createSubagentsService(
 
   async function deleteAgent(params: AgentDeleteParams): Promise<{ ok: true }> {
     await mutate(async () => {
-      await rm(params.filePath, { force: true });
-      const state = await readAgentsState(deps.stateFilePath);
-      const next = new Set(state.disabledAgentIds);
-      next.delete(params.agentId);
-      await writeAgentsState(deps.stateFilePath, {
-        ...state,
-        disabledAgentIds: [...next].sort(),
-      });
+      // 旧客户端只提供路径。只与 Host 已登记项目的配置目录匹配，再按清单确认身份。
+      const parent = dirname(params.filePath);
+      const workspace = deps.workspaceRoots?.().find((root) =>
+        relative(resolveWorkspaceAgentsDir(root), parent) === "",
+      ) ?? params.workspacePath;
+      const scope = relative(deps.userAgentsDir, parent) === "" ? "user" : "workspace";
+      const dir = await resolveAgentDir(scope, workspace);
+      const agent = await findEditableAgent(params.agentId, scope, dir, params.filePath);
+      const previousState = await mutateDisabledAgentId(deps.stateFilePath, agent.id);
+      try {
+        await rm(agent.path);
+      } catch (error) {
+        if (previousState) await writeAgentsState(deps.stateFilePath, previousState);
+        throw error;
+      }
       logger.info("agent deleted", { path: params.filePath });
     });
     return { ok: true };
@@ -279,15 +316,6 @@ export function createSubagentsService(
     updateAgent,
     deleteAgent,
   };
-}
-
-async function fileExists(path: string): Promise<boolean> {
-  try {
-    await readFile(path, "utf-8");
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 function normalizeConfig(config: SubAgentConfig): SubAgentConfig {
@@ -321,16 +349,17 @@ function parseSaved(
 async function mutateDisabledAgentId(
   stateFilePath: string,
   previousAgentId: string,
-  nextAgentId: string,
-): Promise<void> {
+  nextAgentId?: string,
+): Promise<AgentsStateFile | undefined> {
   if (previousAgentId === nextAgentId) return;
   const state = await readAgentsState(stateFilePath);
   const disabled = new Set(state.disabledAgentIds);
   if (!disabled.has(previousAgentId)) return;
   disabled.delete(previousAgentId);
-  disabled.add(nextAgentId);
+  if (nextAgentId) disabled.add(nextAgentId);
   await writeAgentsState(stateFilePath, {
     ...state,
     disabledAgentIds: [...disabled].sort(),
   });
+  return state;
 }

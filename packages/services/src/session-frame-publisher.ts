@@ -8,6 +8,7 @@ import type {
   SessionControl,
   SessionUsageState,
   StatePatch,
+  SubagentProjectionState,
   TodoItem,
   WireConversationRow,
 } from "@vela/shared";
@@ -34,6 +35,7 @@ export interface SessionFrameSnapshotInput {
   inputRouting: InputRouting;
   queue: QueueState;
   todos: TodoItem[];
+  subagents: SubagentProjectionState;
 }
 
 export interface SessionFramePublisherDeps {
@@ -86,6 +88,7 @@ export class SessionFramePublisher {
     sessionId: string,
     turnId: string,
     partial: NewRowPartial,
+    queueItemId?: string,
   ): WireConversationRow {
     const rowId = this.deps.sessions.allocateRowId(sessionId);
     const row = {
@@ -94,7 +97,7 @@ export class SessionFramePublisher {
       createdAt: nowMs(),
       ...partial,
     } as WireConversationRow;
-    const seq = this.deps.sessions.appendRow(sessionId, row);
+    const seq = this.deps.sessions.appendRow(sessionId, row, queueItemId);
     this.broadcast(sessionId, seq, [{ op: "row.appended", row }]);
     return row;
   }
@@ -151,6 +154,7 @@ export class SessionFramePublisher {
       inputRouting: input.inputRouting,
       queue: input.queue,
       todos: input.todos,
+      subagents: input.subagents,
     });
   }
 

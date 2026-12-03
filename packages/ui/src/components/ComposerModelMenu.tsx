@@ -3,7 +3,7 @@ import { Check, ChevronDown, Search, X } from "lucide-react";
 import { useVelaStore } from "../store/StoreProvider.js";
 import { cn } from "../lib/cn.js";
 import { t } from "../i18n/messages.js";
-import { pickDefaultModel } from "../lib/providerSelection.js";
+import { isModelAvailable, pickDefaultModel } from "../lib/providerSelection.js";
 import { resolveModelThoughtOption } from "../lib/modelThoughtOption.js";
 import { MenuPopover } from "./ui/menu-popover.js";
 
@@ -27,6 +27,7 @@ export function ComposerModelMenu({
   onOpenChange?: (open: boolean) => void;
 } = {}) {
   const providers = useVelaStore((state) => state.providers);
+  const providersLoaded = useVelaStore((state) => state.providersLoaded);
   const session = useVelaStore(
     (state) => state.sessions.find((entry) => entry.id === state.activeSessionId) ?? null,
   );
@@ -47,11 +48,13 @@ export function ComposerModelMenu({
 
   // 草稿页没有会话，但首次发送实际会用默认 Provider；这里必须显示同一个模型，
   // 否则用户看到「选择模型」而发送后落到另一个模型。
-  const selection = session?.model ?? draftModel ?? pickDefaultModel(providers);
+  const selection = session ? session.model : pickDefaultModel(providers, draftModel);
   const currentProvider = providers.find((entry) => entry.id === selection?.providerId) ?? null;
   const currentModel =
     currentProvider?.models.find((entry) => entry.id === selection?.modelId) ?? null;
-  const modelLabel = currentModel?.name ?? null;
+  const modelLabel = selection && session && providersLoaded && !isModelAvailable(providers, selection)
+    ? (currentModel?.name ?? selection.modelId) + "（不可用）"
+    : currentModel?.name ?? null;
 
   // 已停用的 Provider / 单个停用的模型都不参与选择；
   // 当前选中的 Provider 即使停用也要能回显，避免触发器的名字突然消失。

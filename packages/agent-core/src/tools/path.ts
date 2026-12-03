@@ -1,78 +1,135 @@
-import { isAbsolute, normalize, resolve, sep } from "node:path";
+import { lstat, realpath, stat } from "node:fs/promises";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import type { ExternalReadScope } from "@vela/shared";
+import type { ToolContext } from "../tool.js";
 
-/**
- * 工具路径解析。
- *
- * 对齐 ZCode `apps/zcode-cli/packages/core/src/tool/path-policy.ts` 的
- * `resolveWorkspacePath`：绝对路径规范化后原样返回，相对路径基于会话工作目录
- * 解析，**不做工作区边界检查**。ZCode 的注释说明它刻意不硬拦工作区外路径，
- * 是为了让子代理能查看用户指定的兄弟仓库 / 外部文件。
- *
- * 修复依据（2026-12-02）：旧版 `resolveInsideWorkspace` 无条件把路径夹取到
- * 项目根内，越界抛 `PathOutsideWorkspaceError`。这与权限档位是两套独立机制：
- * Read 的 `needsApproval=false` 根本不进审批闸门，所以即使切到 yolo「完全访问」，
- * 读工作区外文件仍被这里拒绝，模型就把失败归因为"Read 工具限制在工作区内"，
- * 用户看到的是"选了完全访问却没生效"。Vela 既无 OS 沙箱，也无工作区外路径的
- * ask/deny 规则（ZCode 同样没有，靠权限系统与用户配置的 path 规则兜底），
- * 保留夹取只会制造"档位假象"。故按 ZCode 对齐，移除夹取；路径越界时由普通
- * IO 错误（`ENOENT` / `EACCES`）如实暴露，不再伪装成权限问题。
- *
- * 与 ZCode 的一处保留差异：Vela 的 `ToolContext` 只有 `rootPath`，没有 ZCode 的
- * `workingDirectory`（Bash `cd` 会改变它）概念，相对路径仍基于 `rootPath` 解析，
- * 避免相对路径含义随 shell 状态漂移。
- */
+export class PathOutsideWorkspaceError extends Error {
+  constructor() {
+    super("Path resolves outside the workspace root");
+    this.name = "PathOutsideWorkspaceError";
+  }
+}
+
+/** Normalize a tool path without granting access to the resulting target. */
+export function resolveWorkspacePath({ rootPath, inputPath }: ResolveOptions): string {
+  const path = inputPath.trim();
+  if (!path) throw new Error("Path must not be empty");
+  if (process.platform === "win32") {
+    const winPath = path.replaceAll("/", "\\");
+    const tail = winPath.replace(/^[a-z]:\\/i, "");
+    if (/^\\\\[?.]\\/.test(winPath) || tail.includes(":") ||
+        tail.split("\\").some((part) => /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(part))) {
+      throw new Error("Unsupported Windows file path");
+    }
+  }
+  return resolve(rootPath, path);
+}
+
+/** Resolve links even in a parent of a new file. Never treat a dangling link as a new file. */
+async function canonicalPath(path: string): Promise<string> {
+  try {
+    return await realpath(path);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    const entry = await lstat(path).catch((cause: NodeJS.ErrnoException) => {
+      if (cause.code !== "ENOENT") throw cause;
+      return null;
+    });
+    if (entry) throw error;
+    const parent = dirname(path);
+    if (parent === path) throw error;
+    return join(await canonicalPath(parent), basename(path));
+  }
+}
+
+export function isInside(root: string, target: string): boolean {
+  const fromRoot = relative(root, target);
+  return fromRoot !== ".." && !fromRoot.startsWith(".." + sep) && !isAbsolute(fromRoot);
+}
+
+/** realpath preserves distinct entries even in case-sensitive Windows directories. */
+export function isInsideCanonicalRoot(root: string, target: string): boolean {
+  return target === root || target.startsWith(root.endsWith(sep) ? root : root + sep);
+}
 
 export interface ResolveOptions {
   rootPath: string;
   inputPath: string;
-  /** 仅 write 允许目标文件不存在；read 仍需文件存在（由调用方 stat 决定）。 */
   allowCreate?: boolean;
 }
 
-export function resolveWorkspacePath(options: ResolveOptions): string {
-  const root = normalize(resolve(options.rootPath));
-  const requested = options.inputPath.trim();
+/** Existing synchronous API checks path syntax; filesystem operations must also resolve links. */
+export function resolveInsideWorkspace(options: ResolveOptions): string {
+  const target = resolveWorkspacePath(options);
+  if (!isInside(resolve(options.rootPath), target)) throw new PathOutsideWorkspaceError();
+  return target;
+}
 
-  if (requested.length === 0) {
-    throw new Error("Path must not be empty");
+export async function resolveWritablePath(root: string, input: string): Promise<string> {
+  const requested = resolveInsideWorkspace({ rootPath: root, inputPath: input });
+  const target = await canonicalPath(requested);
+  if (!isInsideCanonicalRoot(await realpath(root), target)) throw new PathOutsideWorkspaceError();
+  const info = await stat(target).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== "ENOENT") throw error;
+    return null;
+  });
+  if (info?.isFile() && info.nlink > 1) {
+    throw new Error("Cannot change a file with multiple hard links");
   }
-
-  return isAbsolute(requested)
-    ? normalize(requested)
-    : normalize(resolve(root, requested));
+  return target;
 }
 
-/**
- * 判断 target 是否位于 root 之内。
- *
- * 逐段比较而不是字符串 startsWith：`C:\work\app-evil` 以 `C:\work\app` 开头，
- * 但并不是它的子路径。直接用前缀判断会漏掉这类越界。
- *
- * 注意：这里只用于展示路径的回退判断，**不再参与访问授权**（见文件头注释）。
- */
-export function isInside(root: string, target: string): boolean {
-  const normalizedRoot = normalize(root);
-  const normalizedTarget = normalize(target);
-
-  if (normalizedTarget === normalizedRoot) return true;
-
-  const withSeparator = normalizedRoot.endsWith(sep)
-    ? normalizedRoot
-    : normalizedRoot.concat(sep);
-  return normalizedTarget.startsWith(withSeparator);
+/** Carry the exact authorized directory through a walk, including descendant checks. */
+export async function resolveReadablePath(
+  context: ToolContext,
+  input: string,
+  expected: ExternalReadScope["kind"] | "either",
+): Promise<{ path: string; workspace: string; external: boolean; scope?: ExternalReadScope }> {
+  context.signal.throwIfAborted();
+  const requested = resolveWorkspacePath({ rootPath: context.rootPath, inputPath: input });
+  const workspace = await realpath(context.rootPath);
+  let approved: ExternalReadScope | undefined;
+  if (process.platform === "win32" && requested.startsWith("\\\\") &&
+      !isInside(resolve(context.rootPath), requested)) {
+    // Resolving a Windows network path can itself open a connection to the share.
+    if (!context.requestExternalRead) throw new PathOutsideWorkspaceError();
+    approved = { path: requested, kind: expected === "directory" ? "directory" : "file" };
+    await context.requestExternalRead(approved);
+    context.signal.throwIfAborted();
+  }
+  const path = await canonicalPath(requested);
+  const external = !isInsideCanonicalRoot(workspace, path);
+  let scope: ExternalReadScope | undefined;
+  if (external) {
+    if (!context.requestExternalRead) throw new PathOutsideWorkspaceError();
+    // Grep accepts a file or a directory. Classify the target before constructing its scope.
+    const info = await stat(path).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== "ENOENT") throw error;
+      return null;
+    });
+    if (info && expected !== "either" && info.isDirectory() !== (expected === "directory")) {
+      throw new Error(expected === "file" ? "Read requires a file" : "Glob requires a directory");
+    }
+    const kind = expected === "either" ? (info?.isDirectory() ? "directory" : "file") : expected;
+    scope = { path, kind };
+    if (approved?.path !== path || approved.kind !== kind) {
+      await context.requestExternalRead(scope);
+    }
+    context.signal.throwIfAborted();
+    if ((await canonicalPath(requested)) !== path) throw new Error("File target changed during approval");
+  }
+  context.signal.throwIfAborted();
+  context.onReadAccessReady?.();
+  return { path, workspace, external, ...(scope ? { scope } : {}) };
 }
 
-/** 展示用的相对路径；不在 root 内时回退为绝对路径，避免产生 `..\..\` 这类难读输出。 */
-export function toDisplayPath(root: string, absolutePath: string): string {
-  const rootNormalized = normalize(root);
-  const target = normalize(absolutePath);
-  if (!isInside(rootNormalized, target)) return target;
-  if (target === rootNormalized) return ".";
-  // 对齐 ZCode `glob.ts` / `grep.ts` 的 `toDisplayPath`：相对路径统一用 `/`。
-  // 模型看到的路径不应随宿主平台变化，否则同一条 Grep 结果在 Windows 上
-  // 是 `src\a.ts`、在 macOS 上是 `src/a.ts`，跨平台会话无法复用。
-  return target
-    .slice(rootNormalized.length + 1)
-    .split(sep)
-    .join("/");
+/** Skip a descendant whose symlink target has moved outside the approved search root. */
+export async function resolveSearchChild(root: string, target: string): Promise<string | null> {
+  const canonical = await realpath(target).catch(() => null);
+  return canonical !== null && isInsideCanonicalRoot(root, canonical) ? canonical : null;
+}
+
+export function toDisplayPath(root: string, absolute: string): string {
+  if (!isInsideCanonicalRoot(root, absolute)) return absolute;
+  return relative(root, absolute).split(sep).join("/") || ".";
 }

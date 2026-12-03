@@ -156,6 +156,9 @@ export function validateUserAgentConfig(config: SubAgentConfig): void {
   if (!nameRegex.test(trimmedName)) {
     throw new Error("Name can only contain letters, numbers, and hyphens");
   }
+  if (/^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i.test(trimmedName)) {
+    throw new Error("This name is reserved on Windows");
+  }
   if (config.description.trim().length === 0) {
     throw new Error("Description is required");
   }
@@ -166,7 +169,7 @@ export function validateUserAgentConfig(config: SubAgentConfig): void {
 
 /** 内置名不可被用户文件占用（ZCode `assertNotBuiltInName`）。 */
 export function assertNotBuiltInName(name: string): void {
-  if (BUILT_IN_AGENT_NAMES.has(name.trim())) {
+  if ([...BUILT_IN_AGENT_NAMES].some((entry) => entry.toLowerCase() === name.trim().toLowerCase())) {
     throw new Error(`Agent name "${name.trim()}" is reserved by a built-in agent`);
   }
 }

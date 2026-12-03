@@ -117,17 +117,22 @@ export class ProviderRepository {
 
   resolveConfig(
     providerId: string,
+    modelId?: string,
   ): { baseUrl: string | null; apiKey: string | null; kind: string } | null {
     const row = readRow<{
       base_url: string | null;
       kind: string;
       api_key_cipher: string | null;
+      models: string;
     }>(
       this.sqlite,
-      "SELECT base_url, kind, api_key_cipher FROM providers WHERE id = ? AND enabled = 1",
+      "SELECT base_url, kind, api_key_cipher, models FROM providers WHERE id = ? AND enabled = 1",
       providerId,
     );
     if (!row) return null;
+    if (modelId !== undefined && !parseModels(row.models).some((m) => m.id === modelId && m.enabled)) {
+      throw new Error("provider.model-unavailable");
+    }
 
     return {
       baseUrl: row.base_url,

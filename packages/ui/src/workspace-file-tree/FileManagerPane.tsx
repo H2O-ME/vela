@@ -120,6 +120,7 @@ export function FileManagerPane({
         >
           {rootPath ? (
             <WorkspaceFileTree
+              key={rootPath}
               rootPath={rootPath}
               workspaceName={workspaceName}
               activePreviewRelativePath={previewRelativePath}

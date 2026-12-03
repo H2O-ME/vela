@@ -114,6 +114,8 @@ export type TurnHeaderRow = z.infer<typeof turnHeaderRowSchema>;
 export const userInputRowSchema = rowBaseSchema.extend({
   kind: z.literal("userInput"),
   text: z.string(),
+  /** 显式引用技能时的模型输入快照。显示、标题及编辑仍使用用户原文。 */
+  textWithSkillContext: z.string().optional(),
   /**
    * 本轮用户附件（图片 / 文本文件）。
    *
@@ -209,9 +211,7 @@ export type ToolCallRow = z.infer<typeof toolCallRowSchema>;
  * 照 ZCode `timelineMarkerRowSchema`：会话域事件（压缩、fork、模型切换）是标记行，
  * 不是 assistant 文本，也不是自造的 `notice`。
  *
- * Vela 目前只声明 `compact`：上下文压缩尚未实现，行不会产出；协议先行是为了让
- * 压缩落地时不必再改行模型。ZCode 的其余 marker（forkNotice / modelChange /
- * goalSet …）随对应能力追加。
+ * 当前记录手动、自动上下文压缩的进度及摘要边界。
  */
 export const timelineMarkerPayloadSchema = z.object({
   type: z.literal("compact"),
@@ -221,10 +221,11 @@ export const timelineMarkerPayloadSchema = z.object({
   tokensAfter: z.number().optional(),
   /**
    * 压缩摘要正文（成功时）。ZCode 把 summary 存成隐藏 user 消息；
-   * Vela 挂在边界 marker 上——marker 位置即"此前历史已折叠"的边界，
-   * 历史水合遇到它时以 summary 重新开场，不必引入隐藏消息类型。
+   * Vela 将摘要和需保留的原文起点写在同一行，重建模型消息时一并使用。
    */
   summary: z.string().optional(),
+  /** 保留原文的首个用户输入行。早期版本仅写摘要与所属 turnId。 */
+  preservedFromRowId: z.number().int().nonnegative().optional(),
 });
 
 export type TimelineMarkerPayload = z.infer<typeof timelineMarkerPayloadSchema>;
@@ -377,6 +378,7 @@ export const unreadableRowSchema = z
     turnId: z.string(),
     createdAt: timestampSchema,
     kind: z.string(),
+    sourceKind: z.string().optional(),
   })
   .transform(
     (row): UnreadableConversationRow => ({
@@ -384,7 +386,7 @@ export const unreadableRowSchema = z
       rowId: row.rowId,
       turnId: row.turnId,
       createdAt: row.createdAt,
-      sourceKind: row.kind,
+      sourceKind: row.kind === "unreadable" ? row.sourceKind ?? row.kind : row.kind,
     }),
   );
 

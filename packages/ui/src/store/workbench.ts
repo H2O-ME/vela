@@ -86,6 +86,7 @@ export const useWorkbench = create<WorkbenchState & WorkbenchActions>(
     projects: [],
     sessions: [],
     providers: [],
+    providersLoaded: false,
     activeProjectId: null,
     activeSessionId: null,
 
@@ -150,7 +151,7 @@ export const useWorkbench = create<WorkbenchState & WorkbenchActions>(
 
     async loadProviders() {
       const services = requireServices();
-      set({ providers: await services.providerService.list() });
+      set({ providers: await services.providerService.list(), providersLoaded: true });
     },
 
     async saveProvider(input) {
@@ -345,9 +346,7 @@ export const useWorkbench = create<WorkbenchState & WorkbenchActions>(
           : [...get().sessions]
               .filter((entry) => entry.projectId === targetProjectId)
               .sort((a, b) => b.updatedAt - a.updatedAt)[0];
-      const model = source
-        ? (source.model ?? get().draftModel)
-        : get().draftModel;
+      const model = pickDefaultModel(get().providers, get().draftModel, source?.model);
       const permissionMode = source
         ? source.permissionMode
         : get().draftPermissionMode;
@@ -380,20 +379,33 @@ export const useWorkbench = create<WorkbenchState & WorkbenchActions>(
       const services = requireServices();
       const projectId = get().activeProjectId;
       if (!projectId) return null;
+      if (!get().providersLoaded) {
+        try {
+          await get().loadProviders();
+        } catch (error) {
+          set({ errorMessage: describeError(error) });
+          return null;
+        }
+        if (get().activeProjectId !== projectId) return null;
+      }
 
       // 新建任务沿用草稿页选择，其次继承当前会话，最后才回落默认 Provider。
       const active = get().sessions.find(
         (entry) => entry.id === get().activeSessionId,
       );
-      const model =
-        get().draftModel ?? active?.model ?? pickDefaultModel(get().providers);
+      const model = pickDefaultModel(get().providers, get().draftModel, active?.model);
       const permissionMode =
         get().draftPermissionMode ?? active?.permissionMode ?? null;
 
+      if (!model) {
+        const hasKey = get().providers.some((entry) => entry.hasApiKey && entry.enabled);
+        set({ errorMessage: t(hasKey ? "vela.providerNoModels" : "vela.providerNoApiKey") });
+        return null;
+      }
       try {
         const session = await services.sessionService.create({
           projectId,
-          ...(model ? { model } : {}),
+          model,
         });
         // create 契约没有 permissionMode：非默认档先 patch，保证首帧快照就是所选档。
         if (permissionMode && permissionMode !== session.permissionMode) {
@@ -409,16 +421,6 @@ export const useWorkbench = create<WorkbenchState & WorkbenchActions>(
           await get().selectSession(session.id);
         set({ draftModel: null, draftPermissionMode: null });
 
-        if (!model) {
-          const hasKey = get().providers.some(
-            (entry) => entry.hasApiKey && entry.enabled,
-          );
-          set({
-            errorMessage: t(
-              hasKey ? "vela.providerNoModels" : "vela.providerNoApiKey",
-            ),
-          });
-        }
         return session.id;
       } catch (error) {
         set({ errorMessage: describeError(error) });
@@ -542,13 +544,6 @@ export const useWorkbench = create<WorkbenchState & WorkbenchActions>(
     // 队列动作（删除 / 编辑 / 重排 / 立即发送 / 继续）在 queueActions.ts。
     ...queueActions(set, get, requireServices),
 
-    // 编辑态只是本地 UI 状态：文本进 composer，真正替换发生在 sendMessage。
-    startQueueEdit: (queueItemId, text) => {
-      set({ queueEditing: { queueItemId } });
-      get().setComposerText(text);
-    },
-    cancelQueueEdit: () => set({ queueEditing: null }),
-
     async respondPermission(input) {
       const services = requireServices();
       const sessionId = get().activeSessionId;
@@ -559,6 +554,7 @@ export const useWorkbench = create<WorkbenchState & WorkbenchActions>(
           sessionId,
           interactionId: input.interactionId,
           decision: input.decision,
+          optionId: input.optionId,
           ...(input.sessionPermissionUpdates
             ? { sessionPermissionUpdates: input.sessionPermissionUpdates }
             : {}),
@@ -568,6 +564,9 @@ export const useWorkbench = create<WorkbenchState & WorkbenchActions>(
 
     setComposerText: (text) =>
       set((state) => {
+        if (state.queueEditing && state.queueEditing.sessionId === state.activeSessionId) {
+          return { queueEditing: { ...state.queueEditing, text } };
+        }
         const scope = composerScopeKey(state);
         if (!scope) return {};
         const drafts = { ...state.composerDrafts };

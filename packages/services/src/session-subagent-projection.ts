@@ -67,6 +67,11 @@ export class SessionSubagentProjection {
     private readonly frames: Pick<SessionFramePublisher, "broadcastState">,
   ) {}
 
+  /** 冷启动时按行序恢复；首次订阅会读快照，回放无需产生实时帧。 */
+  seed(sessionId: string, entry: EndedSubagentSummary): void {
+    this.tableFor(sessionId).set(entry.childSessionId, entry);
+  }
+
   /**
    * 记录一次子代理启动（running）。
    *
@@ -136,38 +141,6 @@ export class SessionSubagentProjection {
   /** 快照 / state 补丁用的完整投影值。空表时返回空投影（含 revision 0）。 */
   stateFor(sessionId: string): SubagentProjectionState {
     return this.build(sessionId, this.entries.get(sessionId));
-  }
-
-  /**
-   * 启动恢复用的静默回填（Host 构造期还没有订阅者，不广播、不推进 revision）。
-   *
-   * 只接受已结束项：上个进程残留的 running 行由调用方先收口成 cancelled，
-   * 这里不产出"活跃中"——否则重启后会谎报有一批子代理正在跑。
-   */
-  seed(
-    sessionId: string,
-    entries: ReadonlyArray<{
-      childSessionId: string;
-      subagentType: string;
-      title: string;
-      status: "success" | "failed" | "cancelled";
-      startedAt?: number;
-      endedAt?: number;
-    }>,
-  ): void {
-    const table = this.tableFor(sessionId);
-    for (const entry of entries) {
-      table.set(entry.childSessionId, {
-        childSessionId: entry.childSessionId,
-        subagentType: entry.subagentType,
-        title: entry.title,
-        status: entry.status,
-        ...(entry.startedAt !== undefined
-          ? { startedAt: entry.startedAt }
-          : {}),
-        ...(entry.endedAt !== undefined ? { endedAt: entry.endedAt } : {}),
-      });
-    }
   }
 
   /**

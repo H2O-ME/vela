@@ -88,6 +88,7 @@ export const permissionRuleValueSchema = z
   .object({
     toolName: z.string().min(1),
     ruleContent: z.string().optional(),
+    match: z.literal("exact").optional(),
   })
   .strict();
 
@@ -112,7 +113,15 @@ export const permissionOptionIdSchema = z.enum([
   "deny",
   "allow",
   "allowSession",
+  "allowReadFile",
+  "allowReadDirectory",
 ]);
+
+export const externalReadScopeSchema = z.object({
+  kind: z.enum(["file", "directory"]),
+  path: z.string().min(1),
+}).strict();
+export type ExternalReadScope = z.infer<typeof externalReadScopeSchema>;
 
 export type PermissionOptionId = z.infer<typeof permissionOptionIdSchema>;
 
@@ -129,6 +138,7 @@ export type PermissionOption = z.infer<typeof permissionOptionSchema>;
 
 export const permissionRequestPayloadSchema = z.object({
   kind: z.literal("permission"),
+  externalRead: externalReadScopeSchema.optional(),
   toolCallId: z.string(),
   toolName: z.string(),
   /** 人类可读的请求理由。 */
@@ -207,7 +217,7 @@ export type InputRouting = z.infer<typeof inputRoutingSchema>;
 
 /**
  * 发送命令的投递覆盖（ZCode `sendText.requestedDelivery`，Desktop 只用前两档）：
- * - `startNow`：抢占当前 turn 立即发送（原子，不经过队列接纳，队列保留）；
+ * - `startNow`：抢占当前 turn，切换期间按请求先后顺序优先于普通队列发送；
  * - `queue`：无论忙闲都入队。
  * 缺省 = Host 按 inputRouting 权威裁决。guide 依赖 steer 能力，Vela 未实现。
  */
@@ -218,7 +228,7 @@ export type RequestedDelivery = z.infer<typeof requestedDeliverySchema>;
 // ── queue（运行中追加的输入）────────────────────────────────────────────────
 //
 // 照 ZCode `zcode-protocol-v4/snapshot.ts` 的 queue 段：
-// - 队列是 **Host 内存权威**，不落库；进程死亡即丢，由用户决定是否重发。
+// - Host 持久化待发输入，冷启动后等待用户确认再续跑。
 // - 运行中提交的输入入队，turn 正常结束后按序自动续跑（autoDrain）。
 // - 队列项在被消费前不是 userInput 行：入队不产生对话内容，出队才落行。
 //
@@ -242,15 +252,14 @@ export const queueStateSchema = z.object({
   /**
    * 是否在 turn 结束后自动消费队首。
    *
-   * ZCode 有 `setAutoDrain` 暂停入口；Vela 一期固定为 true（不提供暂停），
-   * 字段保留是为了让客户端能按 ZCode 的形状读取，不把队列语义写死成"永远自动跑"。
+   * Host 重启后，仍在队列中的输入须由用户恢复。
    */
   autoDrain: z.boolean(),
   /**
    * 暂停原因（ZCode 同名字段）：stopped = 用户中断，error = 本轮出错，
-   * manual = 用户手动暂停。缺省时客户端用通用文案。
+   * manual = 用户手动暂停，restarted = Host 重启并恢复了队列。
    */
-  pauseReason: z.enum(["stopped", "manual", "error"]).optional(),
+  pauseReason: z.enum(["stopped", "manual", "error", "restarted"]).optional(),
 });
 
 export type QueueState = z.infer<typeof queueStateSchema>;

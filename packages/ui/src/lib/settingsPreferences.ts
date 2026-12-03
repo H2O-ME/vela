@@ -5,16 +5,18 @@
  * ZCode 首挂载即写入；读回时校验枚举，历史值不在当前分区集合时回落 general，
  * 不做旧值迁移（Vela 的分区集合自上线起未变更过）。
  */
-import type { SettingsSectionId } from "../components/settings/SettingsSearch.js";
-
 const LAST_SECTION_KEY = "vela.settings-last-section";
 
-const SECTION_IDS: readonly SettingsSectionId[] = [
+const SECTION_IDS = [
   "general",
   "appearance",
   "modelProvider",
+  "mcp",
+  "skills",
+  "subagents",
   "archives",
-];
+] as const;
+export type SettingsSectionId = (typeof SECTION_IDS)[number];
 
 export function readLastSettingsSection(fallback: SettingsSectionId = "general"): SettingsSectionId {
   try {
