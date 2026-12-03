@@ -256,6 +256,68 @@ test("Edit old_string === new_string 短路，不写文件也不记变更", asyn
   assert.equal(changes.length, 0);
 });
 
+test("Edit 在 CRLF 文件上按 LF 匹配并保留原换行风格", async () => {
+  // 修复依据：ZCode `edit-matchers.ts` 的 normalizeLineEndings + edit.ts 的
+  // detectLineEndings。旧实现直接拿原文精确匹配，Windows 上 CRLF 文件里
+  // 模型传 `\n` 组成的 old_string 永远 occurrences === 0，报的是误导性的
+  // "not found"；old="a\nb" / new="a\r\nb" 这类只改换行的入参还会被误判成
+  // 有变更。这里同时钉住"能匹配"与"写回仍是 CRLF"。
+  const root = workspace("edit-crlf");
+  seed(root);
+  const ctx = context(root);
+  const filePath = join(root, "src", "crlf.ts");
+  writeFileSync(filePath, "line one\r\nline two\r\nline three\r\n", "utf8");
+  await tool("Read").invoke({ file_path: "src/crlf.ts" }, ctx);
+
+  // 只改换行的入参在归一后等价 → NO_CHANGE，不写文件。
+  const noChange = await tool("Edit").invoke(
+    {
+      file_path: "src/crlf.ts",
+      old_string: "line one\nline two",
+      new_string: "line one\r\nline two",
+    },
+    ctx,
+  );
+  assert.equal(noChange.isError, true);
+  assert.match(noChange.text, /No changes to make/);
+  assert.equal(
+    readFileSync(filePath, "utf8"),
+    "line one\r\nline two\r\nline three\r\n",
+  );
+
+  // 用 `\n` 组成的 old_string 能命中 CRLF 文件，写回仍是 CRLF。
+  const result = await tool("Edit").invoke(
+    {
+      file_path: "src/crlf.ts",
+      old_string: "line two\nline three",
+      new_string: "line two changed\nline three",
+    },
+    ctx,
+  );
+  assert.equal(result.isError, undefined);
+  const written = readFileSync(filePath, "utf8");
+  assert.equal(written, "line one\r\nline two changed\r\nline three\r\n");
+  // 写回没有混入裸 LF。
+  assert.equal(/(?<!\r)\n/.test(written), false);
+});
+
+test("Edit 在 LF 文件上不引入 CRLF", async () => {
+  const root = workspace("edit-lf");
+  seed(root);
+  const ctx = context(root);
+  const filePath = join(root, "src", "a.ts");
+  await tool("Read").invoke({ file_path: "src/a.ts" }, ctx);
+
+  const result = await tool("Edit").invoke(
+    { file_path: "src/a.ts", old_string: "alpha", new_string: "alpha\nbeta" },
+    ctx,
+  );
+  assert.equal(result.isError, undefined);
+  const written = readFileSync(filePath, "utf8");
+  assert.equal(written.includes("\r\n"), false);
+  assert.match(written, /alpha\nbeta/);
+});
+
 // ---------------------------------------------------------------------------
 // 路径策略：对齐 ZCode `resolveWorkspacePath`，工作区外绝对路径不被夹取。
 //
