@@ -126,7 +126,6 @@ export interface VelaHost {
 /** 变更类方法的统一返回值（频道边界对结果也做校验）。 */
 export const hostSchemas = { okResult } as const;
 
-
 // ---------------------------------------------------------------------------
 
 export async function createHost(
@@ -281,11 +280,17 @@ export async function createHost(
     // 代次校验在 runner 内部：过期请求返回原快照，不会停掉恢复后的新执行。
     stopSubagent: createSubagentStopWiring(subagentService).stopSubagent,
   });
+  // 启动恢复：用持久化的 subagent 行回填子代理投影，历史会话打开时活动胶囊
+  // 与子会话 tab 仍然有数据（ZCode 从事件日志重放投影同效果）。
+  runtime.hydrateSubagentProjection();
   subagentService.bindRuntime(runtime);
   // 完成通知注入父会话（ZCode `enqueueParentTaskNotification` → runtime command
   // queue 的 `task-notification` 命令；Vela 对应 `enqueueBackgroundResult`）。
   subagentService.onCompletion((notification) => {
-    runtime.enqueueBackgroundResult(notification.parentSessionId, notification.text);
+    runtime.enqueueBackgroundResult(
+      notification.parentSessionId,
+      notification.text,
+    );
   });
 
   const collection = new ServiceCollection()

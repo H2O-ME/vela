@@ -139,3 +139,50 @@ test("空会话返回空投影（revision 0）", () => {
     endedTotal: 0,
   });
 });
+
+test("seed 静默回填历史终态：不广播、revision 仍为 0", () => {
+  const { projection, broadcasts } = harness();
+  projection.seed("s", [
+    {
+      childSessionId: "child_a",
+      subagentType: "Explore",
+      title: "调查权限链路",
+      status: "success",
+      startedAt: 10,
+      endedAt: 20,
+    },
+    {
+      childSessionId: "child_b",
+      subagentType: "general-purpose",
+      title: "重建附件索引",
+      status: "cancelled",
+      startedAt: 11,
+      endedAt: 12,
+    },
+  ]);
+
+  const state = projection.stateFor("s");
+  assert.deepEqual(state.childSessionIds, ["child_a", "child_b"]);
+  assert.equal(state.running.length, 0);
+  assert.equal(state.endedTotal, 2);
+  assert.deepEqual(
+    state.ended?.map((item) => [item.childSessionId, item.status]),
+    [
+      ["child_a", "success"],
+      ["child_b", "cancelled"],
+    ],
+  );
+  // 启动期没有订阅者：回填不能推进 revision，也不能广播。
+  assert.equal(state.revision, 0);
+  assert.equal(broadcasts.length, 0);
+
+  // 之后的真实 report 才发布（revision 从 0 递增到 1）。
+  projection.reportRunning("s", {
+    childSessionId: "child_c",
+    subagentType: "Explore",
+    title: "新的执行",
+    startedAt: 30,
+  });
+  assert.equal(projection.stateFor("s").revision, 1);
+  assert.equal(broadcasts.length, 1);
+});

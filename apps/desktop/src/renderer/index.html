@@ -3,9 +3,14 @@
   <head>
     <meta charset="UTF-8" />
     <title>Vela</title>
+    <!-- img-src / media-src 必须包含 blob:：composer 图片附件缩略图
+         （useComposerAttachments.ts）与只读预览的音视频（PreviewPane.tsx）都通过
+         URL.createObjectURL 生成 blob: URL，缺 blob: 会被 CSP 拦截，
+         表现为破损图标 + alt 文本（image.png 被缩略图容器截断成 imar）。
+         对齐 ZCode packages/desktop/src/main/pluginSandbox/csp.ts:50-51 的白名单。 -->
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; font-src 'self' data:"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self'; font-src 'self' data:"
     />
     <style>
       /* 首屏底色内联：避免 React 挂载前出现白闪。

@@ -139,6 +139,38 @@ export class SessionSubagentProjection {
   }
 
   /**
+   * 启动恢复用的静默回填（Host 构造期还没有订阅者，不广播、不推进 revision）。
+   *
+   * 只接受已结束项：上个进程残留的 running 行由调用方先收口成 cancelled，
+   * 这里不产出"活跃中"——否则重启后会谎报有一批子代理正在跑。
+   */
+  seed(
+    sessionId: string,
+    entries: ReadonlyArray<{
+      childSessionId: string;
+      subagentType: string;
+      title: string;
+      status: "success" | "failed" | "cancelled";
+      startedAt?: number;
+      endedAt?: number;
+    }>,
+  ): void {
+    const table = this.tableFor(sessionId);
+    for (const entry of entries) {
+      table.set(entry.childSessionId, {
+        childSessionId: entry.childSessionId,
+        subagentType: entry.subagentType,
+        title: entry.title,
+        status: entry.status,
+        ...(entry.startedAt !== undefined
+          ? { startedAt: entry.startedAt }
+          : {}),
+        ...(entry.endedAt !== undefined ? { endedAt: entry.endedAt } : {}),
+      });
+    }
+  }
+
+  /**
    * 停止后仍待终态确认时不动投影：终态由 `reportEnded` 收口，
    * 否则会出现「已停止但仍在 running」与终态通知赛跑的双事实。
    */
