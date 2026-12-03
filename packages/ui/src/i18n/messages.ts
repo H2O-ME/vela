@@ -150,6 +150,9 @@ const coreMessages = {
   // ZCode 工具栏 / 权限模式文案（`chat-input-toolbar/display-help.ts` 与 zh-CN 逐条对齐）。
   "chat.toolbar.model.label": "选择模型",
   "chat.toolbar.model.search": "搜索模型",
+  // ZCode 的搜索空态与「没有可用模型」分开：搜索无命中和确实没有模型
+  // 是两种状态，复用一条文案会误导用户去配置而不是改搜索词。
+  "chat.toolbar.model.empty": "未找到匹配模型",
   "common.clear": "清除",
   "chat.toolbar.mode.label": "切换模式",
   "chat.toolbar.combined.models": "模型",

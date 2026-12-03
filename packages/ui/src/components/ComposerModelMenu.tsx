@@ -38,6 +38,9 @@ export function ComposerModelMenu({
   const [internalOpen, setInternalOpen] = useState(false);
   const open = controlledOpen ?? internalOpen;
   const setOpen = (next: boolean): void => {
+    // 关闭即清空搜索：受控开合（Ctrl+M）不经过触发器，清空必须在这里做，
+    // 否则快捷键打开时会停在上次筛选结果（ZCode 关闭/切换菜单即清空）。
+    if (!next) setSearch("");
     if (controlledOpen === undefined) setInternalOpen(next);
     onOpenChange?.(next);
   };
@@ -143,7 +146,11 @@ export function ComposerModelMenu({
 
         {selectableProviders.length === 0 ? (
           <div className="px-2 py-2 text-ui-base text-[var(--color-foreground-subtlest)]">
-            {t("vela.composer.noModels")}
+            {/* 搜索无命中与确实没有可用模型是两种状态（ZCode
+                `chat.toolbar.model.empty` 与连接态文案分开）。 */}
+            {needle.length > 0
+              ? t("chat.toolbar.model.empty")
+              : t("vela.composer.noModels")}
           </div>
         ) : (
           selectableProviders.map(({ provider, models }, providerIndex) => {
