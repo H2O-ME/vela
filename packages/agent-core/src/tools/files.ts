@@ -283,7 +283,8 @@ export const editFileTool: AgentTool = {
     // 并返回 `EditErrorCode.NO_CHANGE`。此前 Vela 仍写一遍文件（mtime 前进）、
     // 更新 read-state 并记 checkpoint，轮尾文件变更卡出现"改了 1 行"的幽灵记录，
     // 撤销还会"还原"成相同内容。短路在最前面，连审批都不该为无变更触发。
-    if (oldString === newString) {
+    // 判定前先归一换行：CRLF 文件里 old="a\nb"、new="a\r\nb" 实际无变更。
+    if (normalizeLineEndings(oldString) === normalizeLineEndings(newString)) {
       return errorResult(
         "No changes to make: old_string and new_string are exactly the same.",
       );
@@ -297,7 +298,16 @@ export const editFileTool: AgentTool = {
     if (!freshness.ok) return errorResult(freshness.message);
 
     const original = await readFile(absolute, "utf8");
-    const occurrences = countOccurrences(original, oldString);
+    // 照 ZCode `edit-matchers.ts` 的 normalizeLineEndings + `detectLineEndings`：
+    // 匹配一律在 LF 空间做，写回时再还原原文件的换行风格。少了这一步，
+    // Windows 上 CRLF 文件里模型传 `\n` 组成的 old_string 永远匹配不到
+    // （occurrences === 0 → 误导性的 "not found"），而 old="a\nb"、
+    // new="a\r\nb" 这种"只改换行"的入参还会被误判成有变更。
+    const lineEnding = detectLineEndings(original);
+    const normalizedOriginal = normalizeLineEndings(original);
+    const normalizedOld = normalizeLineEndings(oldString);
+    const normalizedNew = normalizeLineEndings(newString);
+    const occurrences = countOccurrences(normalizedOriginal, normalizedOld);
 
     if (occurrences === 0) {
       // 明确区分"找不到"与"不唯一"：两种失败对模型的下一步动作完全不同。
@@ -309,9 +319,11 @@ export const editFileTool: AgentTool = {
       );
     }
 
-    const updated = replaceAll
-      ? original.split(oldString).join(newString)
-      : original.replace(oldString, () => newString);
+    const replaced = replaceAll
+      ? normalizedOriginal.split(normalizedOld).join(normalizedNew)
+      : normalizedOriginal.replace(normalizedOld, () => normalizedNew);
+    const updated =
+      lineEnding === "CRLF" ? replaced.replaceAll("\n", "\r\n") : replaced;
     context.signal.throwIfAborted();
     await writeFile(absolute, updated, "utf8");
     const written = await stat(absolute);
@@ -340,6 +352,27 @@ export const editFileTool: AgentTool = {
     };
   },
 };
+
+/**
+ * 换行归一（照 ZCode `edit-matchers.ts` 的 `normalizeLineEndings`）。
+ * Edit 的匹配与 NO_CHANGE 判定都必须在 LF 空间进行，否则 CRLF 文件
+ * 与模型输出的 `\n` 永远对不上。
+ */
+function normalizeLineEndings(content: string): string {
+  return content.replaceAll("\r\n", "\n");
+}
+
+/** 照 ZCode `edit.ts` 的 `detectLineEndings`：CRLF 多于裸 LF 即视为 CRLF 文件。 */
+function detectLineEndings(content: string): "LF" | "CRLF" {
+  let crlfCount = 0;
+  let lfCount = 0;
+  for (let index = 0; index < content.length; index += 1) {
+    if (content[index] !== "\n") continue;
+    if (index > 0 && content[index - 1] === "\r") crlfCount += 1;
+    else lfCount += 1;
+  }
+  return crlfCount > lfCount ? "CRLF" : "LF";
+}
 
 function countOccurrences(haystack: string, needle: string): number {
   if (needle.length === 0) return 0;

@@ -83,6 +83,22 @@ export function isTimeoutError(error: unknown): boolean {
   return error instanceof Error && error.name === "McpTimeoutError";
 }
 
+/**
+ * 判定"对端回了 JSON-RPC 错误"（照 ZCode `isPeerAnsweredError`）。
+ *
+ * 用途只有一个：ping 收到协议错误（例如 server 未实现 ping 方法）说明
+ * **链路本身是活的**，不能据此把连接拆掉。ZCode 原文是
+ * `error instanceof ProtocolError || typeof error.code === "number"`；
+ * Vela 用的 SDK 版本没有导出 ProtocolError，因此只按"带数字 code 的错误"
+ * 判断——JSON-RPC 错误对象必然带 `code`，而传输层错误（ECONNRESET 等）
+ * 带的是字符串 `code`。
+ */
+export function isPeerAnsweredError(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const code = (error as { code?: unknown }).code;
+  return typeof code === "number";
+}
+
 /** stdio 子进程的环境变量白名单基准（与 bash 工具 / runProcess 共用同一份列表）。 */
 export function filterEnv(source: NodeJS.ProcessEnv): Record<string, string> {
   return pickChildProcessEnv(source);

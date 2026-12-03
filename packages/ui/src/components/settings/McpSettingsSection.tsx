@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   ChevronRight,
   LoaderCircle,
@@ -11,15 +11,16 @@ import {
 } from "lucide-react";
 import type {
   McpServerConfig,
-  McpServerFailureKind,
   McpServerTransportType,
   McpSnapshot,
 } from "@vela/shared";
+import { checkEndpointUrl } from "@vela/shared";
 import { cn } from "../../lib/cn.js";
 import { t } from "../../i18n/messages.js";
 import { useVelaServices } from "../../store/StoreProvider.js";
 import { Button } from "../ui/button.js";
 import { ConfirmDialog } from "../ui/prompt-dialog.js";
+import { McpFailurePresentation } from "./McpFailurePresentation.js";
 import {
   buildConfig,
   draftFromServer,
@@ -38,20 +39,10 @@ import {
  * 失败信息原样展示，不把 stderr 藏进日志。
  */
 
-/** 照 ZCode `resolveMcpFailureMessageId`：按 failureKind 给可操作的分类文案。 */
-function failureMessageId(kind: McpServerFailureKind): string {
-  switch (kind) {
-    case "spawn_failed":
-      return t("mcpSettings.failure.spawnFailed");
-    case "connect_timeout":
-      return t("mcpSettings.failure.connectTimeout");
-    case "tool_list_failed":
-      return t("mcpSettings.failure.toolListFailed");
-    case "unexpected_disconnect":
-      return t("mcpSettings.failure.unexpectedDisconnect");
-  }
-}
-
+/**
+ * 状态行文案。失败态由 `McpFailurePresentation` 单独渲染（摘要 + Info），
+ * 这里只保留非失败态与「失败但无 error 也没分类」的兜底。
+ */
 function statusLabel(servers: McpSnapshot["servers"], name: string): string {
   const status = servers.find((server) => server.name === name)?.status;
   if (!status) return "";
@@ -63,13 +54,9 @@ function statusLabel(servers: McpSnapshot["servers"], name: string): string {
     case "disabled":
       return t("mcpSettings.status.disabled");
     case "failed":
-      // 有分类就给分类文案（用户才知道改命令/调超时/查工具列表），
-      // 原始 stderr 仍保留在 status.error 供展开查看（ZCode 技术详情同职责）。
-      return status.failureKind
-        ? failureMessageId(status.failureKind)
-        : status.error
-          ? `${t("mcpSettings.status.failed")}: ${status.error}`
-          : t("mcpSettings.status.failed");
+      return status.error
+        ? `${t("mcpSettings.status.failed")}: ${status.error}`
+        : t("mcpSettings.status.failed");
     default:
       return t("mcpSettings.status.disconnected");
   }
@@ -85,6 +72,15 @@ export function McpSettingsSection() {
   const [formError, setFormError] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<string | null>(null);
   const [probing, setProbing] = useState(false);
+  /**
+   * 失败详情的浮层状态（ZCode McpFailurePresentation 的 Popover）。
+   *
+   * 同一时刻只允许一个打开：锚点是共享 ref，两行同时展开时第二个会顶着
+   * 第一个的定位。`detailsTarget` 存服务器名而不是布尔值，列表刷新后
+   * 名字消失即自动收起。
+   */
+  const [detailsTarget, setDetailsTarget] = useState<string | null>(null);
+  const detailsAnchorRef = useRef<HTMLButtonElement | null>(null);
 
   async function probe(): Promise<void> {
     setProbing(true);
@@ -142,6 +138,21 @@ export function McpSettingsSection() {
     if (draft.type !== "stdio" && draft.url.trim().length === 0) {
       setFormError(t("mcpSettings.urlRequired"));
       return;
+    }
+    if (draft.type !== "stdio") {
+      // 与服务端同一套 endpoint 校验（`checkEndpointUrl`）：只允许 http(s)、
+      // 不得内嵌凭据。环回与私网放行——本地 MCP 服务器是一等场景。
+      const checked = checkEndpointUrl(draft.url);
+      if (!checked.ok) {
+        setFormError(
+          checked.error === "unsupported_protocol"
+            ? t("mcpSettings.urlInvalidProtocol")
+            : checked.error === "credentials"
+              ? t("mcpSettings.urlHasCredentials")
+              : t("mcpSettings.urlMalformed"),
+        );
+        return;
+      }
     }
     if (
       name !== draft.originalName &&
@@ -274,16 +285,26 @@ export function McpSettingsSection() {
                       {server.config.type}
                     </span>
                   </div>
-                  <div
-                    className={cn(
-                      "mt-0.5 min-w-0 truncate text-ui-sm",
-                      status.kind === "failed"
-                        ? "text-[var(--color-danger)]"
-                        : "text-[var(--color-foreground-subtle)]",
+                  <div className="mt-0.5 min-w-0 text-ui-sm">
+                    {status.kind === "failed" ? (
+                      // 失败时摘要 + Info：分类文案与「处理建议 / 原始错误」popover
+                      // （ZCode McpFailurePresentation 同职责）。
+                      <McpFailurePresentation
+                        error={status.error}
+                        failureKind={status.failureKind}
+                        detailsOpen={detailsTarget === server.name}
+                        onToggleDetails={() =>
+                          setDetailsTarget((current) =>
+                            current === server.name ? null : server.name,
+                          )
+                        }
+                        anchorRef={detailsAnchorRef}
+                      />
+                    ) : (
+                      <div className="min-w-0 truncate text-[var(--color-foreground-subtle)]">
+                        {statusLabel(snapshot.servers, server.name)}
+                      </div>
                     )}
-                    title={statusLabel(snapshot.servers, server.name)}
-                  >
-                    {statusLabel(snapshot.servers, server.name)}
                   </div>
                 </div>
                 <div className="flex shrink-0 items-center gap-0.5">

@@ -10,8 +10,9 @@ export class PathOutsideWorkspaceError extends Error {
   }
 }
 
-function absolutePath(root: string, input: string): string {
-  const path = input.trim();
+/** Normalize a tool path without granting access to the resulting target. */
+export function resolveWorkspacePath({ rootPath, inputPath }: ResolveOptions): string {
+  const path = inputPath.trim();
   if (!path) throw new Error("Path must not be empty");
   if (process.platform === "win32") {
     const winPath = path.replaceAll("/", "\\");
@@ -21,7 +22,7 @@ function absolutePath(root: string, input: string): string {
       throw new Error("Unsupported Windows file path");
     }
   }
-  return resolve(root, path);
+  return resolve(rootPath, path);
 }
 
 /** Resolve links even in a parent of a new file. Never treat a dangling link as a new file. */
@@ -59,7 +60,7 @@ export interface ResolveOptions {
 
 /** Existing synchronous API checks path syntax; filesystem operations must also resolve links. */
 export function resolveInsideWorkspace(options: ResolveOptions): string {
-  const target = absolutePath(options.rootPath, options.inputPath);
+  const target = resolveWorkspacePath(options);
   if (!isInside(resolve(options.rootPath), target)) throw new PathOutsideWorkspaceError();
   return target;
 }
@@ -85,7 +86,7 @@ export async function resolveReadablePath(
   expected: ExternalReadScope["kind"] | "either",
 ): Promise<{ path: string; workspace: string; external: boolean; scope?: ExternalReadScope }> {
   context.signal.throwIfAborted();
-  const requested = absolutePath(context.rootPath, input);
+  const requested = resolveWorkspacePath({ rootPath: context.rootPath, inputPath: input });
   const workspace = await realpath(context.rootPath);
   let approved: ExternalReadScope | undefined;
   if (process.platform === "win32" && requested.startsWith("\\\\") &&

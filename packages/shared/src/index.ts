@@ -24,3 +24,7 @@ export * from "./models-catalog.js";
 // 权限规则主体归一化：WebFetch「本会话始终允许」记域名主体而非原始 URL
 // （ZCode domainRuleSubject），Host 生成选项与 agent-core 裁决共用。
 export * from "./permission-rules.js";
+// 用户配置的 endpoint（Provider baseUrl / MCP url）形态校验：仅 http(s)、
+// 不允许把凭据写进 URL。刻意不拒绝环回与私网（Ollama / 本地 MCP 是一等场景），
+// 与 WebFetch 的 SSRF 策略不同——理由见文件头。
+export * from "./endpoint-url.js";

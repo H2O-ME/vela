@@ -1,4 +1,5 @@
 import type { Event } from "@vela/rpc";
+import { checkEndpointUrl } from "@vela/shared";
 import type { CloudModelSetupInput, CloudModelSetupResult, ProviderChange, ProviderView } from "@vela/shared";
 import { modelBaseUrl, probeCloudModel } from "@vela/provider";
 import type { IProviderService } from "#src/provider/contract.js";
@@ -26,14 +27,11 @@ export class ProviderService implements IProviderService {
     const findExisting = () => this.providers.listViews().find((p) => p.id === input.providerId);
     const existing = input.providerId ? findExisting() : undefined;
     if (input.providerId && !existing) return { ok: false, reason: "changed" };
-    let destination: URL;
-    try {
-      destination = new URL(modelBaseUrl(input.kind, input.baseUrl));
-    } catch {
+    const destination = checkEndpointUrl(input.baseUrl ?? modelBaseUrl(input.kind, null));
+    if (!destination.ok || !destination.url || destination.url.protocol !== "https:" ||
+        /[?#]/.test(destination.url.href)) {
       return { ok: false, reason: "address" };
     }
-    if (destination.protocol !== "https:" || destination.username || destination.password ||
-        destination.search || destination.hash) return { ok: false, reason: "address" };
 
     if (!input.apiKey && existing?.hasApiKey &&
         (existing.kind !== input.kind ||

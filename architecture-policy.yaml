@@ -107,7 +107,7 @@ modules:
       - packages/ui/src/styles.css
       - packages/ui/src/globals.d.ts
     layers:
-      ui: [components, store, App.tsx, lib/useAddProject.ts, lib/useWorkspaceFileSearch.ts]
+      ui: [components, commandCenter, store, App.tsx, lib/useAddProject.ts, lib/useWorkspaceFileSearch.ts, lib/useSettingsOverlay.ts, lib/useSessionErrorBanner.ts]
       contract: [lib]
     owner: interface
 

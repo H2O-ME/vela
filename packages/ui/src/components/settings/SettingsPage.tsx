@@ -58,11 +58,21 @@ const SECTIONS: Array<{
  * 模型设置（供应商与模型 CRUD）、MCP（服务器配置与连接状态）、归档管理。
  * ZCode 的账号、套餐、插件等分区没有对应服务，不放空入口。
  */
-export function SettingsPage({ onBack }: { onBack(): void }) {
+export function SettingsPage({
+  onBack,
+  initialSection,
+}: {
+  onBack(): void;
+  /**
+   * 命令中心「技能 / MCP 服务器」快捷入口的落点（ZCode
+   * `pendingSettingsPluginIntent` 同职责）。缺省沿用上次停留的分区。
+   */
+  initialSection?: SettingsSectionId;
+}) {
   // 分区记忆照 ZCode `writeLastSettingsSectionPreference`：首挂载即写，
   // 下次打开设置页回到上次停留的分区。
   const [activeSection, setActiveSection] = useState<SettingsSectionId>(
-    readLastSettingsSection,
+    initialSection ?? readLastSettingsSection,
   );
   const [searchOpen, setSearchOpen] = useState(false);
   const navRef = useRef<HTMLElement>(null);

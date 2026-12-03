@@ -69,9 +69,10 @@ function normalizeAnthropicBaseUrl(url: string): string {
 
 /** Both the saved-key check and the SDK must use the same effective destination. */
 export function modelBaseUrl(kind: string, baseUrl: string | null): string {
+  const configured = baseUrl?.trim();
   return kind === "anthropic"
-    ? normalizeAnthropicBaseUrl(baseUrl ?? DEFAULT_ANTHROPIC_BASE_URL)
-    : (baseUrl ?? DEFAULT_OPENAI_BASE_URL).replace(/\/+$/, "");
+    ? normalizeAnthropicBaseUrl(configured || DEFAULT_ANTHROPIC_BASE_URL)
+    : (configured || DEFAULT_OPENAI_BASE_URL).replace(/\/+$/, "");
 }
 
 type ProbeFailure = Extract<CloudModelSetupResult, { ok: false }>["reason"];

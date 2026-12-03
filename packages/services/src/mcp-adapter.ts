@@ -26,6 +26,7 @@ import {
 import {
   filterEnv,
   isNotConnectedError,
+  isPeerAnsweredError,
   isTimeoutError,
   sameConfig,
   withTimeout,
@@ -227,6 +228,11 @@ export class McpAdapter implements McpPort {
    * ZCode 的注释解释了为什么必须有这个方法：HTTP/SSE 服务器被停掉时
    * 不会派发 close 事件，`status()` 会长期停在 connected，直到下一次
    * 调用才突兀地失败。ping 是唯一能提前暴露"无声死亡"的手段。
+   *
+   * 失败时**必须**写成 `failed` + failureKind（ZCode `invalidateConnection`
+   * 同语义）：旧实现写 `disconnected`，而设置页只在 `case "failed"` 里读
+   * failureKind，于是探活越用、用户能看到的信息越少——分类文案与原始 error
+   * 一起消失，只剩一句"已断开"。
    */
   async pingServer(
     name: string,
@@ -240,19 +246,47 @@ export class McpAdapter implements McpPort {
         options.timeoutMs ?? DEFAULT_PING_TIMEOUT_MS,
         `MCP server ${name} did not answer ping`,
       );
-      return true;
-    } catch {
-      if (this.records.get(name) !== record) return false;
+      return this.records.get(name) === record && Boolean(record.client);
+    } catch (error) {
+      if (this.records.get(name) !== record || !record.client) return false;
+      // server 回了 JSON-RPC 错误（例如未实现 ping）说明连接本身是活的，
+      // 不能据此拆连接（ZCode `isPeerAnsweredError` 同判断）。
+      if (isPeerAnsweredError(error)) return true;
       await this.closeRecord(record);
-      record.status = {
-        ...record.status,
-        toolCount: 0,
-        kind: "disconnected",
-        error: "MCP server did not answer ping",
-        failureKind: "unexpected_disconnect",
-      };
+      this.fail(name, record, error, "unexpected_disconnect");
       return false;
     }
+  }
+
+  /**
+   * 设置页「刷新状态」的探活 + 恢复（ZCode `revalidateConnection`）。
+   *
+   * 与 `pingServer` 的区别是**会重连**：ZCode 的刷新走 connect 路径，
+   * 先 ping，活则复用，死则 `startConnection` 重连并恢复到 connected。
+   * 只有 ping 不重连的话，一次瞬时断连之后除了改配置再保存就没有恢复入口。
+   */
+  async revalidateServer(
+    name: string,
+    config: McpServerConfig,
+    options: McpConnectOptions = {},
+  ): Promise<McpServerStatus> {
+    const record = this.records.get(name);
+    // 进行中的连接 / 已禁用只报告当前状态，重复刷新不能替换已有任务。
+    if (record?.status.kind === "connecting" || record?.status.kind === "disabled") {
+      return record.status;
+    }
+    if (record?.status.kind === "connected") {
+      // 探测无副作用；活则直接复用当前连接。
+      const alive = await this.pingServer(name);
+      const afterPing = this.records.get(name);
+      // 等待探活时，设置页可能已替换或删除服务器。只恢复被探测的那条连接。
+      if (afterPing !== record) {
+        return afterPing?.status ?? { kind: "disconnected", toolCount: 0 };
+      }
+      if (alive) return record.status;
+      // pingServer 已把状态落成 failed 并关闭连接，这里继续走重连。
+    }
+    return this.connectServer(name, config, options);
   }
 
   status(): Record<string, McpServerStatus> {
@@ -318,8 +352,13 @@ export class McpAdapter implements McpPort {
       return normalizeToolCallResult(result);
     } catch (error) {
       // 已交给远端的操作可能已经生效；把断开状态交给下一次显式调用恢复。
-      if (isNotConnectedError(error) && this.records.get(request.serverName) === record) {
-        await this.disconnectServer(request.serverName);
+      if (
+        isNotConnectedError(error) &&
+        this.records.get(request.serverName) === record &&
+        record.client === client
+      ) {
+        await this.closeRecord(record);
+        this.fail(request.serverName, record, error, "unexpected_disconnect");
       }
       throw error;
     }
@@ -407,17 +446,15 @@ export class McpAdapter implements McpPort {
     client.onclose = () => {
       const current = this.records.get(name);
       if (!current || current.client !== client) return;
-      current.status = {
-        kind: "disconnected",
-        toolCount: 0,
-        error: "MCP server connection closed unexpectedly",
-        failureKind: "unexpected_disconnect",
-      };
       current.client = undefined;
       current.transport = undefined;
-      current.tools = [];
       this.bumpToolListRevision();
-      this.logger?.warn("mcp server connection lost", { server: name });
+      this.fail(
+        name,
+        current,
+        new Error("MCP server connection closed unexpectedly"),
+        "unexpected_disconnect",
+      );
     };
 
     record.status = { kind: "connected", toolCount: tools.length };

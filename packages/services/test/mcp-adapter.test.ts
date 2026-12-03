@@ -46,7 +46,12 @@ test("a disconnected tool call is not replayed and the next request reconnects",
     await adapter.connectServer("echo", { type: "stdio", command: process.execPath, args: [fixture] });
     await assert.rejects(adapter.callTool(request), /Not connected/);
     assert.equal(calls, 1);
-    assert.equal(adapter.status().echo?.kind, "disconnected");
+    assert.deepEqual(adapter.status().echo, {
+      kind: "failed",
+      toolCount: 0,
+      error: "Not connected",
+      failureKind: "unexpected_disconnect",
+    });
     assert.equal((await adapter.callTool(request)).content, "once");
   } finally {
     await adapter.close();
@@ -144,6 +149,32 @@ test("ping detects a live connection", async () => {
       args: [fixture],
     });
     assert.equal(await adapter.pingServer("echo"), true);
+  } finally {
+    await adapter.close();
+  }
+});
+
+test("refresh cannot reconnect a server removed while its ping was pending", async () => {
+  let connections = 0;
+  const pendingPing = Promise.withResolvers<never>();
+  const adapter = new McpAdapter({
+    env: process.env,
+    createClient: () => {
+      connections++;
+      const client = new Client({ name: "test", version: "1" });
+      client.ping = () => pendingPing.promise;
+      return client;
+    },
+  });
+  const config = { type: "stdio" as const, command: process.execPath, args: [fixture] };
+  try {
+    await adapter.connectServer("echo", config);
+    const refresh = adapter.revalidateServer("echo", config);
+    await adapter.connectConfiguredServers({});
+    pendingPing.reject(new Error("transport closed"));
+    assert.equal((await refresh).kind, "disconnected");
+    assert.deepEqual(adapter.status(), {});
+    assert.equal(connections, 1);
   } finally {
     await adapter.close();
   }

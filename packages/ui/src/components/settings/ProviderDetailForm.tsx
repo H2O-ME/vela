@@ -6,6 +6,7 @@ import type {
   ProviderModel,
   ProviderView,
 } from "@vela/shared";
+import { checkEndpointUrl } from "@vela/shared";
 import { useVelaStore } from "../../store/StoreProvider.js";
 import { t } from "../../i18n/messages.js";
 import { Button } from "../ui/button.js";
@@ -99,9 +100,20 @@ export function ProviderDetailForm({
       return;
     }
     const trimmedBaseUrl = baseUrl.trim();
-    if (trimmedBaseUrl.length > 0 && !/^https?:\/\//i.test(trimmedBaseUrl)) {
-      setError(t("vela.settings.baseUrlInvalid"));
-      return;
+    // 与服务端同一条校验（`checkEndpointUrl`）：UI 先拦一次给即时反馈，
+    // 频道边界的 Zod 才是权威——renderer 是不可信的一侧。
+    if (trimmedBaseUrl.length > 0) {
+      const checked = checkEndpointUrl(trimmedBaseUrl);
+      if (!checked.ok) {
+        setError(
+          checked.error === "unsupported_protocol"
+            ? t("vela.settings.baseUrlInvalid")
+            : checked.error === "credentials"
+              ? t("vela.settings.baseUrlHasCredentials")
+              : t("vela.settings.baseUrlMalformed"),
+        );
+        return;
+      }
     }
 
     setSaving(true);

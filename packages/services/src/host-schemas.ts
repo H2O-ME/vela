@@ -5,7 +5,7 @@ import {
   permissionOptionIdSchema,
   externalReadScopeSchema,
   permissionUpdateSchema,
-  providerModelSchema,
+  providerUpsertInputSchema,
   requestedDeliverySchema,
   sessionCreateInputSchema,
   sessionListQuerySchema,
@@ -91,17 +91,7 @@ export const schemas = {
     })
     .strict(),
 
-  providerUpsert: z
-    .object({
-      id: id.optional(),
-      name: z.string().min(1),
-      kind: z.string().min(1),
-      baseUrl: z.string().nullable().optional(),
-      apiKey: z.string().optional(),
-      models: z.array(providerModelSchema).optional(),
-      enabled: z.boolean().optional(),
-    })
-    .strict(),
+  providerUpsert: providerUpsertInputSchema,
   providerId: z.object({ providerId: id }).strict(),
 
   fileReaddir: z
