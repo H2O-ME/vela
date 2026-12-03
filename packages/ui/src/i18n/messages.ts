@@ -366,6 +366,10 @@ const coreMessages = {
   "mcpSettings.nameRequired": "请填写名称",
   "mcpSettings.commandRequired": "请填写命令",
   "mcpSettings.urlRequired": "请填写地址",
+  "mcpSettings.urlInvalidProtocol": "MCP 地址必须以 http:// 或 https:// 开头",
+  "mcpSettings.urlMalformed": "MCP 地址格式不正确",
+  "mcpSettings.urlHasCredentials":
+    "请不要把账号密码写进 MCP 地址，令牌请填在 headers 里",
   "mcpSettings.duplicateName": "已存在同名服务器",
   "mcpSettings.configError": "mcp.json 解析失败：{error}",
   "mcpSettings.status.connected": "已连接 · {count} 个工具",
@@ -549,6 +553,9 @@ const coreMessages = {
   "vela.settings.modelIdDuplicate": "模型 ID 重复",
   "vela.settings.providerNameRequired": "供应商名称不能为空",
   "vela.settings.baseUrlInvalid": "Base URL 必须以 http:// 或 https:// 开头",
+  "vela.settings.baseUrlMalformed": "Base URL 格式不正确",
+  "vela.settings.baseUrlHasCredentials":
+    "请不要把账号密码写进 Base URL，密钥请填在 API Key 字段",
   "vela.settings.resetChanges": "重置修改",
   "vela.settings.copyPath": "复制路径",
   "vela.settings.copied": "已复制",

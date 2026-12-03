@@ -14,6 +14,7 @@ import type {
   McpServerTransportType,
   McpSnapshot,
 } from "@vela/shared";
+import { checkEndpointUrl } from "@vela/shared";
 import { cn } from "../../lib/cn.js";
 import { t } from "../../i18n/messages.js";
 import { useVelaServices } from "../../store/StoreProvider.js";
@@ -137,6 +138,21 @@ export function McpSettingsSection() {
     if (draft.type !== "stdio" && draft.url.trim().length === 0) {
       setFormError(t("mcpSettings.urlRequired"));
       return;
+    }
+    if (draft.type !== "stdio") {
+      // 与服务端同一套 endpoint 校验（`checkEndpointUrl`）：只允许 http(s)、
+      // 不得内嵌凭据。环回与私网放行——本地 MCP 服务器是一等场景。
+      const checked = checkEndpointUrl(draft.url);
+      if (!checked.ok) {
+        setFormError(
+          checked.error === "unsupported_protocol"
+            ? t("mcpSettings.urlInvalidProtocol")
+            : checked.error === "credentials"
+              ? t("mcpSettings.urlHasCredentials")
+              : t("mcpSettings.urlMalformed"),
+        );
+        return;
+      }
     }
     if (
       name !== draft.originalName &&

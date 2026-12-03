@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { checkEndpointUrl } from "../endpoint-url.js";
 
 /**
  * 模型选择只描述"用哪个 Provider 的哪个模型"，不携带任何凭证。
@@ -106,12 +107,34 @@ export const providerViewSchema = z
 
 export type ProviderView = z.infer<typeof providerViewSchema>;
 
+/**
+ * Provider endpoint。
+ *
+ * 只约束「必须 http(s)、不得内嵌凭据」；环回与私网是允许的
+ * （Ollama / LM Studio / vLLM 都跑在本机），理由见 `endpoint-url.ts`。
+ * 空串按「未填写」处理（内置供应商用默认 endpoint）。
+ */
+const providerBaseUrlSchema = z.string().superRefine((value, ctx) => {
+  if (value.trim().length === 0) return;
+  const checked = checkEndpointUrl(value);
+  if (checked.ok) return;
+  ctx.addIssue({
+    code: "custom",
+    message:
+      checked.error === "unsupported_protocol"
+        ? "Base URL 必须以 http:// 或 https:// 开头"
+        : checked.error === "credentials"
+          ? "请不要把账号密码写进 Base URL，密钥请填在 API Key 字段"
+          : "Base URL 格式不正确",
+  });
+});
+
 export const providerUpsertInputSchema = z
   .object({
     id: z.string().min(1).optional(),
     name: z.string().min(1),
     kind: providerKindSchema,
-    baseUrl: z.string().nullable().optional(),
+    baseUrl: providerBaseUrlSchema.nullable().optional(),
     /** 仅在用户提交新密钥时出现；空字符串表示"保留现有密钥"。 */
     apiKey: z.string().optional(),
     models: z.array(providerModelSchema).optional(),

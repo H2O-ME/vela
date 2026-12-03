@@ -12,5 +12,8 @@
   },
   "dependencies": {
     "zod": "4.6.7"
+  },
+  "scripts": {
+    "test": "tsx --test test/*.test.ts"
   }
 }

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { checkEndpointUrl } from "./endpoint-url.js";
 
 /**
  * MCP（Model Context Protocol）契约。
@@ -49,11 +50,32 @@ export const mcpStdioServerConfigSchema = z
   })
   .strict();
 
+/**
+ * 远程 MCP 地址。
+ *
+ * 只约束两件无争议的事（见 `endpoint-url.ts` 文件头）：必须 http(s)、
+ * 不允许把凭据写进 URL。**不**拒绝环回与私网——本地跑 MCP 服务器是
+ * 一等场景，而 WebFetch 那套 SSRF 规则针对的是模型给出的不可信 URL。
+ */
+const mcpRemoteUrlSchema = z.string().min(1).superRefine((value, ctx) => {
+  const checked = checkEndpointUrl(value);
+  if (checked.ok) return;
+  ctx.addIssue({
+    code: "custom",
+    message:
+      checked.error === "unsupported_protocol"
+        ? "MCP 地址必须以 http:// 或 https:// 开头"
+        : checked.error === "credentials"
+          ? "请不要把账号密码写进 MCP 地址，令牌请填在 headers 里"
+          : "MCP 地址格式不正确",
+  });
+});
+
 export const mcpHttpServerConfigSchema = z
   .object({
     ...mcpServerConfigBaseSchema,
     type: z.literal("http"),
-    url: z.string().min(1),
+    url: mcpRemoteUrlSchema,
     headers: z.record(z.string(), z.string()).optional(),
   })
   .strict();
@@ -62,7 +84,7 @@ export const mcpSseServerConfigSchema = z
   .object({
     ...mcpServerConfigBaseSchema,
     type: z.literal("sse"),
-    url: z.string().min(1),
+    url: mcpRemoteUrlSchema,
     headers: z.record(z.string(), z.string()).optional(),
   })
   .strict();
