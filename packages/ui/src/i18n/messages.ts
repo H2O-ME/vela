@@ -10,6 +10,7 @@
 
 import { conversationMessages } from "./messagesConversation.js";
 import { subagentsMessages } from "./messagesSubagents.js";
+import { commandCenterMessages } from "./messagesCommandCenter.js";
 
 const coreMessages = {
   // ---- common ----
@@ -549,6 +550,7 @@ export const messages = {
   ...coreMessages,
   ...conversationMessages,
   ...subagentsMessages,
+  ...commandCenterMessages,
 } as const;
 
 export type MessageId = keyof typeof messages;

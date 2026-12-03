@@ -9,7 +9,6 @@ import {
 } from "../lib/keyboardShortcuts.js";
 import { Sidebar, SidebarDragRegion } from "./Sidebar.js";
 import { SidebarTaskRow } from "./SidebarTaskRow.js";
-import { TaskSearchDialog } from "./TaskSearchDialog.js";
 import { EmptyProjects } from "./sidebar/SidebarParts.js";
 import { SidebarSessionViews } from "./sidebar/SidebarSessionViews.js";
 import {
@@ -68,10 +67,13 @@ type DeleteTarget =
 export function ProjectSidebar({
   onOpenSettings,
   onToggleSidebar,
+  onOpenCommandCenter,
   shortcutsEnabled = true,
 }: {
   onOpenSettings(): void;
   onToggleSidebar?(): void;
+  /** Ctrl/Cmd+K 与列表头搜索按钮：命令中心由 Workbench 持有（跨面板）。 */
+  onOpenCommandCenter?(): void;
   /** 设置页覆盖工作区时关闭全局快捷键，避免 Ctrl+K 同时打开两个搜索框。 */
   shortcutsEnabled?: boolean;
 }) {
@@ -92,7 +94,6 @@ export function ProjectSidebar({
   const [view, setView] = useState<ProjectSidebarView>(readProjectSidebarView);
   const [expanded, setExpanded] =
     useState<Record<string, boolean>>(readProjectExpanded);
-  const [searchOpen, setSearchOpen] = useState(false);
   const [contextTarget, setContextTarget] = useState<ContextTarget | null>(
     null,
   );
@@ -159,33 +160,20 @@ export function ProjectSidebar({
     setContextMenuOpen(false);
   }
 
-  // Ctrl/Cmd+N 新建任务、Ctrl/Cmd+K 搜索任务，与 ZCode 的快捷键一致。
+  // Ctrl/Cmd+N 新建任务。Ctrl/Cmd+K 由 Workbench 统一处理：命令中心是
+  // 应用级模态（ZCode `CommandCenterDialog` 挂在 App 上），侧栏收起时
+  // 也必须能打开，所以快捷键不能只挂在侧栏里。
   useEffect(() => {
     if (!shortcutsEnabled) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.shiftKey || event.altKey || !isPrimaryModifier(event)) return;
-      if (matchesShortcut(event, "KeyN")) {
-        event.preventDefault();
-        if (activeProjectId) void startNewTask();
-      } else if (matchesShortcut(event, "KeyK")) {
-        // 确认框打开时不再叠一层搜索：两个浮层都有 window Escape 监听，
-        // 叠在一起会一次关两层，且搜索 z-index 低于确认框、点不到。
-        // ZCode 的 CommandCenter 是互斥模态，不存在这种叠加。
-        if (renameOpen || deleteOpen) return;
-        event.preventDefault();
-        setSearchOpen(true);
-      }
+      if (!matchesShortcut(event, "KeyN")) return;
+      event.preventDefault();
+      if (activeProjectId) void startNewTask();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [activeProjectId, deleteOpen, renameOpen, startNewTask, shortcutsEnabled]);
-
-  // 搜索是模态层：打开时收起右键菜单，避免两个浮层叠在一起。
-  // 视图菜单由 ProjectSidebarHeader 自持，搜索打开时它会随列表头一起被覆盖。
-  useEffect(() => {
-    if (!searchOpen) return;
-    closeContextMenu();
-  }, [searchOpen]);
+  }, [activeProjectId, startNewTask, shortcutsEnabled]);
 
   function changeView(next: ProjectSidebarView): void {
     setView(next);
@@ -388,7 +376,7 @@ export function ProjectSidebar({
           hasExpandedProjects={hasExpandedProjects}
           canToggleProjects={projects.length > 0}
           onToggleAllProjects={toggleAllProjects}
-          onOpenSearch={() => setSearchOpen(true)}
+          onOpenSearch={() => onOpenCommandCenter?.()}
         />
 
         <div className="flex min-h-0 flex-1 flex-col">
@@ -438,15 +426,6 @@ export function ProjectSidebar({
           </span>
         </button>
       </footer>
-
-      <TaskSearchDialog
-        open={searchOpen}
-        projects={projects}
-        sessions={sessions}
-        activeSessionId={activeSessionId}
-        onSelect={(sessionId) => void selectSession(sessionId)}
-        onClose={() => setSearchOpen(false)}
-      />
 
       <ContextMenu
         open={contextMenuOpen}

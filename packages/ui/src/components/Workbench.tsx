@@ -4,7 +4,7 @@ import {
   isPrimaryModifier,
   matchesShortcut,
 } from "../lib/keyboardShortcuts.js";
-import { createSessionErrorKey } from "../lib/sessionErrorKey.js";
+import { useSessionErrorBanner } from "../lib/useSessionErrorBanner.js";
 import { LoaderCircle } from "lucide-react";
 import { usePanelRef } from "react-resizable-panels";
 import { useVelaStore } from "../store/StoreProvider.js";
@@ -25,18 +25,17 @@ import { DraftGreeting } from "./DraftGreeting.js";
 import { WorkspaceSidePane } from "./WorkspaceSidePane.js";
 import { useSidePaneTabs } from "./useSidePaneTabs.js";
 import type { OpenSubagentSideTabRequest } from "../lib/sidePaneTabs.js";
-import {
-  WorkspaceHeader,
-  ErrorBanner,
-  NoProjectSelected,
-} from "./WorkspaceHeader.js";
+import { WorkspaceHeader, ErrorBanner, NoProjectSelected } from "./WorkspaceHeader.js";
 import { SessionLoadErrorPanel } from "./SessionLoadErrorPanel.js";
+import { CommandCenterDialog } from "./CommandCenterDialog.js";
+import { useCommandCenter } from "../commandCenter/useCommandCenter.js";
+import type { SettingsSectionId } from "./settings/SettingsSearch.js";
 import {
   ResizablePanel,
   ResizablePanelGroup,
   WorkspaceResizeHandle,
 } from "./ui/resizable.js";
-import { usePresence } from "../lib/usePresence.js";
+import { useSettingsOverlay } from "../lib/useSettingsOverlay.js";
 import { useScrollbarReveal } from "../lib/useScrollbarReveal.js";
 import { useSidebarResize } from "./useSidebarResize.js";
 import { hasOlderRows } from "../store/projection.js";
@@ -70,9 +69,7 @@ export function Workbench() {
   const rows = useVelaStore((state) => state.rows);
   const totalCount = useVelaStore((state) => state.totalCount);
   const control = useVelaStore((state) => state.control);
-  const pendingInteractions = useVelaStore(
-    (state) => state.pendingInteractions,
-  );
+  const pendingInteractions = useVelaStore((state) => state.pendingInteractions);
   const meta = useVelaStore((state) => state.meta);
   const sessionLoading = useVelaStore((state) => state.sessionLoading);
   const sessionLoadError = useVelaStore((state) => state.sessionLoadError);
@@ -82,17 +79,20 @@ export function Workbench() {
   const firstRowId = useVelaStore((state) => state.firstRowId);
   const loadingOlder = useVelaStore((state) => state.loadingOlder);
   const loadOlder = useVelaStore((state) => state.loadOlder);
+  const selectSession = useVelaStore((state) => state.selectSession);
   // 快照尾部窗口之上还有更早历史（ZCode hasOlderRows 的 firstRowId 判定）。
   const hasOlder = hasOlderRows(rows, firstRowId);
   // 子智能体投影：活动胶囊与右侧 tab 回收共用（ZCode SessionPane 取
   // `snapshot.subagents` 后同时喂给状态面板与 tab 同步）。
   const subagents = useVelaStore((state) => state.subagents);
 
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  // 设置页：打开态、目标分区与退出动画（ZCode `settingsOpen` +
+  // `pendingSettingsPluginIntent`；presence 含 100ms 淡出，直接卸载会"啪"地消失）。
+  const settings = useSettingsOverlay();
+  const { openSettings, openSettingsAt } = settings;
+  const settingsPresence = settings.presence;
+  const settingsOpen = settings.open;
   const [terminalOpen, setTerminalOpen] = useState(false);
-  // `/settings` 斜杠命令（ZCode AppSlashCommand 同构）：稳定引用，避免每次渲染
-  // 让 composer 的斜杠命令列表换身份。
-  const openSettings = useCallback(() => setSettingsOpen(true), []);
   /**
    * 终端首次打开后保持挂载：ZCode `AnimatedTerminalPanel` 收起只隐藏，
    * 不 dispose PTY。Vela 旧实现用 `terminalOpen ? <TerminalPane/> : null`，
@@ -119,49 +119,55 @@ export function Workbench() {
     endSidebarResize,
   } = useSidebarResize();
 
-  // 设置页退出也保留一帧：ZCode 的 Dialog 关闭是 100ms 淡出，
-  // 直接卸载会让整页设置"啪"地消失。
-  const settingsPresence = usePresence(settingsOpen, 150);
+  // 命令中心（ZCode `CommandCenterDialog` 挂在 App 上）：应用级模态，
+  // Ctrl/Cmd+K、侧栏列表头搜索按钮与 `>` 前缀都走同一个实例。
+  // 打开态、命令表与「最近变更」数据源由 useCommandCenter 唯一持有。
+  // 注意它依赖 activeProject（下方推导），因此调用点在 activeProject 之后。
 
-  // 会话错误横幅（ZCode SessionPane.composerBanner 的宿主化）：
-  // `control.lastError` 是投影事实，关闭只记指纹（最多 20 条），
-  // 同一条错误不会在下次 render 被"顶回来"；新错误（at/message/detail 变化）仍展示。
-  const [dismissedErrorKeys, setDismissedErrorKeys] = useState<
-    readonly string[]
-  >([]);
-  const bannerError = useMemo(() => {
-    // 连接中 control 还不可信（ZCode connecting 态没有快照，不展示错误）。
-    if (sessionLoading) return null;
-    const lastError = control.lastError;
-    if (!lastError) return null;
-    const key = createSessionErrorKey(activeSessionId, lastError);
-    if (dismissedErrorKeys.includes(key)) return null;
-    return { error: lastError, key };
-  }, [activeSessionId, control.lastError, dismissedErrorKeys, sessionLoading]);
-  const dismissBannerError = useCallback(() => {
-    if (!bannerError) return;
-    const key = bannerError.key;
-    setDismissedErrorKeys((keys) =>
-      keys.includes(key) ? keys : [...keys.slice(-19), key],
-    );
-  }, [bannerError]);
+  // 会话错误横幅：投影事实 + 指纹抑制（状态在 useSessionErrorBanner）。
+  const { bannerError, dismissBannerError } = useSessionErrorBanner({
+    sessionId: activeSessionId,
+    lastError: control.lastError,
+    sessionLoading,
+  });
 
-  // Ctrl/Cmd+B 与 ZCode 的 toggleSidebar 快捷键一致。
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent): void => {
-      // 设置页覆盖整个工作区时，侧栏不可见也不应被快捷键改动。
-      if (settingsOpen) return;
-      if (event.shiftKey || event.altKey || !isPrimaryModifier(event)) return;
-      if (!matchesShortcut(event, "KeyB")) return;
-      event.preventDefault();
-      toggleSidebar();
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [settingsOpen]);
+  // Ctrl/Cmd+B 与 ZCode 的 toggleSidebar 快捷键一致；Ctrl/Cmd+K 打开命令中心。
+  // （命令中心实例在下方推导，effect 依赖它的 open/setOpen，故紧随其后。）
 
   const activeProject =
     projects.find((project) => project.id === activeProjectId) ?? null;
+
+  const commandCenter = useCommandCenter({
+    isSidebarVisible: !sidebarCollapsed,
+    supportsTerminal: activeProject !== null,
+    onOpenSettings: openSettingsAt,
+    onToggleSidebar: toggleSidebar,
+    onOpenTerminalTab: () => setTerminalOpen(true),
+  });
+
+  // Ctrl/Cmd+B 与 ZCode 的 toggleSidebar 快捷键一致；Ctrl/Cmd+K 打开命令中心。
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent): void => {
+      // 设置页覆盖整个工作区时，侧栏不可见也不应被快捷键改动；
+      // 设置页自己把 Ctrl/Cmd+K 用于设置内搜索。
+      if (settingsOpen) return;
+      if (event.shiftKey || event.altKey || !isPrimaryModifier(event)) return;
+      if (matchesShortcut(event, "KeyB")) {
+        event.preventDefault();
+        toggleSidebar();
+        return;
+      }
+      if (matchesShortcut(event, "KeyK")) {
+        // 命令中心已是打开态时再按一次不做处理（ZCode 同样只有 open 入口）。
+        if (commandCenter.open) return;
+        event.preventDefault();
+        commandCenter.setOpen(true);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [commandCenter, settingsOpen, toggleSidebar]);
+
   const activeSession =
     sessions.find((session) => session.id === activeSessionId) ?? null;
   // `titleSource === "default"` 表示标题尚未生成：即使旧库里残留英文
@@ -205,12 +211,11 @@ export function Workbench() {
     else panel.collapse();
   }, [sidePane.open, sidePanePanelRef]);
 
+  // 终端首次打开后保持挂载（见 terminalRendered 的注释），
+  // 切换项目时收起并卸载：旧 shell 属于旧工作目录。
   useEffect(() => {
     if (terminalOpen && activeProjectId) setTerminalRendered(true);
   }, [terminalOpen, activeProjectId]);
-
-  // 切换项目时收起终端并卸载：旧的 shell 属于旧工作目录，留着只会让人误以为
-  // 还在当前项目里执行命令。
   useEffect(() => {
     setTerminalOpen(false);
     setTerminalRendered(false);
@@ -275,8 +280,9 @@ export function Workbench() {
           className="h-full"
         >
           <ProjectSidebar
-            onOpenSettings={() => setSettingsOpen(true)}
+            onOpenSettings={openSettings}
             onToggleSidebar={toggleSidebar}
+            onOpenCommandCenter={commandCenter.openCommandCenter}
             shortcutsEnabled={!settingsOpen}
           />
         </ScopedErrorBoundary>
@@ -564,9 +570,24 @@ export function Workbench() {
               "pointer-events-none animate-out fade-out-0 fill-mode-forwards",
           )}
         >
-          <SettingsPage onBack={() => setSettingsOpen(false)} />
+          <SettingsPage
+            onBack={settings.closeSettings}
+            initialSection={settings.section}
+          />
         </div>
       ) : null}
+
+      {/* 命令中心 z-index 高于工作区一切浮层，低于设置页（设置页是整页替换，
+          打开时不应被命令中心盖住；快捷键也已屏蔽）。 */}
+      <CommandCenterDialog
+        open={commandCenter.open}
+        onOpenChange={commandCenter.setOpen}
+        commands={commandCenter.commands}
+        activeSessionId={activeSessionId}
+        latestChangedTurnId={commandCenter.latestChangedTurnId}
+        onSelectSession={selectSession}
+        onOpenFilePreview={openFilePreview}
+      />
     </div>
     </AgentPresentationProvider>
   );
