@@ -1,7 +1,7 @@
 import { readFile, stat } from "node:fs/promises";
 import { normalize } from "node:path";
 import type { AgentTool } from "../tool.js";
-import { resolveInsideWorkspace, toDisplayPath } from "./path.js";
+import { resolveWorkspacePath, toDisplayPath } from "./path.js";
 import {
   describeError,
   errorResult,
@@ -136,7 +136,7 @@ export const searchFilesTool: AgentTool = {
         ? input.glob
         : undefined;
 
-    const absoluteBase = resolveInsideWorkspace({
+    const absoluteBase = resolveWorkspacePath({
       rootPath: context.rootPath,
       inputPath: baseDir,
     });
@@ -154,7 +154,7 @@ export const searchFilesTool: AgentTool = {
     const entries: string[] = [];
     for (const relative of files) {
       if (headLimit !== 0 && entries.length >= headLimit) break;
-      const absolute = resolveInsideWorkspace({
+      const absolute = resolveWorkspacePath({
         rootPath: context.rootPath,
         inputPath: relative,
       });
@@ -245,7 +245,7 @@ async function globWorkspace(input: {
 }): Promise<string[]> {
   const { readdir } = await import("node:fs/promises");
   const matcher = compileGlob(input.pattern);
-  const absoluteBase = resolveInsideWorkspace({
+  const absoluteBase = resolveWorkspacePath({
     rootPath: input.rootPath,
     inputPath: input.baseDir,
   });
