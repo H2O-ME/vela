@@ -4,7 +4,7 @@ import { useVelaServices, useVelaStore } from "../store/StoreProvider.js";
 import { t } from "../i18n/messages.js";
 import { cn } from "../lib/cn.js";
 import {
-  getGitStatusLabel,
+  getGitStatusIndicator,
   getGitStatusTextClassName,
   resolveWorkspaceFileGitStatus,
 } from "../lib/gitStatus.js";
@@ -88,9 +88,15 @@ export function ConversationGitCapsule({
         <span className="whitespace-nowrap">
           {t("chat.capsule.files", { count: files.length })}
         </span>
+        {/* Vela 的 git.status 不含逐文件增删行数，次级信息只能显示状态计数；
+            用 A/D 前缀而非 +/−，避免被误读成 diff 行数（ZCode 那里是真实行数）。 */}
         <span className="flex items-center gap-1 text-ui-xs">
-          <span className="text-diff-added">+{counts.added}</span>
-          <span className="text-diff-removed">−{counts.deleted}</span>
+          {counts.added > 0 ? (
+            <span className="text-[var(--color-git-added)]">A{counts.added}</span>
+          ) : null}
+          {counts.deleted > 0 ? (
+            <span className="text-[var(--color-git-deleted)]">D{counts.deleted}</span>
+          ) : null}
         </span>
       </button>
 
@@ -128,7 +134,7 @@ export function ConversationGitCapsule({
                   kind ? getGitStatusTextClassName(kind) : "",
                 )}
               >
-                {kind ? getGitStatusLabel(kind).slice(0, 1) : "M"}
+                {kind ? getGitStatusIndicator(kind) : "M"}
               </span>
               <span className="min-w-0 flex-1 truncate">{file.path}</span>
             </button>
