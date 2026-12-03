@@ -1,3 +1,4 @@
+import { useRef, useState } from "react";
 import { Info } from "lucide-react";
 import type { McpServerFailureKind } from "@vela/shared";
 import { cn } from "../../lib/cn.js";
@@ -52,16 +53,16 @@ function failureAdviceId(kind: McpServerFailureKind | undefined): MessageId {
 export function McpFailurePresentation({
   error,
   failureKind,
-  onToggleDetails,
-  detailsOpen,
-  anchorRef,
 }: {
   error?: string;
   failureKind?: McpServerFailureKind;
-  onToggleDetails(): void;
-  detailsOpen: boolean;
-  anchorRef: React.RefObject<HTMLButtonElement | null>;
 }) {
+  // 每个实例持有自己的锚点与开合状态：ZCode 的 Popover 也是逐行独立、
+  // 非受控的。共享 ref 会让多行时浮层锚到最后渲染的那一行。
+  const anchorRef = useRef<HTMLButtonElement | null>(null);
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  const toggleDetails = (): void => setDetailsOpen((open) => !open);
+
   return (
     <>
       <div className="mt-1 flex min-w-0 items-center gap-1 text-ui-base text-[var(--color-foreground-subtle)]">
@@ -75,7 +76,7 @@ export function McpFailurePresentation({
           // 行本身可能可点（展开编辑），Info 不能冒泡触发行级动作。
           onClick={(event) => {
             event.stopPropagation();
-            onToggleDetails();
+            toggleDetails();
           }}
           className="-my-1 flex size-5 shrink-0 items-center justify-center rounded-md text-[var(--color-foreground-subtlest)] transition-colors hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-foreground-subtle)]"
         >
@@ -84,7 +85,7 @@ export function McpFailurePresentation({
       </div>
       <MenuPopover
         open={detailsOpen}
-        onClose={onToggleDetails}
+        onClose={() => setDetailsOpen(false)}
         anchorRef={anchorRef}
         align="start"
         side="top"

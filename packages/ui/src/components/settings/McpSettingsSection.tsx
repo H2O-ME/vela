@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import {
   ChevronRight,
   LoaderCircle,
@@ -72,15 +72,6 @@ export function McpSettingsSection() {
   const [formError, setFormError] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<string | null>(null);
   const [probing, setProbing] = useState(false);
-  /**
-   * 失败详情的浮层状态（ZCode McpFailurePresentation 的 Popover）。
-   *
-   * 同一时刻只允许一个打开：锚点是共享 ref，两行同时展开时第二个会顶着
-   * 第一个的定位。`detailsTarget` 存服务器名而不是布尔值，列表刷新后
-   * 名字消失即自动收起。
-   */
-  const [detailsTarget, setDetailsTarget] = useState<string | null>(null);
-  const detailsAnchorRef = useRef<HTMLButtonElement | null>(null);
 
   async function probe(): Promise<void> {
     setProbing(true);
@@ -292,13 +283,6 @@ export function McpSettingsSection() {
                       <McpFailurePresentation
                         error={status.error}
                         failureKind={status.failureKind}
-                        detailsOpen={detailsTarget === server.name}
-                        onToggleDetails={() =>
-                          setDetailsTarget((current) =>
-                            current === server.name ? null : server.name,
-                          )
-                        }
-                        anchorRef={detailsAnchorRef}
                       />
                     ) : (
                       <div className="min-w-0 truncate text-[var(--color-foreground-subtle)]">
