@@ -21,6 +21,19 @@ export class McpServiceImpl implements IMcpService {
     return this.snapshot(loaded.servers, loaded.error ?? null);
   }
 
+  async probe(): Promise<McpSnapshot> {
+    const loaded = loadMcpConfig(this.configPath);
+    // 探活会更新 adapter 内部的 status（失败者改为 disconnected +
+    // unexpected_disconnect），再读快照即可反映真实连接态。
+    await Promise.all(
+      Object.entries(loaded.servers).map(async ([name, config]) => {
+        if (config.enabled === false) return;
+        await this.adapter.pingServer(name);
+      }),
+    );
+    return this.snapshot(loaded.servers, loaded.error ?? null);
+  }
+
   async save(input: {
     servers: Record<string, McpServerConfig>;
   }): Promise<McpSnapshot> {

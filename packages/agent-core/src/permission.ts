@@ -1,7 +1,8 @@
-import type {
-  PermissionDecision,
-  PermissionRuleValue,
-  SessionPermissionMode,
+import {
+  webFetchRuleSubjects,
+  type PermissionDecision,
+  type PermissionRuleValue,
+  type SessionPermissionMode,
 } from "@vela/shared";
 import type { ToolSideEffect } from "./tool.js";
 
@@ -187,6 +188,12 @@ function invocationScope(request: PermissionRequest): string | null {
   const input = request.input;
   if (typeof input !== "object" || input === null) return null;
   const record = input as Record<string, unknown>;
+  // 修复依据：ZCode `ruleSubjects()` 对 WebFetch 特判走 `webFetchRuleSubjects`
+  // （域名主体），其余工具才读命令/路径/pattern。此前 Vela 记原始 url，导致
+  // 同一站点不同路径反复弹审批，与审批选项生成的粒度也不一致。
+  if (request.toolName === "WebFetch" && typeof record.url === "string") {
+    return webFetchRuleSubjects(record.url)[0] ?? null;
+  }
   for (const key of RULE_SCOPE_KEYS) {
     const value = record[key];
     if (typeof value === "string") {

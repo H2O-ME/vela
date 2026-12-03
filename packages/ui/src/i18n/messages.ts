@@ -372,6 +372,15 @@ const coreMessages = {
   "mcpSettings.status.disconnected": "未连接",
   "mcpSettings.status.failed": "连接失败",
   "mcpSettings.status.disabled": "已停用",
+  // MCP 连接失败分类（ZCode McpFailurePresentation）：按 failureKind 给可操作的文案。
+  "mcpSettings.failure.spawnFailed": "启动失败：请检查命令与参数是否正确",
+  "mcpSettings.failure.connectTimeout": "连接超时：请检查服务或增大超时时间",
+  "mcpSettings.failure.toolListFailed": "工具列表读取失败：请检查服务是否正常响应",
+  "mcpSettings.failure.unexpectedDisconnect": "连接意外中断：请重新连接服务",
+  "mcpSettings.probe": "刷新状态",
+  "mcpSettings.probeFailed": "状态刷新失败，请重试",
+  "mcpSettings.invalidTimeoutMs": "超时时间必须是正整数",
+  "mcpSettings.form.timeoutMs": "超时时间（毫秒）",
   // 脏表单出口确认（照 ZCode offPeak.discard.* 措辞，语境改为设置表单）
   "settings.discard.title": "丢弃未保存的更改？",
   "settings.discard.description": "你对当前设置的更改将会丢失。",

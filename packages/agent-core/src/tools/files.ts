@@ -1,7 +1,7 @@
-import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
-import { dirname } from "node:path";
+import { mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises";
+import { basename, dirname, extname, join } from "node:path";
 import type { AgentTool } from "../tool.js";
-import { resolveInsideWorkspace, toDisplayPath } from "./path.js";
+import { resolveWorkspacePath, toDisplayPath } from "./path.js";
 import {
   errorResult,
   optionalInteger,
@@ -9,6 +9,7 @@ import {
   requireString,
 } from "./input.js";
 import { listFilesTool, searchFilesTool } from "./search.js";
+import { levenshteinDistance } from "./levenshtein.js";
 import {
   checkFileFreshness,
   createReadStateEntry,
@@ -37,7 +38,7 @@ const DEFAULT_READ_LINES = 2_000;
 export const readFileTool: AgentTool = {
   name: "Read",
   description:
-    "Read a file from the workspace. Returns numbered lines. Use offset/limit for large files.",
+    "Read a file. Returns numbered lines. Use offset/limit for large files.",
   sideEffect: "read",
   concurrentSafe: true,
   needsApproval: false,
@@ -67,12 +68,24 @@ export const readFileTool: AgentTool = {
   },
   async invoke(args, context) {
     const input = parseArgs(args);
-    const absolute = resolveInsideWorkspace({
+    const absolute = resolveWorkspacePath({
       rootPath: context.rootPath,
       inputPath: requireString(input, "file_path"),
     });
 
-    const stats = await stat(absolute);
+    let stats;
+    try {
+      stats = await stat(absolute);
+    } catch (error) {
+      // 修复依据：ZCode `createMissingReadFileMessage` + `findSimilarFilename`：
+      // 路径拼错时只给裸 ENOENT，模型往往要浪费一两轮猜对路径。这里补上
+      // 工作目录提示与相近文件名（先同 stem 再 Levenshtein ≤ 3），与 Skill
+      // 工具的未知名建议共用 levenshteinDistance，避免阈值漂移。
+      if (isNotFound(error)) {
+        return errorResult(await createMissingReadFileMessage(absolute, context.rootPath));
+      }
+      throw error;
+    }
     if (stats.isDirectory()) {
       return errorResult("Path is a directory, not a file");
     }
@@ -166,7 +179,7 @@ export const writeFileTool: AgentTool = {
   },
   async invoke(args, context) {
     const input = parseArgs(args);
-    const absolute = resolveInsideWorkspace({
+    const absolute = resolveWorkspacePath({
       rootPath: context.rootPath,
       inputPath: requireString(input, "file_path"),
       allowCreate: true,
@@ -251,13 +264,23 @@ export const editFileTool: AgentTool = {
   },
   async invoke(args, context) {
     const input = parseArgs(args);
-    const absolute = resolveInsideWorkspace({
+    const absolute = resolveWorkspacePath({
       rootPath: context.rootPath,
       inputPath: requireString(input, "file_path"),
     });
     const oldString = requireString(input, "old_string", true);
     const newString = requireString(input, "new_string", true);
     const replaceAll = input.replace_all === true;
+
+    // 修复依据：ZCode `edit.ts` 在任何 stat/读文件前判 `old_string === new_string`
+    // 并返回 `EditErrorCode.NO_CHANGE`。此前 Vela 仍写一遍文件（mtime 前进）、
+    // 更新 read-state 并记 checkpoint，轮尾文件变更卡出现"改了 1 行"的幽灵记录，
+    // 撤销还会"还原"成相同内容。短路在最前面，连审批都不该为无变更触发。
+    if (oldString === newString) {
+      return errorResult(
+        "No changes to make: old_string and new_string are exactly the same.",
+      );
+    }
 
     const stats = await stat(absolute);
     const freshness = checkFileFreshness(context.readFileState, absolute, {
@@ -342,6 +365,47 @@ function formatTruncationBanner(input: {
     String(input.nextLimit),
     " for the next page.]",
   ].join("");
+}
+
+function isNotFound(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    "code" in error &&
+    (error as NodeJS.ErrnoException).code === "ENOENT"
+  );
+}
+
+/** 照 ZCode `createMissingReadFileMessage`：cwd 提示 + 可选相近文件名建议。 */
+async function createMissingReadFileMessage(
+  absolute: string,
+  rootPath: string,
+): Promise<string> {
+  const suggestion = await findSimilarFilename(absolute);
+  return [
+    `File does not exist. Note: your current working directory is ${rootPath}.`,
+    suggestion ? ` Did you mean ${suggestion}?` : "",
+  ].join("");
+}
+
+/** 照 ZCode `findSimilarFilename`：列同目录文件，先同 stem 再 Levenshtein ≤ 3。 */
+async function findSimilarFilename(absolute: string): Promise<string | undefined> {
+  try {
+    const parent = dirname(absolute);
+    const targetName = basename(absolute);
+    const targetStem = basename(absolute, extname(absolute));
+    const entries = (await readdir(parent, { withFileTypes: true }))
+      .filter((entry) => entry.isFile() || entry.isSymbolicLink())
+      .map((entry) => entry.name)
+      .filter((name) => name !== targetName)
+      .sort();
+    const sameStem = entries.find(
+      (name) => basename(name, extname(name)) === targetStem,
+    );
+    if (sameStem) return sameStem;
+    return entries.find((name) => levenshteinDistance(name, targetName) <= 3);
+  } catch {
+    return undefined;
+  }
 }
 
 export const builtinTools: AgentTool[] = [

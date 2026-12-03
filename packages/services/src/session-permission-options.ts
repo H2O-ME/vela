@@ -1,4 +1,4 @@
-import type { PermissionOption } from "@vela/shared";
+import { webFetchRuleSubjects, type PermissionOption } from "@vela/shared";
 import type { PermissionRequest as RuntimePermissionRequest } from "@vela/agent-core";
 
 /**
@@ -57,6 +57,11 @@ function sessionRuleContentFor(
   const input = request.input;
   if (typeof input !== "object" || input === null) return null;
   const record = input as Record<string, unknown>;
+  // 修复依据：ZCode `ruleSubjects()` 对 WebFetch 记域名主体（`domain:host`），
+  // 与 agent-core 裁决侧共用 webFetchRuleSubjects，保证授权生成/匹配同粒度。
+  if (request.toolName === "WebFetch" && typeof record.url === "string") {
+    return webFetchRuleSubjects(record.url)[0] ?? null;
+  }
   for (const key of RULE_INPUT_KEYS) {
     const value = record[key];
     if (typeof value !== "string") continue;

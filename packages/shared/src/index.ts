@@ -21,3 +21,6 @@ export * from "./agent-markdown.js";
 export * from "./process-env.js";
 // 模型能力目录（models.dev 快照）：推理档位/上下文窗口的可选补全数据源。
 export * from "./models-catalog.js";
+// 权限规则主体归一化：WebFetch「本会话始终允许」记域名主体而非原始 URL
+// （ZCode domainRuleSubject），Host 生成选项与 agent-core 裁决共用。
+export * from "./permission-rules.js";

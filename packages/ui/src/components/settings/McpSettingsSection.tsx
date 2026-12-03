@@ -1,14 +1,17 @@
 import { useEffect, useState, type ReactNode } from "react";
 import {
   ChevronRight,
+  LoaderCircle,
   PauseCircle,
   PlayCircle,
   Plus,
+  RefreshCw,
   Server,
   Trash2,
 } from "lucide-react";
 import type {
   McpServerConfig,
+  McpServerFailureKind,
   McpServerTransportType,
   McpSnapshot,
 } from "@vela/shared";
@@ -17,6 +20,12 @@ import { t } from "../../i18n/messages.js";
 import { useVelaServices } from "../../store/StoreProvider.js";
 import { Button } from "../ui/button.js";
 import { ConfirmDialog } from "../ui/prompt-dialog.js";
+import {
+  buildConfig,
+  draftFromServer,
+  emptyDraft,
+  type ServerDraft,
+} from "./mcpForm.js";
 
 /**
  * MCP 设置分区。
@@ -29,114 +38,18 @@ import { ConfirmDialog } from "../ui/prompt-dialog.js";
  * 失败信息原样展示，不把 stderr 藏进日志。
  */
 
-interface ServerDraft {
-  /** 编辑已有服务器时的原名；新建为 null。 */
-  originalName: string | null;
-  name: string;
-  type: McpServerTransportType;
-  command: string;
-  argsText: string;
-  cwd: string;
-  url: string;
-  envText: string;
-  headersText: string;
-  enabled: boolean;
-}
-
-function emptyDraft(): ServerDraft {
-  return {
-    originalName: null,
-    name: "",
-    type: "stdio",
-    command: "",
-    argsText: "",
-    cwd: "",
-    url: "",
-    envText: "",
-    headersText: "",
-    enabled: true,
-  };
-}
-
-function draftFromServer(name: string, config: McpServerConfig): ServerDraft {
-  const common = {
-    originalName: name,
-    name,
-    enabled: config.enabled !== false,
-  };
-  if (config.type === "stdio") {
-    return {
-      ...common,
-      type: "stdio",
-      command: config.command,
-      argsText: (config.args ?? []).join("\n"),
-      cwd: config.cwd ?? "",
-      url: "",
-      envText: config.env ? JSON.stringify(config.env, null, 2) : "",
-      headersText: "",
-    };
+/** 照 ZCode `resolveMcpFailureMessageId`：按 failureKind 给可操作的分类文案。 */
+function failureMessageId(kind: McpServerFailureKind): string {
+  switch (kind) {
+    case "spawn_failed":
+      return t("mcpSettings.failure.spawnFailed");
+    case "connect_timeout":
+      return t("mcpSettings.failure.connectTimeout");
+    case "tool_list_failed":
+      return t("mcpSettings.failure.toolListFailed");
+    case "unexpected_disconnect":
+      return t("mcpSettings.failure.unexpectedDisconnect");
   }
-  return {
-    ...common,
-    type: config.type,
-    command: "",
-    argsText: "",
-    cwd: "",
-    url: config.url,
-    envText: "",
-    headersText: config.headers ? JSON.stringify(config.headers, null, 2) : "",
-  };
-}
-
-function parseObjectField(
-  text: string,
-  label: string,
-): Record<string, string> | undefined {
-  const trimmed = text.trim();
-  if (trimmed.length === 0) return undefined;
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(trimmed);
-  } catch {
-    throw new Error(`${label}: ${t("mcpSettings.invalidJson")}`);
-  }
-  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-    throw new Error(`${label}: ${t("mcpSettings.invalidJson")}`);
-  }
-  const result: Record<string, string> = {};
-  for (const [key, value] of Object.entries(parsed)) {
-    if (typeof value !== "string") {
-      throw new Error(`${label}: ${t("mcpSettings.invalidJson")}`);
-    }
-    result[key] = value;
-  }
-  return result;
-}
-
-function buildConfig(draft: ServerDraft): McpServerConfig {
-  if (draft.type === "stdio") {
-    const args = draft.argsText
-      .split(/\r?\n/u)
-      .map((line) => line.trim())
-      .filter((line) => line.length > 0);
-    const env = parseObjectField(draft.envText, t("mcpSettings.env"));
-    const cwd = draft.cwd.trim();
-    return {
-      type: "stdio",
-      command: draft.command.trim(),
-      ...(args.length > 0 ? { args } : {}),
-      ...(cwd.length > 0 ? { cwd } : {}),
-      ...(env ? { env } : {}),
-      ...(draft.enabled ? {} : { enabled: false }),
-    };
-  }
-  const headers = parseObjectField(draft.headersText, t("mcpSettings.headers"));
-  return {
-    type: draft.type,
-    url: draft.url.trim(),
-    ...(headers ? { headers } : {}),
-    ...(draft.enabled ? {} : { enabled: false }),
-  };
 }
 
 function statusLabel(servers: McpSnapshot["servers"], name: string): string {
@@ -150,9 +63,13 @@ function statusLabel(servers: McpSnapshot["servers"], name: string): string {
     case "disabled":
       return t("mcpSettings.status.disabled");
     case "failed":
-      return status.error
-        ? `${t("mcpSettings.status.failed")}: ${status.error}`
-        : t("mcpSettings.status.failed");
+      // 有分类就给分类文案（用户才知道改命令/调超时/查工具列表），
+      // 原始 stderr 仍保留在 status.error 供展开查看（ZCode 技术详情同职责）。
+      return status.failureKind
+        ? failureMessageId(status.failureKind)
+        : status.error
+          ? `${t("mcpSettings.status.failed")}: ${status.error}`
+          : t("mcpSettings.status.failed");
     default:
       return t("mcpSettings.status.disconnected");
   }
@@ -167,6 +84,20 @@ export function McpSettingsSection() {
   const [draft, setDraft] = useState<ServerDraft | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<string | null>(null);
+  const [probing, setProbing] = useState(false);
+
+  async function probe(): Promise<void> {
+    setProbing(true);
+    setSaveError(null);
+    try {
+      // 显式探活而非只读 list：HTTP/SSE 无声死亡时只有 ping 能暴露。
+      setSnapshot(await services.mcpService.probe());
+    } catch {
+      setSaveError(t("mcpSettings.probeFailed"));
+    } finally {
+      setProbing(false);
+    }
+  }
 
   async function refresh(): Promise<void> {
     setLoading(true);
@@ -270,18 +201,34 @@ export function McpSettingsSection() {
             {t("mcpSettings.emptyHint")}
           </p>
         </div>
-        <Button
-          variant="secondary"
-          size="sm"
-          disabled={saving}
-          onClick={() => {
-            setFormError(null);
-            setDraft(emptyDraft());
-          }}
-        >
-          <Plus className="size-3.5" strokeWidth={2} />
-          {t("mcpSettings.add")}
-        </Button>
+        <div className="flex shrink-0 items-center gap-2">
+          <Button
+            variant="secondary"
+            size="sm"
+            disabled={probing || saving}
+            title={t("mcpSettings.probe")}
+            onClick={() => void probe()}
+          >
+            {probing ? (
+              <LoaderCircle className="size-3.5 animate-spin" strokeWidth={2} />
+            ) : (
+              <RefreshCw className="size-3.5" strokeWidth={2} />
+            )}
+            {t("mcpSettings.probe")}
+          </Button>
+          <Button
+            variant="secondary"
+            size="sm"
+            disabled={saving}
+            onClick={() => {
+              setFormError(null);
+              setDraft(emptyDraft());
+            }}
+          >
+            <Plus className="size-3.5" strokeWidth={2} />
+            {t("mcpSettings.add")}
+          </Button>
+        </div>
       </div>
 
       {snapshot?.error ? (
@@ -541,6 +488,19 @@ function McpServerDialog({
                 </Field>
               </>
             )}
+            <Field label={t("mcpSettings.form.timeoutMs")}>
+              <input
+                className={inputClass}
+                type="number"
+                min={1}
+                inputMode="numeric"
+                placeholder="30000"
+                value={draft.timeoutMsText}
+                onChange={(event) =>
+                  onChange({ ...draft, timeoutMsText: event.target.value })
+                }
+              />
+            </Field>
             <label className="flex items-center gap-2 text-ui-base text-[var(--color-foreground)]">
               <input
                 type="checkbox"

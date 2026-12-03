@@ -359,6 +359,8 @@ export async function createHost(
     })
     .register(IMcpService, new McpServiceImpl(paths.mcpFile, mcp), {
       list: {},
+      // 显式探活：与 list 同样无参，返回探活后的快照。
+      probe: {},
       save: {
         params: z
           .object({

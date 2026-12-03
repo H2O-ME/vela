@@ -68,6 +68,37 @@ test("session rules short-circuit only the remembered tool in the same session",
   assert.equal(delegate.calls, 3);
 });
 
+test("WebFetch 会话规则按域名主体匹配，同站不同路径不再询问", async () => {
+  // 修复依据：ZCode `webFetchRuleSubjects()` 记 `domain:host` 而非原始 URL。
+  const delegate = countingBroker("deny");
+  const broker = new PolicyPermissionBroker(delegate);
+  const signal = new AbortController().signal;
+  const fetchRequest = (url: string): PermissionRequest => ({
+    ...request,
+    toolName: "WebFetch",
+    sideEffect: "read",
+    input: { url },
+  });
+
+  broker.applySessionRules("ses_a", [
+    { toolName: "WebFetch", ruleContent: "domain:example.com" },
+  ]);
+  assert.equal(
+    await broker.request(fetchRequest("https://example.com/a?q=1"), signal),
+    "allow",
+  );
+  assert.equal(
+    await broker.request(fetchRequest("https://example.com/b"), signal),
+    "allow",
+  );
+  assert.equal(delegate.calls, 0);
+  assert.equal(
+    await broker.request(fetchRequest("https://other.com/a"), signal),
+    "deny",
+  );
+  assert.equal(delegate.calls, 1);
+});
+
 test("forgetSession clears only that session", async () => {
   const delegate = countingBroker("deny");
   const broker = new PolicyPermissionBroker(delegate);

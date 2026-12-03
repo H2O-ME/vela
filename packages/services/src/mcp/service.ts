@@ -18,6 +18,12 @@ import { createServiceDescriptor } from "../descriptors.js";
  */
 export interface IMcpService {
   list(): Promise<McpSnapshot>;
+  /**
+   * 显式探活（ZCode `refreshMcpServerStatusList({ mode: "status" })`）。
+   * HTTP/SSE 服务器被停掉不会派发 close，status() 会长期停在 connected；
+   * ping 是唯一能提前暴露"无声死亡"的手段。返回探活后的新快照。
+   */
+  probe(): Promise<McpSnapshot>;
   save(input: {
     servers: Record<string, McpServerConfig>;
   }): Promise<McpSnapshot>;

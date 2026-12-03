@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -213,6 +213,80 @@ test("Read authorizes Edit; an external change invalidates it", async () => {
     ctx,
   );
   assert.equal(recovered.isError, undefined);
+});
+
+test("Read 缺失文件给 cwd 提示与相近文件名建议（ZCode findSimilarFilename）", async () => {
+  // 修复依据：ZCode createMissingReadFileMessage。路径拼错时裸 ENOENT 会让
+  // 模型浪费一两轮猜路径；先同 stem 命中，再 Levenshtein ≤ 3。
+  const root = workspace("read-missing");
+  seed(root);
+  const ctx = context(root);
+  const result = await tool("Read").invoke(
+    { file_path: "src/a.tsx" },
+    ctx,
+  );
+  assert.equal(result.isError, true);
+  assert.match(result.text, /File does not exist/);
+  assert.match(result.text, /current working directory/);
+  assert.match(result.text, /Did you mean a\.ts\?/);
+});
+
+test("Edit old_string === new_string 短路，不写文件也不记变更", async () => {
+  // 修复依据：ZCode edit.ts 的 EditErrorCode.NO_CHANGE。无变更时若照常写入，
+  // mtime 会前进、checkpoint 会记一条幽灵改动，撤销后又"还原"成相同内容。
+  const root = workspace("edit-no-change");
+  seed(root);
+  const ctx = context(root);
+  const filePath = join(root, "src", "a.ts");
+  const before = readFileSync(filePath, "utf8");
+  const changes: unknown[] = [];
+  const trackingCtx: ToolContext = {
+    ...ctx,
+    recordFileChange: (change) => changes.push(change),
+  };
+  await tool("Read").invoke({ file_path: "src/a.ts" }, trackingCtx);
+
+  const result = await tool("Edit").invoke(
+    { file_path: "src/a.ts", old_string: "alpha", new_string: "alpha" },
+    trackingCtx,
+  );
+  assert.equal(result.isError, true);
+  assert.match(result.text, /No changes to make/);
+  assert.equal(readFileSync(filePath, "utf8"), before);
+  assert.equal(changes.length, 0);
+});
+
+// ---------------------------------------------------------------------------
+// 路径策略：对齐 ZCode `resolveWorkspacePath`，工作区外绝对路径不被夹取。
+//
+// 修复依据：旧版无条件 clamp 让 yolo「完全访问」档也读不到工作区外文件，
+// 模型于是把失败归因为"Read 工具限制在工作区内"。权限档位与路径解析是两套
+// 独立机制——Read 本就 needsApproval=false，不受档位控制，故这里必须放开。
+// ---------------------------------------------------------------------------
+
+test("Read accepts an absolute path outside the workspace root (ZCode path-policy)", async () => {
+  const root = workspace("path-outside");
+  // 外部文件放在 root 的兄弟位置：相对 root 需要 `..`，旧版会抛越界错误。
+  const outside = join(root, "..", "path-outside-external.txt");
+  writeFileSync(outside, "external content\nline two\n");
+
+  const result = await tool("Read").invoke({ file_path: outside }, context(root));
+  assert.equal(result.isError, undefined);
+  assert.match(result.text, /external content/);
+});
+
+test("Glob accepts an absolute base outside the workspace root", async () => {
+  const root = workspace("path-outside-glob");
+  const outsideDir = join(root, "..", "path-outside-glob-dir");
+  mkdirSync(outsideDir, { recursive: true });
+  writeFileSync(join(outsideDir, "notes.md"), "# note\n");
+
+  const result = await tool("Glob").invoke(
+    { pattern: "**/*.md", path: outsideDir },
+    context(root),
+  );
+  assert.equal(result.isError, undefined);
+  assert.match(result.text, /notes\.md/);
 });
 
 // ---------------------------------------------------------------------------
