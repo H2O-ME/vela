@@ -448,10 +448,13 @@ export class SessionRuntime {
         projection.settle("failed");
       }
     } finally {
-      // 最近一次模型请求的输入 token 是下一轮压缩判断的基线。
-      const latestInputTokens = projection.latestInputTokens();
-      if (latestInputTokens !== null) {
-        this.compactor.recordLatestInputTokens(sessionId, latestInputTokens);
+      // 下一轮压缩判断的基线用上下文占用（输入 + 该次回复的输出），
+      // 照 ZCode `buildProviderUsageTokenOverride` 的
+      // `providerBaseTokenCount = contextUsageTokens ?? inputTokens`：
+      // 只喂 inputTokens 会系统性低估上下文，长回复后越过压缩阈值才补触发。
+      const latestContextTokens = projection.latestContextTokens();
+      if (latestContextTokens !== null) {
+        this.compactor.recordLatestInputTokens(sessionId, latestContextTokens);
       }
       // turn 收尾时间刷新（microcompact 空闲触发的基准；任何终态都算）。
       this.compactor.recordTurnCompleted(sessionId);
@@ -487,15 +490,18 @@ export class SessionRuntime {
       // `grantSessionPermission()` 累积进 PermissionService 的 sessionRules，
       // 生命周期与会话一致。此前在轮尾 forgetSession 让「本会话始终允许」
       // 下一轮失效，用户被迫重复审批；清理由 forgetSession()（会话删除）负责。
-      // 用量条投影：provider 回报的 inputTokens 是上下文占用的最佳基线；
-      // 模型窗口与压缩阈值都已在 runtime 现有依赖里，无需新服务。
+      // 用量条投影：上下文占用按 ZCode `getModelUsageContextTokens` 取
+      // 「最近一次请求的输入 + 该次回复的输出」，与压缩阈值同一口径。
+      // 只取 inputTokens 会少算这一轮回复长度，长回复后圆环看着还有空间、
+      // 下一轮却已超窗触发压缩。
       const usageMaxTokens = this.deps.resolveContextWindow?.(model) ?? null;
+      const usedContextTokens = projection.latestContextTokens();
       this.state.recordUsage(
         sessionId,
         projection.currentUsage(),
-        usageMaxTokens !== null && latestInputTokens !== null
+        usageMaxTokens !== null && usedContextTokens !== null
           ? {
-              usedTokens: latestInputTokens,
+              usedTokens: usedContextTokens,
               maxTokens: usageMaxTokens,
               threshold: resolveCompactThreshold(
                 usageMaxTokens,

@@ -101,6 +101,8 @@ export class TurnProjection implements AgentLoopEvents {
   private usage: TurnUsage = { inputTokens: null, outputTokens: null };
   /** 最近一次模型调用的输入 token（上下文窗口占用基线）。 */
   private lastInputTokens: number | null = null;
+  /** 最近一次模型调用的输出 token：与 lastInputTokens 配对算上下文占用。 */
+  private lastOutputTokens: number | null = null;
 
   constructor(private readonly writer: TurnProjectionWriter) {}
 
@@ -349,11 +351,25 @@ export class TurnProjection implements AgentLoopEvents {
     };
     // 最近一次模型请求的输入 token = 当时的上下文占用（累计值不能判断窗口）。
     if (usage.inputTokens !== null) this.lastInputTokens = usage.inputTokens;
+    if (usage.outputTokens !== null) this.lastOutputTokens = usage.outputTokens;
   }
 
   /** 最近一次模型请求的输入 token（上下文基线）；没有 usage 时为 null。 */
   latestInputTokens(): number | null {
     return this.lastInputTokens;
+  }
+
+  /**
+   * 上下文占用 = 最近一次请求的输入 + 该次回复的输出。
+   *
+   * 照 ZCode `getModelUsageContextTokens`：用量圆环与压缩阈值读同一个值，
+   * 只取 inputTokens 会少算这一轮的回复长度——长回复后圆环停在压缩阈值
+   * 以下，而下一轮实际已超窗（用户看到"还有空间"却触发了压缩）。
+   * 输入缺失时退回 null（不把输出单独当成上下文）。
+   */
+  latestContextTokens(): number | null {
+    if (this.lastInputTokens === null) return null;
+    return this.lastInputTokens + (this.lastOutputTokens ?? 0);
   }
 
   onMicrocompact(payload: MicrocompactPayload): void {
