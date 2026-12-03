@@ -178,6 +178,9 @@ async function* streamOnce(
     tools: buildToolSet(params),
     maxRetries: 0,
     abortSignal: params.signal,
+    // 压缩摘要等场景需要按上下文窗口放大输出上限；普通请求不传，
+    // 让 SDK / 模型用默认值（ZCode capCompactSummaryMaxOutputTokens 同职责）。
+    ...(params.maxTokens !== undefined ? { maxOutputTokens: params.maxTokens } : {}),
   });
 
   for await (const chunk of result.fullStream) {

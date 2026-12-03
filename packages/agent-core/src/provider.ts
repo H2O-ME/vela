@@ -84,6 +84,14 @@ export interface StreamChatParams {
   tools: ToolSchema[];
   systemPrompt: string;
   signal: AbortSignal;
+  /**
+   * 本次请求的输出 token 上限（可选）。
+   *
+   * 用途：压缩摘要必须按模型上下文窗口的比例放大输出上限——固定 8K 会让
+   * 1M 窗口的会话在摘要阶段被 length 截断（ZCode 注释明确记录过这个 bug）。
+   * 普通对话不传，沿用 provider/模型默认值。
+   */
+  maxTokens?: number;
 }
 
 export interface ModelProvider {

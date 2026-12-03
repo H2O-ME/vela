@@ -142,8 +142,16 @@ export function SettingsPage({
 
   const active =
     SECTIONS.find((section) => section.id === activeSection) ?? SECTIONS[0];
+  // 根节点标 role=dialog：让 composer 的 Esc 停止与工具栏快捷键门控识别这
+  // 是覆盖层。ZCode 设置是独立 tab；Vela 是整页覆盖，没有 role 时键盘事件
+  // 会穿透到被遮住的会话。
   return (
-    <div className="fixed inset-0 z-50 grid h-full w-full grid-cols-[268px_minmax(0,1fr)] overflow-hidden bg-[var(--color-background-win-alt)] animate-in fade-in-0 duration-150 motion-reduce:animate-none">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={t("settings.title")}
+      className="fixed inset-0 z-50 grid h-full w-full grid-cols-[268px_minmax(0,1fr)] overflow-hidden bg-[var(--color-background-win-alt)] animate-in fade-in-0 duration-150 motion-reduce:animate-none"
+    >
       {/* ZCode 的窗控容器带 px-2：图标组离窗口右沿约 20px，
           不是紧贴 6px 外沿。少了这段留白，关闭按钮会显得被边框挤住。 */}
       <div className="absolute right-1.5 top-1.5 z-30 flex h-12 items-center gap-0.5 px-2 app-no-drag">

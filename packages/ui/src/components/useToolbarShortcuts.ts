@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { ModelSelection } from "@vela/shared";
+import type { ModelSelection, SessionPermissionMode } from "@vela/shared";
 import { useVelaStore } from "../store/StoreProvider.js";
 import { shouldIgnoreEscapeForStopGeneration } from "../lib/escapeStop.js";
 import {
@@ -8,14 +8,20 @@ import {
 } from "../lib/toolbarShortcuts.js";
 import { resolveModelThoughtOption } from "../lib/modelThoughtOption.js";
 import { pickDefaultModel } from "../lib/providerSelection.js";
+import { requestPermissionModeChange, permissionScopeKey } from "../store/yoloConfirmation.js";
 
 /**
- * composer 工具栏快捷键（照 ZCode `V4ComposerToolbar` 的 Ctrl/Cmd+M 模型、
- * Ctrl/Cmd+Shift+M 循环权限模式、Ctrl/Cmd+T 循环思考档位）。
+ * composer 工具栏快捷键（照 ZCode `V4ComposerToolbar` 的 Ctrl+M 模型、
+ * Ctrl+Shift+M 循环权限模式、Ctrl+T 循环思考档位；ZCode 这三个都是显式 Ctrl）。
  *
  * 与档位控件同源：档位循环取 `resolveModelThoughtOption` 的声明顺序，
  * 写入复用完整选模命令（含 options.reasoningLevel），不单独改一个字段——
- * ZCode `handleSelectThought` 也是复用 `handleSelectModel`，ACK 成功才确认草稿。
+ * ZCode `handleSelectThought` 也是复用 `handleSelectModel`。
+ *
+ * 进入「完全访问」前必须先确认（ZCode `useYoloModeConfirmation`）：
+ * 快捷键只产生待确认意图（`store/yoloConfirmation.ts`），确认前不改会话状态，
+ * 运行中误触两下不会把当前轮当场切成全放行。确认框由
+ * `ComposerYoloConfirmation` 单实例渲染，与权限菜单共用同一 store。
  */
 const MODE_ORDER = ["build", "guarded", "yolo"] as const;
 
@@ -25,6 +31,7 @@ export function useToolbarShortcuts(enabled: boolean): {
 } {
   const [modelMenuOpen, setModelMenuOpen] = useState(false);
   const providers = useVelaStore((state) => state.providers);
+  const activeSessionId = useVelaStore((state) => state.activeSessionId);
   const session = useVelaStore(
     (state) =>
       state.sessions.find((entry) => entry.id === state.activeSessionId) ?? null,
@@ -41,6 +48,14 @@ export function useToolbarShortcuts(enabled: boolean): {
   const setDraftPermissionMode = useVelaStore(
     (state) => state.setDraftPermissionMode,
   );
+  const activeProjectId = useVelaStore((state) => state.activeProjectId);
+
+  // 写模式的唯一出口：有会话写会话，草稿写 store。确认包装在
+  // requestPermissionModeChange 里（与 ZCode useYoloModeConfirmation 同职责）。
+  function applyMode(next: SessionPermissionMode): void {
+    if (session) void patchActiveSession({ permissionMode: next });
+    else setDraftPermissionMode(next);
+  }
 
   useEffect(() => {
     if (!enabled) return;
@@ -59,8 +74,13 @@ export function useToolbarShortcuts(enabled: boolean): {
         const current = session ? sessionMode : draftMode;
         const next = getNextConfigSelectValue(MODE_ORDER, current ?? undefined);
         if (!next) return;
-        if (session) void patchActiveSession({ permissionMode: next });
-        else setDraftPermissionMode(next);
+        // 首次进入完全访问要确认；已经在 yolo 或切回低权限档不需要确认。
+        requestPermissionModeChange(
+          next,
+          current ?? undefined,
+          permissionScopeKey(activeSessionId, activeProjectId),
+          () => applyMode(next),
+        );
         return;
       }
 
@@ -93,6 +113,8 @@ export function useToolbarShortcuts(enabled: boolean): {
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [
+    activeProjectId,
+    activeSessionId,
     enabled,
     providers,
     session,

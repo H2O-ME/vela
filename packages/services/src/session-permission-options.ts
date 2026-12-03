@@ -14,26 +14,38 @@ export function buildPermissionOptions(
   request: RuntimePermissionRequest,
 ): PermissionOption[] {
   const ruleContent = sessionRuleContentFor(request);
+  // 修复依据：WebFetch 的会话免确认必须以域名主体（domain:host）为粒度。
+  // 若 URL 无法解析（模型常传 `example.com` 这类无 scheme 字符串），
+  // ruleContent 为 null——此时若照常下发无 ruleContent 的 allowSession，
+  // 规则会退化成「整工具 WebFetch 免确认」，整个会话内任意域名不再弹审批。
+  // 安全出口：拿不到域名主体就不提供会话免确认，只留「允许一次 / 拒绝」。
+  const canGrantSession =
+    request.toolName !== "WebFetch" || ruleContent !== null;
   // 顺序照 ZCode 审批窗的惯例：允许在首位（默认选中、数字键 1），拒绝收尾。
-  return [
+  const options: PermissionOption[] = [
     { optionId: "allow" },
-    {
-      optionId: "allowSession",
-      permissionUpdates: [
-        {
-          type: "addRules",
-          behavior: "allow",
-          rules: [
-            {
-              toolName: request.toolName,
-              ...(ruleContent !== null ? { ruleContent } : {}),
-            },
-          ],
-        },
-      ],
-    },
+    ...(canGrantSession
+      ? [
+          {
+            optionId: "allowSession" as const,
+            permissionUpdates: [
+              {
+                type: "addRules" as const,
+                behavior: "allow" as const,
+                rules: [
+                  {
+                    toolName: request.toolName,
+                    ...(ruleContent !== null ? { ruleContent } : {}),
+                  },
+                ],
+              },
+            ],
+          },
+        ]
+      : []),
     { optionId: "deny" },
   ];
+  return options;
 }
 
 /**

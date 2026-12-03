@@ -11,8 +11,15 @@ export function getChatToolbarShortcutKey(event: {
   ctrlKey: boolean;
   metaKey: boolean;
   shiftKey: boolean;
+  altKey?: boolean;
+  repeat?: boolean;
+  isComposing?: boolean;
 }): ToolbarShortcut | null {
-  if (!event.ctrlKey && !event.metaKey) return null;
+  // 照 ZCode `shortcutCommands.ts`：这三个是显式 Ctrl（mac 上也是 Ctrl，
+  // 因为 Cmd+M 会被系统最小化截获），修饰键必须精确匹配。
+  // 同时拒绝 Alt（AltGr 会同时带 Ctrl）、长按 repeat 与输入法合成态。
+  if (!event.ctrlKey || event.metaKey || event.altKey) return null;
+  if (event.repeat === true || event.isComposing === true) return null;
   const key = event.key.toLowerCase();
   if (key === "m") return event.shiftKey ? "mode" : "model";
   if (key === "t" && !event.shiftKey) return "thought";

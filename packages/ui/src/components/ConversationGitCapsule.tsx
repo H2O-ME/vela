@@ -62,6 +62,9 @@ export function ConversationGitCapsule({
 
   if (files.length === 0) return null;
 
+  // 浮层向上展开（side="top"，照 ZCode ConversationStatusPanel）：胶囊在
+  // composer 之上，向下开会直接盖住输入框与队列面板。
+
   const counts = files.reduce(
     (acc, file) => {
       const kind = resolveWorkspaceFileGitStatus(file.status);
@@ -105,7 +108,7 @@ export function ConversationGitCapsule({
         onClose={() => setOpen(false)}
         anchorRef={triggerRef}
         align="center"
-        side="bottom"
+        side="top"
         className="max-h-64 w-72 overflow-y-auto"
       >
         <div className="px-2 py-1 text-ui-sm text-[var(--color-foreground-subtle)]">

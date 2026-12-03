@@ -9,6 +9,7 @@ import {
 } from "lucide-react";
 import type { SessionPermissionMode } from "@vela/shared";
 import { useVelaStore } from "../store/StoreProvider.js";
+import { requestPermissionModeChange, permissionScopeKey } from "../store/yoloConfirmation.js";
 import { cn } from "../lib/cn.js";
 import { t, type MessageId } from "../i18n/messages.js";
 import { MenuPopover } from "./ui/menu-popover.js";
@@ -118,8 +119,17 @@ export function ComposerPermissionMenu() {
               onClick={() => {
                 setOpen(false);
                 if (active) return;
-                if (sessionId) void setSessionPermissionMode({ permissionMode: option.id });
-                else setDraftPermissionMode(option.id);
+                // 与快捷键同一入口（ZCode `requestSwitchMode` → useYoloModeConfirmation）：
+                // 菜单点选「完全访问」同样必须过风险确认。
+                requestPermissionModeChange(
+                  option.id,
+                  mode,
+                  permissionScopeKey(sessionId, activeProjectId),
+                  () => {
+                    if (sessionId) void setSessionPermissionMode({ permissionMode: option.id });
+                    else setDraftPermissionMode(option.id);
+                  },
+                );
               }}
               className="relative flex min-h-13 w-full items-start gap-3 rounded-md py-2 pl-2 pr-8 text-left text-ui-base text-[var(--color-foreground)] transition-colors hover:bg-[var(--color-surface-hover)]"
             >

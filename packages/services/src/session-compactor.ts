@@ -19,6 +19,7 @@ import {
   estimateMessageTokens,
   extractCompactSummary,
   resolveCompactThreshold,
+  resolveOutputReserve,
   shouldCompact,
   splitHistoryForCompact,
 } from "./session-compaction.js";
@@ -227,6 +228,17 @@ export class SessionCompactor {
 
     try {
       const { summarized, preserved } = splitHistoryForCompact(history);
+      // 修复依据：ZCode `capCompactSummaryMaxOutputTokens` 把摘要上限直接取
+      // Auto Compact 的输出预留。旧的固定 8K 常量（COMPACT_DEFAULTS.summaryMaxTokens）
+      // 在大窗口会话上会让摘要被 length 截断，拿不到 </summary> → 连续 3 次
+      // compact.summary-missing 后熔断。预留就是触发压缩时正好空出来的窗口，
+      // 用它作摘要上限既足够又不会挤掉保留段。
+      const contextWindow = this.resolveContextWindow?.(model) ?? null;
+      const maxOutputTokens = this.resolveMaxOutputTokens?.(model) ?? null;
+      const summaryMaxTokens = resolveOutputReserve(
+        contextWindow ?? 200_000,
+        maxOutputTokens,
+      );
       let text = "";
       for await (const event of provider.streamChat({
         systemPrompt: "You compress coding-agent conversation history.",
@@ -236,6 +248,7 @@ export class SessionCompactor {
         ],
         tools: [],
         signal,
+        maxTokens: summaryMaxTokens,
       })) {
         if (event.type === "text.delta") text += event.text;
       }

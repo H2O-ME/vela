@@ -158,6 +158,22 @@ export const conversationMessages = {
   "chat.toolbar.thoughtLevel.value.xhigh": "极高",
   "chat.toolbar.thoughtLevel.value.max": "最高",
   "chat.toolbar.thoughtLevel.value.ultra": "极致",
+  // 完全访问确认（照 ZCode zh-CN mode.yoloConfirmation.*：分类清单 + 风险 +
+  // 必须勾选的免责声明；Vela 的确认框在 ComposerYoloConfirmation）。
+  "mode.yoloConfirmation.title": "要启用完全访问吗？",
+  "mode.yoloConfirmation.description":
+    "启用后，任务可以直接执行以下操作，无需逐次请求你确认。",
+  "mode.yoloConfirmation.files": "文件和文件夹",
+  "mode.yoloConfirmation.files.description": "读取、创建、修改和删除可访问的文件。",
+  "mode.yoloConfirmation.commands": "终端命令",
+  "mode.yoloConfirmation.commands.description": "运行命令、安装软件或修改系统配置。",
+  "mode.yoloConfirmation.network": "网络和应用",
+  "mode.yoloConfirmation.network.description":
+    "访问网络、发送数据，以及调用已连接的应用。",
+  "mode.yoloConfirmation.risk":
+    "这些操作可能造成数据丢失或泄露。请仅在信任任务内容时启用。你可以随时切回其他权限模式。",
+  "mode.yoloConfirmation.acknowledgement": "我已了解风险，并对自己的数据安全负责。",
+  "mode.yoloConfirmation.confirm": "确认启用",
   "chat.toolCall.execute.running": "正在执行",
   "chat.toolCall.execute.ran": "已执行",
   "chat.toolCall.execute.expandCommand": "展开命令",

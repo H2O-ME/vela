@@ -29,6 +29,7 @@ import { cn } from "../lib/cn.js";
 import { CONVERSATION_CONTENT_WIDTH_CLASS_NAME } from "../lib/conversationLayout.js";
 import { t } from "../i18n/messages.js";
 import { ComposerWorkspaceHeader } from "./ComposerWorkspaceHeader.js";
+import { ComposerYoloConfirmation } from "./ComposerYoloConfirmation.js";
 import { ComposerModelMenu } from "./ComposerModelMenu.js";
 import { ComposerThoughtLevelControl } from "./ComposerThoughtLevelControl.js";
 import { ComposerPermissionMenu } from "./ComposerPermissionMenu.js";
@@ -177,8 +178,7 @@ export function Composer({
   const resize = useCallback(() => {
     const element = textareaRef.current;
     if (!element) return;
-    element.style.height = "auto";
-    element.style.height = Math.min(element.scrollHeight, 12 * 21 + 16) + "px";
+    element.style.height = "auto";    element.style.height = Math.min(element.scrollHeight, 12 * 21 + 16) + "px";
   }, []);
 
   useEffect(() => {
@@ -591,6 +591,9 @@ export function Composer({
           editor
         )}
       </div>
+
+      {/* 进入「完全访问」确认（ZCode useYoloModeConfirmation 同职责；与权限菜单共用同一 store）。 */}
+      <ComposerYoloConfirmation />
     </div>
   );
 }
