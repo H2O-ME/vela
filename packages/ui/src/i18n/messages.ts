@@ -373,11 +373,26 @@ const coreMessages = {
   "mcpSettings.status.disconnected": "未连接",
   "mcpSettings.status.failed": "连接失败",
   "mcpSettings.status.disabled": "已停用",
-  // MCP 连接失败分类（ZCode McpFailurePresentation）：按 failureKind 给可操作的文案。
+  // MCP 连接失败分类（照 ZCode settings.mcp.failure.* + failureAdvice.*）：
+  // 摘要按 failureKind 分类，Popover 里给「处理建议 + 原始错误详情」。
   "mcpSettings.failure.spawnFailed": "启动失败：请检查命令与参数是否正确",
   "mcpSettings.failure.connectTimeout": "连接超时：请检查服务或增大超时时间",
   "mcpSettings.failure.toolListFailed": "工具列表读取失败：请检查服务是否正常响应",
   "mcpSettings.failure.unexpectedDisconnect": "连接意外中断：请重新连接服务",
+  "mcpSettings.failure.connectionFailed": "MCP 服务器连接失败，请稍后重试。",
+  "mcpSettings.failure.adviceTitle": "处理建议",
+  "mcpSettings.failure.errorDetails": "错误详情",
+  "mcpSettings.failure.technicalDetails": "详情",
+  "mcpSettings.failureAdvice.spawnFailed":
+    "请检查启动命令、工作目录、脚本路径和执行权限。Python 依赖须按依赖清单安装到该命令使用的解释器或虚拟环境中；Node MCP 需检查 Node.js 与项目依赖。修复后刷新状态。",
+  "mcpSettings.failureAdvice.connectTimeout":
+    "请确认服务器正在运行，检查网络和代理，并查看服务器日志。启动较慢时可核对配置的连接超时。",
+  "mcpSettings.failureAdvice.toolListFailed":
+    "请查看服务器日志，确认 tools/list 能正常返回 MCP 工具列表，然后刷新状态。",
+  "mcpSettings.failureAdvice.unexpectedDisconnect":
+    "请查看下方错误和服务器日志，检查进程是否退出、依赖是否缺失或连接是否中断，然后刷新状态。",
+  "mcpSettings.failureAdvice.connectionFailed":
+    "请结合下方错误检查服务器是否正在运行、配置和网络是否正确，修正后刷新状态。",
   "mcpSettings.probe": "刷新状态",
   "mcpSettings.probeFailed": "状态刷新失败，请重试",
   "mcpSettings.invalidTimeoutMs": "超时时间必须是正整数",

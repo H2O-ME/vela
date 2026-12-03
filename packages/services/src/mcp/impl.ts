@@ -23,12 +23,18 @@ export class McpServiceImpl implements IMcpService {
 
   async probe(): Promise<McpSnapshot> {
     const loaded = loadMcpConfig(this.configPath);
-    // 探活会更新 adapter 内部的 status（失败者改为 disconnected +
-    // unexpected_disconnect），再读快照即可反映真实连接态。
+    // 照 ZCode `revalidateConnection`：先 ping，活则复用，死则重连。
+    // 旧实现只 ping 不重连，一次瞬时断连之后除了改配置再保存就没有恢复入口。
+    // 每条服务器单独兜错：一条坏配置不该让整次刷新抛错、其余状态丢失。
     await Promise.all(
       Object.entries(loaded.servers).map(async ([name, config]) => {
         if (config.enabled === false) return;
-        await this.adapter.pingServer(name);
+        try {
+          await this.adapter.revalidateServer(name, config);
+        } catch {
+          // 失败已由适配器落成 failed + failureKind，快照会如实反映；
+          // 这里只阻止单条异常冒成整次 probe 的 rejection。
+        }
       }),
     );
     return this.snapshot(loaded.servers, loaded.error ?? null);

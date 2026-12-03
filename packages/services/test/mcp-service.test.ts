@@ -15,6 +15,7 @@ import type { McpAdapter } from "../src/mcp-adapter.js";
 class FakeAdapter {
   statuses: Record<string, { kind: "connected"; toolCount: number }> = {};
   connected: Record<string, McpServerConfig>[] = [];
+  revalidated: string[] = [];
 
   status() {
     return this.statuses;
@@ -29,6 +30,12 @@ class FakeAdapter {
       ]),
     );
     return { statuses: this.statuses, tools: [] };
+  }
+
+  async revalidateServer(name: string) {
+    this.revalidated.push(name);
+    this.statuses[name] = { kind: "connected", toolCount: 2 };
+    return this.statuses[name];
   }
 }
 
@@ -79,6 +86,69 @@ test("MCP 服务：坏 JSON 返回 error 而不是抛错", async () => {
     const snapshot = await service.list();
     assert.equal(snapshot.servers.length, 0);
     assert.ok(snapshot.error);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("MCP 服务：probe 走探活+重连（不是只 ping），且跳过已停用项", async () => {
+  // 修复依据：ZCode `revalidateConnection` 的刷新语义是"先 ping，活则复用，
+  // 死则 startConnection 重连"。旧实现只 ping 不重连，一次瞬时断连之后
+  // 除了改配置再保存就没有恢复入口。
+  const dir = mkdtempSync(join(tmpdir(), "vela-mcp-probe-"));
+  const configPath = join(dir, "mcp.json");
+  const adapter = new FakeAdapter();
+  const service = new McpServiceImpl(
+    configPath,
+    adapter as unknown as McpAdapter,
+  );
+  try {
+    const servers: Record<string, McpServerConfig> = {
+      files: { type: "stdio", command: "npx", args: ["server-files"] },
+      remote: { type: "http", url: "https://example.test/mcp" },
+      off: { type: "stdio", command: "npx", enabled: false },
+    };
+    await service.save({ servers });
+    adapter.revalidated = [];
+
+    const snapshot = await service.probe();
+    assert.deepEqual(adapter.revalidated.sort(), ["files", "remote"]);
+    assert.equal(snapshot.servers.length, 3);
+    // 已停用项保留在列表里（用户要能看到它被禁用），但不参与探活。
+    const disabled = snapshot.servers.find((server) => server.name === "off");
+    assert.equal(disabled?.config.enabled, false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("MCP 服务：probe 里单条失败不影响其余服务器的状态返回", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "vela-mcp-probe-err-"));
+  const configPath = join(dir, "mcp.json");
+  const adapter = new FakeAdapter();
+  const service = new McpServiceImpl(
+    configPath,
+    adapter as unknown as McpAdapter,
+  );
+  try {
+    await service.save({
+      servers: {
+        good: { type: "stdio", command: "npx", args: ["a"] },
+        bad: { type: "stdio", command: "npx", args: ["b"] },
+      },
+    });
+    const original = adapter.revalidateServer.bind(adapter);
+    adapter.revalidateServer = async (name: string) => {
+      if (name === "bad") throw new Error("boom");
+      return original(name);
+    };
+
+    const snapshot = await service.probe();
+    assert.equal(snapshot.servers.length, 2);
+    assert.deepEqual(
+      snapshot.servers.find((server) => server.name === "good")?.status,
+      { kind: "connected", toolCount: 2 },
+    );
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

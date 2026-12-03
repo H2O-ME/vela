@@ -26,6 +26,7 @@ import {
 import {
   filterEnv,
   isNotConnectedError,
+  isPeerAnsweredError,
   isTimeoutError,
   sameConfig,
   withTimeout,
@@ -231,6 +232,11 @@ export class McpAdapter implements McpPort {
    * ZCode 的注释解释了为什么必须有这个方法：HTTP/SSE 服务器被停掉时
    * 不会派发 close 事件，`status()` 会长期停在 connected，直到下一次
    * 调用才突兀地失败。ping 是唯一能提前暴露"无声死亡"的手段。
+   *
+   * 失败时**必须**写成 `failed` + failureKind（ZCode `invalidateConnection`
+   * 同语义）：旧实现写 `disconnected`，而设置页只在 `case "failed"` 里读
+   * failureKind，于是探活越用、用户能看到的信息越少——分类文案与原始 error
+   * 一起消失，只剩一句"已断开"。
    */
   async pingServer(
     name: string,
@@ -245,15 +251,47 @@ export class McpAdapter implements McpPort {
         `MCP server ${name} did not answer ping`,
       );
       return true;
-    } catch {
-      record.status = {
-        ...record.status,
-        kind: "disconnected",
-        error: "MCP server did not answer ping",
-        failureKind: "unexpected_disconnect",
-      };
+    } catch (error) {
+      // server 回了 JSON-RPC 错误（例如未实现 ping）说明连接本身是活的，
+      // 不能据此拆连接（ZCode `isPeerAnsweredError` 同判断）。
+      if (isPeerAnsweredError(error)) return true;
+      // 真正探活失败：先关掉这条已死的连接，再按 failed 落状态。
+      // 只改 status 不关连接会让 stdio 子进程继续挂在后台。
+      await this.closeRecord(name);
+      const current = this.records.get(name);
+      if (current) {
+        this.fail(name, current, error, "unexpected_disconnect");
+      }
       return false;
     }
+  }
+
+  /**
+   * 设置页「刷新状态」的探活 + 恢复（ZCode `revalidateConnection`）。
+   *
+   * 与 `pingServer` 的区别是**会重连**：ZCode 的刷新走 connect 路径，
+   * 先 ping，活则复用，死则 `startConnection` 重连并恢复到 connected。
+   * 只有 ping 不重连的话，一次瞬时断连之后除了改配置再保存就没有恢复入口。
+   */
+  async revalidateServer(
+    name: string,
+    config: McpServerConfig,
+    options: McpConnectOptions = {},
+  ): Promise<McpServerStatus> {
+    const record = this.records.get(name);
+    const state = record?.status.kind;
+    // 进行中的连接 / 已禁用只报告当前状态，重复刷新不能替换已有任务。
+    if (state === "connecting" || state === "disabled") {
+      return record!.status;
+    }
+    if (state === "connected") {
+      // 探测无副作用；活则直接复用当前连接。
+      const alive = await this.pingServer(name);
+      const afterPing = this.records.get(name);
+      if (alive) return afterPing?.status ?? { kind: "connected", toolCount: 0 };
+      // pingServer 已把状态落成 failed 并关闭连接，这里继续走重连。
+    }
+    return this.connectServer(name, config, options);
   }
 
   status(): Record<string, McpServerStatus> {
