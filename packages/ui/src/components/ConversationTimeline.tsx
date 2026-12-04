@@ -195,9 +195,9 @@ export function ConversationTimeline({
           queryCount >= 2 && "@min-[864px]/conversation:ml-3",
         )}
       >
-        <div className="flex min-h-full flex-col">
-          {/* 宽度照 ZCode：内容列自己决定宽度，轮容器只负责内边距与轮间距。
-            写死 max-w-3xl 会让宽窗口下正文永远停在 720px，侧栏收起也不变宽。 */}
+        {/* ZCode:2057 禁原生 scroll anchor：空态切换时 Chrome 会把 sticky composer 当锚点覆盖本层 scrollTop。内容列宽度照 ZCode 自适应，不写死。 */}
+        <div className="flex min-h-full flex-col" style={{ overflowAnchor: "none" }}>
+          {/* 写死 max-w-3xl 会让宽窗口下正文永远停在 720px，侧栏收起也不变宽。 */}
           <div
             className={cn(
               "relative mx-auto flex w-full flex-col",

@@ -60,6 +60,37 @@ const entries = new Map<string, SessionEntry>();
 let workbench: WorkbenchApi | null = null;
 let servicesRef: ServiceAccess | null = null;
 
+/**
+ * 待发布的投影帧：每个会话只保留最后一帧。
+ *
+ * 原因/修复依据（ZCode `conversationProjectionStore.applyConversationDeltas`
+ * + `docs/streaming-markdown-reveal.md`「上游 30ms 合并」）：provider 一个 token
+ * 一个 delta 帧，旧实现每帧同步 `workbench.setState` → 全数组拷贝 → Streamdown
+ * 整段重解析 + 多次 useLayoutEffect 读写几何量，高频 token 时一卡一卡。
+ * 帧仅作为「最新投影」暂存，rAF 每绘制帧只发一次 UI 更新；Node 测试环境没有
+ * rAF（单帧同步投递），所以纯数据层断言的行为完全不变。
+ */
+const pendingFramePublishes = new Set<SessionEntry>();
+let publishFrameHandle: number | null = null;
+
+function schedulePublish(entry: SessionEntry): void {
+  pendingFramePublishes.add(entry);
+  if (typeof requestAnimationFrame !== "function") {
+    flushFramePublishes();
+    return;
+  }
+  if (publishFrameHandle !== null) return;
+  publishFrameHandle = requestAnimationFrame(() => {
+    publishFrameHandle = null;
+    flushFramePublishes();
+  });
+}
+
+function flushFramePublishes(): void {
+  for (const entry of pendingFramePublishes) publish(entry);
+  pendingFramePublishes.clear();
+}
+
 /** 由 workbench 在自己创建后注册；数据层不反向导入 store，避免循环依赖。 */
 export function attachSessionDataLayer(api: WorkbenchApi): void {
   workbench = api;
@@ -133,6 +164,11 @@ export function retrySession(services: ServiceAccess, sessionId: string): void {
 
 /** 连接销毁 / 窗口卸载：与 ZCode `SessionDataLayer.dispose` 一致，全部退订。 */
 export function disposeSessionDataLayer(): void {
+  if (publishFrameHandle !== null && typeof cancelAnimationFrame === "function") {
+    cancelAnimationFrame(publishFrameHandle);
+    publishFrameHandle = null;
+  }
+  pendingFramePublishes.clear();
   for (const entry of [...entries.values()]) destroyEntry(entry);
   entries.clear();
 }
@@ -223,7 +259,8 @@ function handleFrame(entry: SessionEntry, frame: ConversationFrame): void {
   let next: ProjectionState = entry.projection;
   for (const delta of frame.payload.deltas) next = applyDelta(next, delta);
   entry.projection = { ...next, seq: frame.toSeq };
-  publish(entry);
+  // 只排队 UI 发布：投影本身始终逐帧累积，seq 校验与断档重连不受批处理影响。
+  schedulePublish(entry);
 }
 
 function fail(entry: SessionEntry, error: unknown): void {
@@ -299,6 +336,8 @@ function publish(entry: SessionEntry): void {
 }
 
 function destroyEntry(entry: SessionEntry): void {
+  // 会话销毁后不再让它排队的帧写回 workbench（迟到帧防护的一部分）。
+  pendingFramePublishes.delete(entry);
   entry.generation += 1;
   clearSnapshotTimer(entry);
   if (entry.keepWarmTimer !== null) {

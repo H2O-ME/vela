@@ -307,20 +307,32 @@ const REASONING_SUMMARY_MASK =
 function ReasoningStreamingSummary({ text }: { text: string }) {
   const viewportRef = useRef<HTMLSpanElement>(null);
   const [overflowing, setOverflowing] = useState(false);
-
-  useLayoutEffect(() => {
+  // 原因/修复依据（ZCode `components/ai-elements/reasoning.tsx:293-316`）：
+  // 摘要随每个 token 增长，但 ResizeObserver 不该跟着 text 反复建/拆——
+  // 那会在 layout 阶段每帧读 scrollWidth/clientWidth 再写 scrollLeft。
+  // 改为只挂一次 observer（只负责几何变化），每次文本增长的滚动/溢出同步
+  // 交给下面的 layout effect，避免把 observer 本身反复建/拆。
+  useEffect(() => {
     const viewport = viewportRef.current;
-    if (!viewport) return;
+    if (!viewport || typeof ResizeObserver === "undefined") return;
     const sync = () => {
       const next = viewport.scrollWidth > viewport.clientWidth + 1;
       setOverflowing((previous) => (previous === next ? previous : next));
       viewport.scrollLeft = viewport.scrollWidth;
     };
-    sync();
-    if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(sync);
     observer.observe(viewport);
     return () => observer.disconnect();
+  }, []);
+
+  useLayoutEffect(() => {
+    const viewport = viewportRef.current;
+    if (!viewport) return;
+    setOverflowing((previous) => {
+      const next = viewport.scrollWidth > viewport.clientWidth + 1;
+      return previous === next ? previous : next;
+    });
+    viewport.scrollLeft = viewport.scrollWidth;
   }, [text]);
 
   const maskStyle: CSSProperties | undefined = overflowing

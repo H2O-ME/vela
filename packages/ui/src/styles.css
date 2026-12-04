@@ -318,24 +318,13 @@
   overflow-wrap: anywhere;
 }
 
-/* 流式正文分块淡入：照 ZCode `zcode-stream-text-in` 的 0→1 opacity。
- * 只在新块挂载时播放；已完成消息不带 data-streaming，切换会话不会整段重播。
- * 逐词 reveal 需要 ZCode 的 rehype 插件，这里先对齐块级节奏。 */
-@media (prefers-reduced-motion: no-preference) {
-  .vela-markdown[data-streaming="true"] > * {
-    animation: vela-stream-block-in 180ms ease-out both;
-  }
-}
-
-@keyframes vela-stream-block-in {
-  from {
-    opacity: 0;
-  }
-
-  to {
-    opacity: 1;
-  }
-}
+/* 流式正文不逐块淡入。
+ * 原因/修复依据（ZCode `docs/streaming-markdown-reveal.md` L141-146 与
+ * `components/ai-elements/message.tsx` L861-864）：ZCode 的 DOM 文本从第一帧
+ * 就完整占位，只有 opacity 变化；逐词 reveal 由稳定的 rehype 插件 + CSS
+ * transition-delay 排队，不用 rAF/timer。Vela 没有那套插件，旧版给每个
+ * 直接子节点挂 180ms keyframes，Streamdown 每次 delta 重建块结构时动画被
+ * 反复重置，实机表现为正文一卡一卡地闪。这里不做位移动画，文本直接写出。 */
 
 /* 排版与间距由 MarkdownElements.tsx 的组件类承担（照 ZCode）：段落间距来自
  * Streamdown 根部的 `space-y-4`，首尾间距来自 `[&>*:first-child]:mt-0`。
