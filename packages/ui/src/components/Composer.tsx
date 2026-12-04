@@ -576,20 +576,19 @@ export function Composer({
           !draftHeader && "px-2",
         )}
       >
-        {draftHeader ? (
-          // 对齐 ZCode `ConversationComposer` 的草稿壳：`rounded-2xl bg-surface shadow-xl/5`
-          // 本身没有内边距，只有 contextHeader 行有 p-1.5；编辑器与外壳四边齐平，
-          // 灰色 surface 只作为顶部项目/分支栏的底色。给外壳再加一层 p-1.5 会在
-          // 白色输入卡四周多出一圈灰边，和 ZCode 的双层卡片视觉不一致。
-          <div className="rounded-2xl bg-[var(--color-surface)] shadow-xl/5">
+        {/* 原因/修复依据（ZCode `ConversationComposer.tsx:3012-3035`）：外壳常驻，
+            只有 contextHeader 内容随草稿态切换。旧实现让 editor 在「有无外壳」
+            两个分支间换位，React 会重挂 textarea——首发从居中草稿切到底部 dock
+            时输入框丢失焦点、自动增高与内部状态全部重来，表现为卡顿。
+            现在 editor 始终在同一 DOM 位置，只切外壳的 class。 */}
+        <div className={cn(draftHeader && "rounded-2xl bg-[var(--color-surface)] shadow-xl/5")}>
+          {draftHeader ? (
             <div className="relative z-10 flex min-w-0 flex-wrap items-center gap-0 p-1.5">
               <ComposerWorkspaceHeader />
             </div>
-            {editor}
-          </div>
-        ) : (
-          editor
-        )}
+          ) : null}
+          {editor}
+        </div>
       </div>
 
       {/* 进入「完全访问」确认（ZCode useYoloModeConfirmation 同职责；与权限菜单共用同一 store）。 */}

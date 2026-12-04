@@ -81,12 +81,14 @@ export function ConversationTimeline({
   onLoadOlder,
   onOpenFilePreview,
   onOpenChildSession,
+  centeredEmptyLayout = false,
 }: {
   rows: ConversationRow[];
-  /** 仅在 rows 为空时渲染。草稿首页由 Workbench 的 hero 布局接管，可为 null。 */
+  /** 仅在 rows 为空时渲染，可为 null。 */
   emptyState?: React.ReactNode;
-  /** 滚动视口尾部的输入区 dock（ZCode `bottomDock`）：与消息共用滚动容器和
-   * sticky bottom-0，主列宽度同 conversationLayout；放外面会与正文脱节。 */
+  /** 草稿空态：emptyState 与 dock 整体居中（ZCode responsiveCenteredEmptyLayout），只摆位不重挂 composer。 */
+  centeredEmptyLayout?: boolean;
+  /** 滚动视口尾部的输入区 dock：与消息共用滚动容器和 sticky bottom-0（ZCode bottomDock）。 */
   bottomDock?: React.ReactNode;
   /** 会话 id：滚动位置按会话记忆，切会话不能继承上一个会话的阅读位置。 */
   sessionId?: string | null;
@@ -156,21 +158,12 @@ export function ConversationTimeline({
     [scrollToBottom],
   );
 
-  if (rows.length === 0) {
-    // 空时间线也必须占满剩余高度：返回 null 会让同级的 composer 贴到面板顶部。
-    // ZCode 的非居中空态同样保留 `min-h-0 flex-1` 的占位（emptyState 可为空）。
+  // 空时间线也渲染 dock（ZCode responsiveCenteredEmptyLayout）：草稿与会话共用同一 composer DOM，只切摆位不重挂。无 dock 的只读调用方沿用纯占位。
+  if (rows.length === 0 && !hasBottomDock) {
     if (!emptyState) {
-      return (
-        <div className="flex min-h-0 flex-1 items-start justify-center px-4 py-6">
-          {showWorking ? <WorkingIndicator startedAt={null} /> : null}
-        </div>
-      );
+      return <div className="flex min-h-0 flex-1 items-start justify-center px-4 py-6">{showWorking ? <WorkingIndicator startedAt={null} /> : null}</div>;
     }
-    return (
-      <div className="flex min-h-0 flex-1 items-center justify-center">
-        {emptyState}
-      </div>
-    );
+    return <div className="flex min-h-0 flex-1 items-center justify-center">{emptyState}</div>;
   }
 
   return (
@@ -195,15 +188,18 @@ export function ConversationTimeline({
           queryCount >= 2 && "@min-[864px]/conversation:ml-3",
         )}
       >
-        {/* ZCode:2057 禁原生 scroll anchor：空态切换时 Chrome 会把 sticky composer 当锚点覆盖本层 scrollTop。内容列宽度照 ZCode 自适应，不写死。 */}
-        <div className="flex min-h-full flex-col" style={{ overflowAnchor: "none" }}>
-          {/* 写死 max-w-3xl 会让宽窗口下正文永远停在 720px，侧栏收起也不变宽。 */}
-          <div
-            className={cn(
-              "relative mx-auto flex w-full flex-col",
-              CONVERSATION_CONTENT_WIDTH_CLASS_NAME,
-            )}
-          >
+        {/* ZCode:2057 禁原生 scroll anchor：空态切换时 Chrome 会把 sticky composer 当锚点覆盖本层 scrollTop。 */}
+        <div
+          className={cn(
+            "flex min-h-full flex-col",
+            centeredEmptyLayout && "items-center px-2 before:block before:min-h-[52px] before:w-full before:shrink before:basis-[29dvh] before:content-[''] after:block after:min-h-4 after:w-full after:flex-1 after:content-['']",
+          )}
+          style={{ overflowAnchor: "none" }}
+        >
+          <div className={cn("relative mx-auto flex w-full flex-col", centeredEmptyLayout ? "max-w-2xl shrink-0" : CONVERSATION_CONTENT_WIDTH_CLASS_NAME)}>
+            {rows.length === 0 && emptyState ? (
+              <div className="flex w-full items-center justify-center">{emptyState}</div>
+            ) : null}
             {/* 顶部补拉入口（文案照 ZCode zh-CN）：加载中给 spinner，否则给按钮。
               按钮同时兜底"内容不足一屏滚不动、scroll 事件永不触发"的情形。 */}
             {loadingOlder ? (
@@ -237,7 +233,7 @@ export function ConversationTimeline({
           </div>
 
           {hasBottomDock ? (
-            <div ref={dockRef} className="sticky bottom-0 z-20 mt-auto w-full">
+            <div ref={dockRef} className={cn("z-20 w-full", centeredEmptyLayout ? "mt-3 shrink-0" : "sticky bottom-0 mt-auto")}>
               <div className="relative">
                 {/* 对齐 ZCode：解除跟随后在 composer 上方居中显示「滚动到底部」。
                   切会话时 following 复位为 true（见 useStickToBottom 的 layout effect）。 */}

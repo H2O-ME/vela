@@ -67,7 +67,6 @@ export function Workbench() {
   const projects = useVelaStore((state) => state.projects);
   const sessions = useVelaStore((state) => state.sessions);
   const rows = useVelaStore((state) => state.rows);
-  const totalCount = useVelaStore((state) => state.totalCount);
   const control = useVelaStore((state) => state.control);
   const pendingInteractions = useVelaStore((state) => state.pendingInteractions);
   const meta = useVelaStore((state) => state.meta);
@@ -179,24 +178,15 @@ export function Workbench() {
       : meta.title?.trim() || activeSession.title || t("workspace.untitled")
     : (activeProject?.name ?? "Vela");
 
-  // 草稿 hero：空会话按 ZCode ConversationTimeline 的 responsiveCenteredEmptyLayout
-  // 居中——顶部留白随视口伸缩（before: basis-29dvh），问候语与输入框整组居中，
-  // 剩余空间沉底。草稿态与「历史上立即建行留下的空会话」共用这一块。
-  const draftHero = (
-    <div className="flex min-h-full flex-col items-center px-2 before:block before:min-h-[52px] before:w-full before:shrink before:basis-[29dvh] before:content-[''] after:block after:min-h-4 after:w-full after:flex-1 after:content-['']">
-      <div className="flex w-full max-w-2xl shrink-0 items-center justify-center">
-        {activeProject ? <DraftGreeting /> : <NoProjectSelected />}
-      </div>
-      <div className="mt-3 w-full max-w-2xl shrink-0">
-        <Composer
-          className="w-full"
-          contentClassName="max-w-2xl"
-          draftHeader
-          onOpenSettings={openSettings}
-        />
-      </div>
-    </div>
-  );
+  // 原因/修复依据（ZCode `m5-composer-parity.md`「首发 promotion 的 composer
+  // 连续性」）：草稿态与会话态共用同一个 Composer 实例与 textarea DOM，只通过
+  // 布局切换摆位。旧实现在草稿 hero 与会话 dock 各放一份 <Composer>，首发
+  // 卸载重建导致输入框位置跳变、内部状态丢失，表现为卡顿。
+  const draftEmptyState = activeProject ? <DraftGreeting /> : <NoProjectSelected />;
+  // ZCode `centeredEmptyLayout = centerEmptyStateWithDock && renderUnitCount === 0`：
+  // 只在真正没有可见行时居中。resync 时 sessionLoading 为真但旧行仍在（rows 非空），
+  // 不能把已有消息突然变窄居中，否则是一次明显的视觉回退。
+  const centeredEmptyLayout = rows.length === 0;
 
   useEffect(() => {
     const panel = terminalPanelRef.current;
@@ -381,43 +371,10 @@ export function Workbench() {
                           message={sessionLoadError}
                           onRetry={() => void retrySessionSubscription()}
                         />
-                      ) : activeSessionId === null ? (
-                        // 草稿态只在没有会话时成立（ZCode `isDraft = sessionId === null`）。
-                        // 已选会话但快照未到属于 loading，不能先闪一下问候语。
-                        draftHero
-                      ) : sessionLoading ? (
-                        // 对齐 ZCode `connecting`：快照未到时内容区给加载指示，
-                        // composer 保留但禁用（见 Composer 的 disabled）。
-                        <>
-                          <div className="flex min-h-0 flex-1 items-center justify-center gap-2 text-ui-sm text-[var(--color-foreground-subtlest)]">
-                            <LoaderCircle
-                              className="size-3.5 animate-spin"
-                              strokeWidth={2}
-                            />
-                            {t("common.loading")}
-                          </div>
-                          <ComposerStatusRow>
-                            <ConversationPlanCapsule />
-                            {/* 快照未到（connecting）时胶囊按空投影自渲染为空，
-                                与 composer 的禁用态一致，不伪造运行态。 */}
-                            <ConversationActivityCapsule
-                              onOpenChildSession={openChildSession}
-                            />
-                            <ConversationGitCapsule
-                              onOpenFilePreview={openFilePreview}
-                            />
-                          </ComposerStatusRow>
-                          <PermissionBar />
-                          <Composer onOpenSettings={openSettings} />
-                        </>
-                      ) : totalCount === 0 ? (
-                        // 旧版本「新建任务」立即建行会留下 0 行会话。ZCode 的 deferred draft
-                        // 没有这种行，但库里已经存在时必须给它明确出口：按草稿 hero 渲染
-                        // （问候语 + 居中 composer），而不是一条空白时间线。
-                        draftHero
                       ) : (
-                        // composer 与审批条进时间线的 bottom dock：会话态二者必须和消息
-                        // 共用同一个滚动视口（ZCode v4 `ConversationTimeline.bottomDock`）。
+                        // 草稿与会话共用同一个 Timeline + 同一个 Composer 实例
+                        // （ZCode m5-composer-parity）：只切 centeredEmptyLayout 摆位，
+                        // 不再在两套 JSX 之间卸载重建输入框。
                         <ConversationTimeline
                           rows={rows}
                           sessionId={activeSessionId}
@@ -425,30 +382,39 @@ export function Workbench() {
                           waitingForPermission={pendingInteractions.length > 0}
                           hasOlder={hasOlder}
                           loadingOlder={loadingOlder}
+                          centeredEmptyLayout={centeredEmptyLayout}
                           onLoadOlder={() => void loadOlder()}
                           onOpenFilePreview={openFilePreview}
                           onOpenChildSession={openChildSession}
+                          emptyState={
+                            sessionLoading ? (
+                              <div className="flex items-center gap-2 text-ui-sm text-[var(--color-foreground-subtlest)]">
+                                <LoaderCircle
+                                  className="size-3.5 animate-spin"
+                                  strokeWidth={2}
+                                />
+                                {t("common.loading")}
+                              </div>
+                            ) : centeredEmptyLayout ? (
+                              draftEmptyState
+                            ) : null
+                          }
                           bottomDock={
                             <>
-                              <ComposerStatusRow>
-                                <ConversationPlanCapsule />
-                                {/* 子智能体活动胶囊（ZCode ConversationStatusPanel 的
-                                    activity 胶囊）：运行中/已结束的派生 Agent 汇总，
-                                    点击展开可停止或打开右侧只读时间线。 */}
-                                <ConversationActivityCapsule
-                                  onOpenChildSession={openChildSession}
-                                />
-                                <ConversationGitCapsule
-                                  onOpenFilePreview={openFilePreview}
-                                />
-                              </ComposerStatusRow>
+                              {!centeredEmptyLayout ? (
+                                <ComposerStatusRow>
+                                  <ConversationPlanCapsule />
+                                  <ConversationActivityCapsule
+                                    onOpenChildSession={openChildSession}
+                                  />
+                                  <ConversationGitCapsule
+                                    onOpenFilePreview={openFilePreview}
+                                  />
+                                </ComposerStatusRow>
+                              ) : null}
                               <PermissionBar />
-                              {/* 队列面板紧贴 composer 上沿；审批条在它上方，
-                                与 ZCode「阻塞交互只隐藏编辑器、队列仍可管理」一致。 */}
-                              <ConversationQueuePanel />
-                              {/* 轮失败原因（ZCode ChatErrorBanner 的位置：
-                                紧贴输入框上方，独立于输入卡 surface）。 */}
-                              {bannerError ? (
+                              {!centeredEmptyLayout ? <ConversationQueuePanel /> : null}
+                              {!centeredEmptyLayout && bannerError ? (
                                 <div className="mx-auto mb-3 w-full max-w-6xl px-2">
                                   <SessionErrorBanner
                                     error={bannerError.error}
@@ -456,7 +422,13 @@ export function Workbench() {
                                   />
                                 </div>
                               ) : null}
-                              <Composer onOpenSettings={openSettings} />
+                              <Composer
+                                key="composer"
+                                className="w-full"
+                                contentClassName={centeredEmptyLayout ? "max-w-2xl" : undefined}
+                                draftHeader={centeredEmptyLayout}
+                                onOpenSettings={openSettings}
+                              />
                             </>
                           }
                         />
