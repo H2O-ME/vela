@@ -1,10 +1,16 @@
-import { memo, useMemo, type ComponentProps } from "react";
-import { Streamdown } from "streamdown";
+import { memo, useEffect, useMemo, useRef, type ComponentProps } from "react";
+import { Streamdown, defaultRehypePlugins } from "streamdown";
 import { cjk } from "@streamdown/cjk";
 import { code } from "@streamdown/code";
 import { createMathPlugin } from "@streamdown/math";
 import { cn } from "../lib/cn.js";
 import { normalizeMessageSingleDollarMath } from "../lib/singleDollarMath.js";
+import {
+  commitStreamingReveal,
+  createStreamingRevealPlugin,
+  createStreamingRevealState,
+  isIncrementalRevealSource,
+} from "../lib/streamingReveal.js";
 import { MarkdownCode } from "./MarkdownCode.js";
 import {
   MarkdownBlockquote,
@@ -93,6 +99,29 @@ export const MarkdownMessage = memo(function MarkdownMessage({
     [streaming],
   );
 
+  // 原因/修复依据（ZCode `message.tsx:1980-2012`、`docs/streaming-markdown-reveal.md`）：
+  // 突发 token 若让文本逐帧追加，元素高度持续增长会撞进 ResizeObserver 与贴底，
+  // 实机表现为一卡一顿。ZCode 的做法是 DOM 文本随源一次性写出，只对新增单元
+  // 用跨帧时钟排 opacity 淡入，把突发铺平。插件按消息持有、引用稳定，函数名唯一。
+  const source = normalizeMessageSingleDollarMath(text);
+  const revealStateRef = useRef(createStreamingRevealState());
+  const revealPreviousRef = useRef("");
+  const revealPlugin = useMemo(() => createStreamingRevealPlugin(revealStateRef.current), []);
+  // rehypePlugins 数组必须引用稳定：streamdown Block 比较器按引用比它，
+  // 每帧新数组会让所有 block 失效重解析——比卡顿更糟。ZCode 同款 useMemo。
+  const rehypePlugins = useMemo(
+    () => [...Object.values(defaultRehypePlugins), revealPlugin],
+    [revealPlugin],
+  );
+  if (source !== revealPreviousRef.current) {
+    revealStateRef.current.incremental =
+      streaming && isIncrementalRevealSource(revealPreviousRef.current, source);
+  }
+  useEffect(() => {
+    commitStreamingReveal(revealStateRef.current);
+    revealPreviousRef.current = source;
+  });
+
   return (
     <Streamdown
       className={cn(
@@ -107,9 +136,11 @@ export const MarkdownMessage = memo(function MarkdownMessage({
       linkSafety={{ enabled: false }}
       components={components}
       plugins={{ cjk, code, math: mathPlugin }}
+      // 显式传会覆盖 streamdown 默认插件，必须带 sanitize/harden（ZCode 同款），否则丢安全净化。
+      rehypePlugins={streaming ? rehypePlugins : undefined}
       data-streaming={streaming ? "true" : undefined}
     >
-      {normalizeMessageSingleDollarMath(text)}
+      {source}
     </Streamdown>
   );
 });

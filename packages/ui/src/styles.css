@@ -318,13 +318,48 @@
   overflow-wrap: anywhere;
 }
 
-/* 流式正文不逐块淡入。
- * 原因/修复依据（ZCode `docs/streaming-markdown-reveal.md` L141-146 与
- * `components/ai-elements/message.tsx` L861-864）：ZCode 的 DOM 文本从第一帧
- * 就完整占位，只有 opacity 变化；逐词 reveal 由稳定的 rehype 插件 + CSS
- * transition-delay 排队，不用 rAF/timer。Vela 没有那套插件，旧版给每个
- * 直接子节点挂 180ms keyframes，Streamdown 每次 delta 重建块结构时动画被
- * 反复重置，实机表现为正文一卡一卡地闪。这里不做位移动画，文本直接写出。 */
+/* 流式正文逐字 / 逐词浮现（移植 ZCode styles.css:1193-1246 + message.tsx）。
+ * DOM 文本从第一帧起完整占位，只有 opacity 变化，元素高度恒定——不会撞进
+ * ResizeObserver 与底部跟随，突发 token 由 lib/streamingReveal.ts 的跨帧时钟
+ * 写到 --zcode-reveal-delay 上铺平。duration 固定 300ms + ease-out：淡入能
+ * 不被看出只取决于单个字有几帧在渐变，和吐字速度无关，所以只缩放 delay。
+ * 用 transition + @starting-style 而非 keyframes：词下一帧就从 new 变 settled，
+ * keyframes 选择器不再命中会立即移除动画（只播一帧）；transition 只要 property
+ * 仍含 opacity 就会跑完。刻意不加 will-change：每单元一个 span，提升合成层反而拖垮长消息。 */
+:root {
+  --zcode-reveal-duration: 300ms;
+  --zcode-reveal-ease: ease-out;
+}
+
+[data-zcode-reveal] {
+  transition: opacity var(--zcode-reveal-duration) var(--zcode-reveal-ease)
+    var(--zcode-reveal-delay, 0ms);
+}
+
+@starting-style {
+  [data-zcode-reveal="new"] {
+    opacity: 0;
+  }
+}
+
+/* 列表圆点 / 序号是 li::marker，包不到 span；::marker 不支持 opacity，过渡 color。 */
+[data-zcode-reveal-marker]::marker {
+  transition: color var(--zcode-reveal-duration) var(--zcode-reveal-ease)
+    var(--zcode-reveal-marker-delay, 0ms);
+}
+
+@starting-style {
+  [data-zcode-reveal-marker="new"]::marker {
+    color: transparent;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-zcode-reveal],
+  [data-zcode-reveal-marker]::marker {
+    transition: none;
+  }
+}
 
 /* 排版与间距由 MarkdownElements.tsx 的组件类承担（照 ZCode）：段落间距来自
  * Streamdown 根部的 `space-y-4`，首尾间距来自 `[&>*:first-child]:mt-0`。
