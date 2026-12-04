@@ -28,3 +28,14 @@ pnpm --filter @vela/desktop exec electron-builder --win nsis --x64 --publish nev
 ```
 
 安装程序生成在 `apps/desktop/release/`。开发流程、源码入口和验收要求见[开发约定](AGENTS.md)。
+
+## 自动发版
+
+推送 `v*` 标签（如 `v0.1.0`）即可由 GitHub Actions（`.github/workflows/release-windows.yml`）自动构建 Windows x64 安装包并发布到 Releases：
+
+```powershell
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+也可以在该工作流的 Actions 页面手动触发并指定版本号。版本号取自标签（手动触发时取输入值），安装包版本与标签保持一致；发布说明由提交记录自动生成。工作流会先运行 `pnpm typecheck` 和 `pnpm architecture:check`，再打包上传，使用仓库自带的 `GITHUB_TOKEN`，无需额外配置密钥。安装包目前未做代码签名。

@@ -1,0 +1,107 @@
+name: Release Windows
+
+# 自动发版：推送 v* tag（如 v0.1.0）即构建 Windows x64 安装包并发布到 GitHub Releases。
+# 也支持在 Actions 页面手动触发并指定版本号。
+# 打包链路沿用仓库命令 `pnpm --filter @vela/desktop dist`（electron-builder + NSIS），
+# 产物为 apps/desktop/release/Vela Setup <version>.exe。
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "发布版本号（如 0.1.0）；留空则使用 package.json 中的版本"
+        required: false
+        type: string
+
+permissions:
+  contents: write # 创建 GitHub Release 并上传安装包
+
+concurrency:
+  group: release-windows-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-and-release:
+    name: Build & publish Windows installer
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # pnpm/action-setup 读取 package.json 的 packageManager（pnpm@10.33.0），
+      # 放在 setup-node 之前，才能让它的 pnpm store 缓存生效。
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      # tag 是唯一版本源：push tag 时取 v 后面的部分；手动触发时取输入；
+      # 都没有则用 package.json 的当前版本。
+      - name: Resolve release version
+        id: version
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          if [ "$EVENT_NAME" = "push" ]; then
+            VERSION="${REF_NAME#v}"
+          elif [ -n "$INPUT_VERSION" ]; then
+            VERSION="$INPUT_VERSION"
+          else
+            VERSION=$(node -p "require('./apps/desktop/package.json').version")
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "Release version: $VERSION"
+
+      # 让安装包版本号与 tag 一致。只改 version 字段，不影响依赖解析，
+      # 因此上面的 --frozen-lockfile 仍然有效。
+      - name: Stamp version into package manifests
+        shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          node -e '
+            const fs = require("fs");
+            const version = process.env.VERSION;
+            for (const file of ["package.json", "apps/desktop/package.json"]) {
+              const json = JSON.parse(fs.readFileSync(file, "utf8"));
+              json.version = version;
+              fs.writeFileSync(file, JSON.stringify(json, null, 2) + "\n");
+            }
+          '
+
+      - name: Verify before packaging
+        run: |
+          pnpm typecheck
+          pnpm architecture:check
+
+      - name: Build Windows installer
+        run: pnpm --filter @vela/desktop dist
+
+      # 用 softprops 上传，而不是给 electron-builder 配 publish provider：
+      # 不改 electron-builder.json（避免 --publish 副作用），只精确上传 exe。
+      - name: Publish to GitHub Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event_name == 'push' && github.ref_name || format('v{0}', steps.version.outputs.version) }}
+          name: Vela v${{ steps.version.outputs.version }}
+          draft: false
+          prerelease: ${{ contains(steps.version.outputs.version, '-') }}
+          generate_release_notes: true
+          files: |
+            apps/desktop/release/*.exe
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
