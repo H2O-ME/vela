@@ -121,9 +121,8 @@ export function resolveIconName(filePath: string): string {
   }
 
   for (const candidate of fileNameAliasCandidates) {
-    const aliasedFileName = FILE_NAME_ICON_ALIASES[candidate];
-    if (aliasedFileName) {
-      return aliasedFileName;
+    if (Object.hasOwn(FILE_NAME_ICON_ALIASES, candidate)) {
+      return FILE_NAME_ICON_ALIASES[candidate]!;
     }
   }
 
@@ -132,5 +131,6 @@ export function resolveIconName(filePath: string): string {
   }
 
   const extension = leaf.slice(lastDot + 1).toLowerCase();
-  return EXTENSION_ICON_ALIASES[extension] ?? extension ?? DEFAULT_FILE_ICON_NAME;
+  if (Object.hasOwn(EXTENSION_ICON_ALIASES, extension)) return EXTENSION_ICON_ALIASES[extension]!;
+  return extension || DEFAULT_FILE_ICON_NAME;
 }

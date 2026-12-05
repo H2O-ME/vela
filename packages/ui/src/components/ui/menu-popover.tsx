@@ -1,3 +1,4 @@
+import { useDismissOnApprovalNavigation } from "../../store/StoreProvider.js";
 import {
   useEffect,
   useLayoutEffect,
@@ -50,6 +51,7 @@ export function MenuPopover({
   children: ReactNode;
 }) {
   const { mounted, exiting } = usePresence(open, 100);
+  useDismissOnApprovalNavigation(open, onClose);
   const [position, setPosition] = useState<Position | null>(null);
 
   useLayoutEffect(() => {

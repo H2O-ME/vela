@@ -43,6 +43,7 @@ export interface SessionEntrySnapshot {
 }
 
 interface SessionEntry extends SessionEntrySnapshot {
+  approvalWaiters: Set<() => void>;
   subscription: IDisposable | null;
   generation: number;
   snapshotTimer: ReturnType<typeof setTimeout> | null;
@@ -105,6 +106,7 @@ export function acquireSession(
   if (!entry) {
     entry = {
       sessionId,
+      approvalWaiters: new Set(),
       projection: emptySessionProjection(),
       status: "connecting",
       error: null,
@@ -136,6 +138,37 @@ export function releaseSession(sessionId: string): void {
     if (workbench?.getState().activeSessionId === sessionId) return;
     destroyEntry(entry);
   }, SESSION_DATA_LAYER_KEEP_WARM_MS);
+}
+
+/** 复用会话订阅，等准确的审批卡可显示后再切走当前编辑界面。 */
+export async function waitForApprovalCard(
+  services: ServiceAccess, sessionId: string, interactionId: string, signal: AbortSignal,
+): Promise<boolean> {
+  acquireSession(services, sessionId);
+  const entry = entries.get(sessionId)!;
+  try {
+    if (entry.status === "error") retrySession(services, sessionId);
+    return await new Promise<boolean>((resolve) => {
+      function finish(ready: boolean): void {
+        clearTimeout(timer);
+        signal.removeEventListener("abort", cancel);
+        entry.approvalWaiters.delete(check);
+        resolve(ready);
+      }
+      const cancel = () => finish(false);
+      const check = () => {
+        if (signal.aborted || entries.get(sessionId) !== entry || entry.status === "error") return cancel();
+        if (entry.status === "ready" && entry.hasSnapshot &&
+            entry.projection.pendingInteractions.some((item) => item.interactionId === interactionId)) finish(true);
+      };
+      const timer = setTimeout(cancel, SNAPSHOT_TIMEOUT_MS);
+      signal.addEventListener("abort", cancel, { once: true });
+      entry.approvalWaiters.add(check);
+      check();
+    });
+  } finally {
+    if (workbench?.getState().activeSessionId !== sessionId) releaseSession(sessionId);
+  }
 }
 
 /** 删除 / 归档后立即丢弃投影，迟到帧不能再落回这个会话。 */
@@ -318,6 +351,7 @@ export function loadOlderSession(
 
 /** 只有当前会话的更新才写进 workbench；keep-warm 会话只更新自己的 entry。 */
 function publish(entry: SessionEntry): void {
+  for (const check of entry.approvalWaiters) check();
   if (!workbench || entries.get(entry.sessionId) !== entry || workbench.getState().activeSessionId !== entry.sessionId)
     return;
   if (entry.status === "error") {
@@ -347,6 +381,7 @@ function destroyEntry(entry: SessionEntry): void {
   entry.subscription?.dispose();
   entry.subscription = null;
   entries.delete(entry.sessionId);
+  for (const check of entry.approvalWaiters) check();
 }
 
 function clearSnapshotTimer(entry: SessionEntry): void {

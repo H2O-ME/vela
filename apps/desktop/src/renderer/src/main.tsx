@@ -53,11 +53,17 @@ async function boot(): Promise<void> {
   // 界面字号同样在首帧前应用：晚一帧会让整页从 14px 跳到偏好值。
   applyUiFontSizePx(readUiFontSizePx());
 
+  let hostExited = false;
+  window.velaHostEvents?.onExited(() => {
+    hostExited = true;
+    root.render(<BootScreen message="Agent 后台进程意外退出，请重启 Vela。" />);
+  });
   let port: MessagePort;
   try {
     // Host 要完成 DB 迁移与 MCP 连接才投递端口；30s 与主进程的 ready 超时一致。
     port = await waitForServicePort(30_000);
   } catch {
+    if (hostExited) return;
     root.render(
       <StrictMode>
         <BootScreen message="无法连接 Vela 后台进程，请重启应用。" />
@@ -66,17 +72,9 @@ async function boot(): Promise<void> {
     return;
   }
 
+  if (hostExited) { port.close(); return; }
   const client = new VelaClient(createMessagePortTransport(port));
   window.velaClient = client;
-
-  // Host 崩溃时让 UI 明确进入"断开"状态，而不是继续显示旧数据。
-  window.velaHostEvents?.onExited(() => {
-    root.render(
-      <StrictMode>
-        <BootScreen message="Agent 后台进程意外退出，请重启 Vela。" />
-      </StrictMode>,
-    );
-  });
 
   root.render(
     <StrictMode>

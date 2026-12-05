@@ -4,6 +4,7 @@ import { cn } from "../../lib/cn.js";
 import { usePresence } from "../../lib/usePresence.js";
 import { t } from "../../i18n/messages.js";
 import { Button } from "./button.js";
+import { useDismissOnApprovalNavigation } from "../../store/StoreProvider.js";
 
 /**
  * 轻量对话框原语。
@@ -34,6 +35,7 @@ export function DialogShell({
   className?: string;
 }) {
   const { mounted, exiting } = usePresence(open, 100);
+  useDismissOnApprovalNavigation(open, onCancel);
 
   useEffect(() => {
     if (!open) return;

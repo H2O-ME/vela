@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown } from "lucide-react";
 import { cn } from "../lib/cn.js";
 import { FileDisplayInline } from "../lib/fileDisplay.js";
@@ -167,7 +167,7 @@ function ExecutePreview({ input }: { input: Record<string, unknown> | null }) {
 
 /**
  * 写文件预览（ZCode `EditToolCallBlock` + `EditInlineDiffContent`）：
- * 文件行 + diff 正文。Write 的 diff 是「空 → content」，Edit 是 old_string → new_string。
+ * Host 提供实际准备写入的内容，批量替换时每处修改都能在审批卡中查到。
  */
 function EditPreview({
   toolName,
@@ -178,23 +178,31 @@ function EditPreview({
 }) {
   const filePath =
     readString(input, "file_path") ?? readString(input, "path") ?? "";
-  const before = readString(input, "old_string") ?? "";
-  const after =
-    toolName === "Write"
-      ? (readString(input, "content") ?? "")
-      : (readString(input, "new_string") ?? "");
+  const preparedEdit = toolName === "Edit" && typeof input?.proposedContent === "string" && typeof input.previousContent === "string";
+  const previous = input?.[toolName === "Write" || preparedEdit ? "previousContent" : "old_string"];
+  const next = toolName === "Write" ? input?.content : preparedEdit ? input?.proposedContent : input?.new_string;
+  const before = typeof previous === "string" ? previous : "";
+  const after = typeof next === "string" ? next : "";
   // contextLines: 6 —— 审批卡只展示改动附近，和 ZCode `getPlainTextPatchPreviewLines`
   // 的窗口量级一致（整份文件会把卡片撑满）。
-  const patch = buildUnifiedDiff(before, after, filePath || "file", {
+  const [page, setPage] = useState(0);
+  const bodyLines = useMemo(() => buildUnifiedDiff(before, after, filePath || "file", {
     contextLines: 6,
-  });
-  const bodyLines = patch
-    .split("\n")
-    .filter((line) => !line.startsWith("diff --git"));
+    beforeExists: toolName === "Edit" || typeof previous === "string",
+    afterExists: true,
+  }).split("\n").slice(1), [before, after, filePath, toolName, previous]);
+  const linesPerPage = 120;
+  const pages = Math.ceil(bodyLines.length / linesPerPage);
 
   return (
     <div className="min-w-0 space-y-2">
       <div className="min-w-0 truncate px-1 text-ui-sm">
+        {preparedEdit && typeof input.replacements === "number" && input.replacements > 1 ? (
+          <span className="mr-2">{t("chat.permission.replaceMatches", { count: input.replacements })}</span>
+        ) : null}
+        {toolName === "Write" && previous !== undefined ? (
+          <span className="mr-2">{t(previous === null ? "chat.permission.createFile" : "chat.permission.overwriteFile")}</span>
+        ) : null}
         <FileDisplayInline
           path={filePath}
           options={{ showFilePath: true, iconSize: 16 }}
@@ -202,7 +210,7 @@ function EditPreview({
       </div>
       <PreviewShell scrollable>
         <pre className="min-w-0 whitespace-pre-wrap break-words font-mono text-ui-sm leading-5">
-          {bodyLines.map((line, index) => {
+          {bodyLines.slice(page * linesPerPage, (page + 1) * linesPerPage).map((line, index) => {
             const tone = line.startsWith("+")
               ? "text-[var(--color-git-added)]"
               : line.startsWith("-")
@@ -216,6 +224,13 @@ function EditPreview({
           })}
         </pre>
       </PreviewShell>
+      {pages > 1 ? (
+        <div className="flex items-center gap-3 px-1 text-ui-sm">
+          <button type="button" disabled={page === 0} onClick={() => setPage(page - 1)}>{t("chat.permission.previousDiffPage")}</button>
+          <span aria-live="polite">{page + 1} / {pages}</span>
+          <button type="button" disabled={page + 1 >= pages} onClick={() => setPage(page + 1)}>{t("chat.permission.nextDiffPage")}</button>
+        </div>
+      ) : null}
     </div>
   );
 }

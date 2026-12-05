@@ -1,4 +1,5 @@
 import { normalize } from "node:path";
+import { createHash } from "node:crypto";
 
 /**
  * 会话级"文件已读状态"。
@@ -14,10 +15,7 @@ import { normalize } from "node:path";
  * 期间 linter、用户或另一个工具已经改过文件。没有这层检查，Edit 会按旧
  * 内容算出错误的替换结果，Write 会静默覆盖别人的修改。
  *
- * 与 ZCode 的差异：ZCode 在"完整读取且内容未变"时允许放宽 mtime 检查，
- * 并在 entry 里保存 content 用于比较；Vela 暂不保存文件正文（避免把大文件
- * 常驻内存），因此只看 mtime/size。对桌面单用户场景，误报的代价是"再读一次"，
- * 比漏报（覆盖用户修改）低得多。
+ * 完整读取时保留内容指纹，能识别同大小、同时间戳的外部修改。
  */
 
 export interface ReadFileStateEntry {
@@ -25,16 +23,20 @@ export interface ReadFileStateEntry {
   path: string;
   mtimeMs: number;
   sizeBytes: number;
+  contentHash?: string;
   /** 只读了部分视图（存在 offset/limit 或未读到文件末尾）。 */
   isPartialView: boolean;
 }
 
 export type ReadFileStateMap = Map<string, ReadFileStateEntry>;
 
-/** 路径比较键：Windows 大小写不敏感，且统一分隔符。 */
+/** Callers use realpath for existing files, including Windows case-sensitive folders. */
 export function readStateKey(filePath: string): string {
-  const normalized = normalize(filePath).split("\\").join("/");
-  return process.platform === "win32" ? normalized.toLowerCase() : normalized;
+  return normalize(filePath);
+}
+
+export function fileContentHash(content: Uint8Array | string): string {
+  return createHash("sha256").update(content).digest("hex");
 }
 
 /**
@@ -58,27 +60,29 @@ export function getReadState(
 /**
  * 判断当前文件是否已偏离上次读取。
  *
- * mtime 用整数毫秒比较，避免同一毫秒内的写入被误判为"未变化"；
- * 大小变化一律判 stale（复制/替换文件时 mtime 可能不变）。
+ * 大小变化直接判定过期；有内容指纹时比较字节，否则使用文件时间戳。
  */
 export function isReadStateStale(
   entry: ReadFileStateEntry,
-  current: { mtimeMs: number; sizeBytes: number },
+  current: { mtimeMs: number; sizeBytes: number; contentHash?: string },
 ): boolean {
   if (current.sizeBytes !== entry.sizeBytes) return true;
-  return Math.floor(current.mtimeMs) > Math.floor(entry.mtimeMs);
+  if (current.contentHash && entry.contentHash) return current.contentHash !== entry.contentHash;
+  return current.mtimeMs !== entry.mtimeMs;
 }
 
 export function createReadStateEntry(input: {
   path: string;
   mtimeMs: number;
   sizeBytes: number;
+  contentHash?: string;
   isPartialView: boolean;
 }): ReadFileStateEntry {
   return {
     path: input.path,
     mtimeMs: input.mtimeMs,
     sizeBytes: input.sizeBytes,
+    ...(input.contentHash ? { contentHash: input.contentHash } : {}),
     isPartialView: input.isPartialView,
   };
 }
@@ -96,7 +100,7 @@ export const FILE_STALE_MESSAGE =
 export function checkFileFreshness(
   map: ReadFileStateMap,
   path: string,
-  current: { mtimeMs: number; sizeBytes: number },
+  current: { mtimeMs: number; sizeBytes: number; contentHash?: string },
 ): { ok: true } | { ok: false; message: string } {
   const entry = getReadState(map, path);
   if (!entry || entry.isPartialView) return { ok: false, message: FILE_NOT_READ_MESSAGE };

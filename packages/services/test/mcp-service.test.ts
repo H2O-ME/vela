@@ -82,10 +82,15 @@ test("MCP 服务：坏 JSON 返回 error 而不是抛错", async () => {
   try {
     // 直接写一份坏配置，list 必须把它变成可展示的 error。
     const { writeFileSync } = await import("node:fs");
-    writeFileSync(configPath, "{ not json", "utf8");
+    const invalid = "{ private-token-value";
+    writeFileSync(configPath, invalid, "utf8");
     const snapshot = await service.list();
     assert.equal(snapshot.servers.length, 0);
     assert.ok(snapshot.error);
+    assert.ok(!snapshot.error.includes("private-token-value"));
+    await assert.rejects(service.save({ servers: {} }), /原文件已保留/);
+    assert.equal(readFileSync(configPath, "utf8"), invalid);
+    assert.equal(adapter.connected.length, 0);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

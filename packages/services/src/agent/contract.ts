@@ -1,5 +1,6 @@
 import { ServiceChannels } from "@vela/shared";
 import type {
+  ApprovalInboxSnapshot,
   ChatAttachmentRef,
   ConversationFrame,
   ExternalReadScope,
@@ -30,6 +31,9 @@ import { createServiceDescriptor } from "../descriptors.js";
  * 服务端无法知道该不该推送，也没法在无人监听时停下。
  */
 export interface IAgentService {
+  /** All projects, subscription starts with the current list. */
+  onDynamicApprovalInbox(params: Record<string, never>): Event<ApprovalInboxSnapshot>;
+
   /**
    * 订阅会话增量。
    *

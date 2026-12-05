@@ -47,9 +47,13 @@ function createDrizzle(sqlite: DatabaseSync) {
  */
 export async function openDatabase(filePath: string): Promise<OpenDatabaseResult> {
   const sqlite = new DatabaseSync(filePath);
-  applyPragmas(sqlite);
-
-  await migrate(sqlite);
+  try {
+    applyPragmas(sqlite);
+    await migrate(sqlite);
+  } catch (error) {
+    sqlite.close();
+    throw error;
+  }
 
   return {
     db: createDrizzle(sqlite),

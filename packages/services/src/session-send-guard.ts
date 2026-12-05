@@ -34,6 +34,7 @@ export function assertCanSend(
 } {
   const session = deps.sessions.findById(sessionId);
   if (!session) throw new Error("session.not-found");
+  if (session.archived) throw new Error("session.archived");
   if (activeTurns.has(sessionId)) throw new Error("session.busy");
 
   const project = deps.projects.findById(session.projectId);

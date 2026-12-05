@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Check, ChevronDown, Folder, FolderPlus, GitBranch, Loader2, Plus } from "lucide-react";
-import { useVelaServices, useVelaStore } from "../store/StoreProvider.js";
+import { useDismissOnApprovalNavigation, useVelaServices, useVelaStore } from "../store/StoreProvider.js";
 import { Button } from "./ui/button.js";
 import { t } from "../i18n/messages.js";
 
@@ -23,6 +23,7 @@ export function ComposerWorkspaceHeader() {
   const { gitService } = useVelaServices();
 
   const [menuOpen, setMenuOpen] = useState(false);
+  useDismissOnApprovalNavigation(menuOpen, () => setMenuOpen(false));
   const [adding, setAdding] = useState(false);
   const [branch, setBranch] = useState<string | null>(null);
   const [gitError, setGitError] = useState<string | null>(null);

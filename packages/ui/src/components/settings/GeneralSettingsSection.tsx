@@ -3,6 +3,7 @@ import { Check, Copy, FolderOpen } from "lucide-react";
 import { useVelaStore } from "../../store/StoreProvider.js";
 import { t } from "../../i18n/messages.js";
 import { Button } from "../ui/button.js";
+import { ApprovalNotificationSetting } from "./ApprovalNotificationSetting.js";
 import {
   SettingsGroupCard,
   SettingsRow,
@@ -46,6 +47,7 @@ export function GeneralSettingsSection() {
             </span>
           }
         />
+        {window.vela?.platform === "win32" && <ApprovalNotificationSetting />}
       </SettingsGroupCard>
 
       <SettingsGroupCard>

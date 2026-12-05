@@ -392,8 +392,9 @@ export class SessionRepository {
    * 而不是字段级 patch：调用方不必知道 payload 里有哪些字段，
    * 也就不可能出现"只更新了一半"的中间态。
    */
-  replaceRow(sessionId: string, row: WireConversationRow): number {
+  replaceRow(sessionId: string, row: WireConversationRow, updateRelated?: () => void): number {
     return transaction(this.sqlite, () => {
+      updateRelated?.();
       this.sqlite
         .prepare(
           "UPDATE rows SET payload = ?, created_at = ? WHERE session_id = ? AND row_id = ?",
@@ -407,6 +408,14 @@ export class SessionRepository {
   /** Model history and tool projections consume only understood rows. */
   readRows(sessionId: string): WireConversationRow[] {
     return this.readDisplayRows(sessionId).filter(isWireConversationRow);
+  }
+
+  readTurnHeader(sessionId: string, turnId: string) {
+    const stored = readRow<StoredDisplayRow>(this.sqlite,
+      `SELECT ${displayRowColumns} FROM rows WHERE session_id = ? AND turn_id = ? AND kind = 'turnHeader' ORDER BY row_id LIMIT 1`,
+      sessionId, turnId);
+    const row = stored && decodeStoredRow(stored);
+    return row?.kind === "turnHeader" ? row : null;
   }
 
   readDisplayRows(sessionId: string): ConversationRow[] {

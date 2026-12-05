@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { FileText, ImageIcon, LoaderCircle } from "lucide-react";
 import type { ChatAttachmentRef } from "@vela/shared";
-import { useVelaServices } from "../store/StoreProvider.js";
+import { useDismissOnApprovalNavigation, useVelaServices } from "../store/StoreProvider.js";
 import { t } from "../i18n/messages.js";
 
 /**
@@ -18,7 +18,8 @@ import { t } from "../i18n/messages.js";
 
 type PreviewState =
   | { kind: "image"; name: string; url: string }
-  | { kind: "text"; name: string; mediaType: string };
+  | { kind: "text"; name: string; status: "loading" | "error" }
+  | { kind: "text"; name: string; status: "ready"; content: string };
 
 export function UserInputAttachments({
   attachments,
@@ -28,9 +29,7 @@ export function UserInputAttachments({
   const { attachmentService } = useVelaServices();
   const [thumbnails, setThumbnails] = useState<Record<string, string>>({});
   const [preview, setPreview] = useState<PreviewState | null>(null);
-  const [textContent, setTextContent] = useState<string | null>(null);
-  const [textLoading, setTextLoading] = useState(false);
-  const [textError, setTextError] = useState(false);
+  useDismissOnApprovalNavigation(preview !== null, () => setPreview(null));
   const [imageError, setImageError] = useState(false);
 
   const imageAttachments = attachments.filter(
@@ -78,24 +77,18 @@ export function UserInputAttachments({
   }, [preview]);
 
   async function openTextPreview(attachment: ChatAttachmentRef): Promise<void> {
-    setPreview({
-      kind: "text",
-      name: attachment.name,
-      mediaType: attachment.mediaType,
-    });
-    setTextContent(null);
-    setTextError(false);
-    setTextLoading(true);
+    const pending: PreviewState = { kind: "text", name: attachment.name, status: "loading" };
+    setPreview(pending);
     try {
       const { dataUrl } = await attachmentService.read({
         attachmentId: attachment.id,
         mediaType: attachment.mediaType,
       });
-      setTextContent(decodeDataUrlText(dataUrl));
+      const content = decodeDataUrlText(dataUrl);
+      // 关闭或切换附件后，之前的读请求仍可能返回，只更新发起请求的那次预览。
+      setPreview((current) => current === pending ? { ...pending, status: "ready", content } : current);
     } catch {
-      setTextError(true);
-    } finally {
-      setTextLoading(false);
+      setPreview((current) => current === pending ? { ...pending, status: "error" } : current);
     }
   }
 
@@ -203,7 +196,7 @@ export function UserInputAttachments({
                     </span>
                   </div>
                   <div className="min-h-0 flex-1 overflow-auto p-3">
-                    {textLoading ? (
+                    {preview.status === "loading" ? (
                       <span className="flex items-center gap-2 text-ui-base text-[var(--color-foreground-subtle)]">
                         <LoaderCircle
                           className="size-3.5 animate-spin"
@@ -211,13 +204,13 @@ export function UserInputAttachments({
                         />
                         {t("chat.attachments.preview.loadingText")}
                       </span>
-                    ) : textError ? (
+                    ) : preview.status === "error" ? (
                       <span className="text-ui-base text-[var(--color-danger)]">
                         {t("chat.attachments.preview.unavailableText")}
                       </span>
                     ) : (
                       <pre className="whitespace-pre-wrap break-words font-mono text-ui-sm text-[var(--color-foreground)] select-text">
-                        {textContent}
+                        {preview.status === "ready" && preview.content}
                       </pre>
                     )}
                   </div>

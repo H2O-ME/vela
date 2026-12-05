@@ -11,7 +11,10 @@ import type { ProjectRepository } from "#src/project-repository.js";
  * 且依赖是显式构造参数。
  */
 export class ProjectService implements IProjectService {
-  constructor(private readonly projects: ProjectRepository) {}
+  constructor(
+    private readonly projects: ProjectRepository,
+    private readonly hasActiveWork: (projectId: string) => boolean,
+  ) {}
 
   async list(): Promise<Project[]> {
     return this.projects.list();
@@ -37,6 +40,7 @@ export class ProjectService implements IProjectService {
   }
 
   async remove(input: { projectId: string }): Promise<{ ok: true }> {
+    if (this.hasActiveWork(input.projectId)) throw new Error("project.active-work");
     this.projects.softDelete(input.projectId);
     return { ok: true };
   }

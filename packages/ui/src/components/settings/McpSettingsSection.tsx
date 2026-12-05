@@ -221,7 +221,7 @@ export function McpSettingsSection() {
           <Button
             variant="secondary"
             size="sm"
-            disabled={saving}
+            disabled={saving || !snapshot || !!snapshot.error}
             onClick={() => {
               setFormError(null);
               setDraft(emptyDraft());

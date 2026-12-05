@@ -10,6 +10,7 @@ import {
   createContext,
   useCallback,
   useContext,
+  useEffect,
   useRef,
   useSyncExternalStore,
   type ReactNode,
@@ -22,6 +23,17 @@ import { setServiceAccess, useWorkbench, type WorkbenchActions, type WorkbenchSt
  * 导出 Context 供测试直接注入已构造的 store 实例。
  */
 export const StoreContext = createContext<typeof useWorkbench | null>(null);
+
+/** 精确的审批卡就绪并提交导航后，再收起挡住它的界面。过期点击保留输入框和草稿。 */
+export function useDismissOnApprovalNavigation(open: boolean, dismiss: () => void): void {
+  const store = useContext(StoreContext);
+  useEffect(() => {
+    if (!open || !store) return;
+    return store.subscribe((next, previous) => {
+      if (next.selectedApproval && next.selectedApproval !== previous.selectedApproval) dismiss();
+    });
+  }, [open, store, dismiss]);
+}
 
 /**
  * 服务访问器 Context。

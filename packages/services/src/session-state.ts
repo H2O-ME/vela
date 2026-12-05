@@ -1,8 +1,11 @@
 import type {
+  ApprovalInboxSnapshot,
+  PendingApprovalRef,
   PendingInteraction,
   PermissionDecision,
   SessionUsageState,
 } from "@vela/shared";
+import { Emitter, type Event } from "@vela/rpc";
 import { emptySessionUsage } from "@vela/shared";
 
 /**
@@ -29,10 +32,31 @@ export interface TurnTokenUsage {
 
 export class SessionStateStore {
   private readonly pending = new Map<string, PendingPermissionEntry>();
+  private readonly inboxChanges = new Emitter<ApprovalInboxSnapshot>();
   private readonly usage = new Map<string, SessionUsageState>();
+
+  readonly onApprovalInbox: Event<ApprovalInboxSnapshot> = (listener) => {
+    const subscription = this.inboxChanges.event(listener);
+    listener(this.inboxSnapshot());
+    return subscription;
+  };
+
+  private inboxSnapshot(added?: PendingApprovalRef): ApprovalInboxSnapshot {
+    return {
+      requests: Array.from(this.pending, ([interactionId, entry]) => ({
+        sessionId: entry.sessionId,
+        interactionId,
+      })),
+      ...(added ? { added } : {}),
+    };
+  }
 
   addPending(entry: PendingPermissionEntry): void {
     this.pending.set(entry.interaction.interactionId, entry);
+    this.inboxChanges.fire(this.inboxSnapshot({
+      sessionId: entry.sessionId,
+      interactionId: entry.interaction.interactionId,
+    }));
   }
 
   getPending(interactionId: string): PendingPermissionEntry | undefined {
@@ -40,7 +64,7 @@ export class SessionStateStore {
   }
 
   deletePending(interactionId: string): void {
-    this.pending.delete(interactionId);
+    if (this.pending.delete(interactionId)) this.inboxChanges.fire(this.inboxSnapshot());
   }
 
   /** 按注册顺序返回（Map 保序），快照顺序因此稳定。 */
@@ -107,12 +131,14 @@ export class SessionStateStore {
   deleteSession(sessionId: string): void {
     this.usage.delete(sessionId);
     for (const [interactionId, entry] of [...this.pending]) {
-      if (entry.sessionId === sessionId) this.pending.delete(interactionId);
+      if (entry.sessionId === sessionId) this.deletePending(interactionId);
     }
   }
 
   clear(): void {
     this.pending.clear();
+    this.inboxChanges.fire(this.inboxSnapshot());
+    this.inboxChanges.dispose();
     this.usage.clear();
   }
 }

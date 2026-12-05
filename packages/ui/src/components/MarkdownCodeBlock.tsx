@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useDismissOnApprovalNavigation } from "../store/StoreProvider.js";
 import { createPortal } from "react-dom";
 import { CodeBlock } from "streamdown";
 import { Check, Copy, Download, Maximize2, WrapText, X } from "lucide-react";
@@ -71,6 +72,7 @@ export function MarkdownCodeBlock({
   const [wrap, setWrap] = useState(false);
   const [copied, setCopied] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
+  useDismissOnApprovalNavigation(fullscreen, () => setFullscreen(false));
 
   useEffect(() => {
     if (!copied) return;

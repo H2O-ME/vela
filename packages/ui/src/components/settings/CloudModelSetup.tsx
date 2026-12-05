@@ -5,6 +5,7 @@ import type {
   ProviderView,
 } from "@vela/shared";
 import { pickDefaultModel, rememberPreferredModel } from "../../lib/providerSelection.js";
+import { t } from "../../i18n/messages.js";
 import { useVelaServices, useVelaStore } from "../../store/StoreProvider.js";
 import { Button } from "../ui/button.js";
 import { DialogShell } from "../ui/prompt-dialog.js";
@@ -20,6 +21,8 @@ const failureText: Record<
 > = {
   address: "请填写完整的 HTTPS 接口地址，并移除地址中的账号、查询参数和片段。",
   "missing-key": "请填写供应商控制台签发的 API Key。",
+  "unreadable-key": t("vela.error.credentialUnavailable"),
+  "key-storage": t("vela.error.credentialStorageUnavailable"),
   "endpoint-changed":
     "接口地址或协议已改变。请重新输入准备在此地址使用的 API Key。",
   authentication:
@@ -81,7 +84,9 @@ export function CloudModelSetupEntry({
       {showButton &&
         (firstRun ? (
           <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[var(--color-border)] px-4 py-2 text-ui-base">
-            <span>连接云端模型后即可开始对话</span>
+            <span>{providers.some(provider => provider.apiKeyUnavailable)
+              ? "Vela 无法读取已保存的 API Key。仍可查看历史，重新配置模型即可继续对话。"
+              : "连接云端模型后即可开始对话"}</span>
             <Button variant="primary" onClick={() => setOpen(true)}>
               配置模型
             </Button>
@@ -109,7 +114,9 @@ function CloudModelWizard({
   onClose(): void;
 }) {
   const choices = providerChoices(providers);
-  const [selected, setSelected] = useState(choices[0]!.value);
+  const [selected, setSelected] = useState(
+    choices.find(entry => entry.provider?.apiKeyUnavailable)?.value ?? choices[0]!.value,
+  );
   const choice =
     choices.find((entry) => entry.value === selected) ?? choices[0]!;
   const [busy, setBusy] = useState(false);
@@ -308,6 +315,11 @@ function CloudModelFields({
           />
         </Field>
         <Field label="API Key" htmlFor="cloud-key">
+          {existing?.apiKeyUnavailable && (
+            <p className="mb-2 text-ui-sm text-[var(--color-warning)]" role="status">
+              {failureText["unreadable-key"]} 验证通过后将替换此供应商的旧凭据。
+            </p>
+          )}
           <input
             id="cloud-key"
             type="password"

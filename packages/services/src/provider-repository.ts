@@ -1,9 +1,5 @@
-import {
-  createCipheriv,
-  createDecipheriv,
-  randomBytes,
-  scryptSync,
-} from "node:crypto";
+import { FileProviderSecrets, type ProviderSecrets } from "./provider-credentials.js";
+import type { AppPaths } from "./app-paths.js";
 import type { DatabaseSync } from "node:sqlite";
 import { Emitter, type Event } from "@vela/rpc";
 import {
@@ -20,8 +16,8 @@ import { readRow, readRows, transaction } from "./sqlite-util.js";
  *
  * 密钥处理原则（与 ZCode 的 credential 层一致）：
  * - 明文密钥只在 Host 进程内存中出现，用于构造当次请求。
- * - 落盘的是 AES-256-GCM 密文；密钥由操作系统级 secret 派生。
- * - 协议层（provider.list）只返回 hasApiKey 布尔值，永远不返回密钥本身。
+ * - 落盘的是 AES-256-GCM 密文；密钥由应用数据目录中的随机材料派生。
+ * - 协议层仅报告密钥的可用状态。
  *
  * 加密密钥来源：现阶段用应用级 secret 文件（权限 0600，位于 userData 下）。
  * 这不能防御"攻击者已能读取用户数据目录"的场景——那种情况下任何本地加密都可破。
@@ -29,9 +25,7 @@ import { readRow, readRows, transaction } from "./sqlite-util.js";
  * （Windows DPAPI / macOS Keychain），这也是后续必须补的一环。
  */
 
-const ALGORITHM = "aes-256-gcm";
-const IV_BYTES = 12;
-const KEY_BYTES = 32;
+export { SecretBox } from "./provider-credentials.js";
 
 export interface ProviderConfigRecord {
   id: string;
@@ -43,47 +37,6 @@ export interface ProviderConfigRecord {
   isBuiltin: boolean;
 }
 
-export class SecretBox {
-  private readonly key: Buffer;
-
-  constructor(secret: Buffer) {
-    if (secret.length < 16) throw new Error("Secret material too short");
-    this.key = scryptSync(secret, "vela-provider-secret", KEY_BYTES);
-  }
-
-  encrypt(plaintext: string): string {
-    const iv = randomBytes(IV_BYTES);
-    const cipher = createCipheriv(ALGORITHM, this.key, iv);
-    const encrypted = Buffer.concat([
-      cipher.update(plaintext, "utf8"),
-      cipher.final(),
-    ]);
-    const tag = cipher.getAuthTag();
-    // 存储格式：iv.tag.ciphertext（base64），避免把三段拼进同一段二进制导致解析歧义。
-    return [
-      iv.toString("base64"),
-      tag.toString("base64"),
-      encrypted.toString("base64"),
-    ].join(".");
-  }
-
-  decrypt(payload: string): string {
-    const [ivPart, tagPart, dataPart] = payload.split(".");
-    if (!ivPart || !tagPart || !dataPart)
-      throw new Error("Malformed ciphertext");
-    const decipher = createDecipheriv(
-      ALGORITHM,
-      this.key,
-      Buffer.from(ivPart, "base64"),
-    );
-    decipher.setAuthTag(Buffer.from(tagPart, "base64"));
-    const decrypted = Buffer.concat([
-      decipher.update(Buffer.from(dataPart, "base64")),
-      decipher.final(),
-    ]);
-    return decrypted.toString("utf8");
-  }
-}
 
 export class ProviderRepository {
   // Provider 视图的实时源（ZCode `useModelProviders` 的 onDidChange 双通道）。
@@ -93,15 +46,34 @@ export class ProviderRepository {
 
   constructor(
     private readonly sqlite: DatabaseSync,
-    private readonly secretBox: SecretBox,
+    private readonly secretBox: ProviderSecrets,
   ) {}
+
+  static open(sqlite: DatabaseSync, paths: AppPaths): ProviderRepository {
+    const legacyRows = readRows<{ api_key_cipher: string }>(sqlite,
+      "SELECT api_key_cipher FROM providers WHERE api_key_cipher IS NOT NULL AND api_key_cipher NOT LIKE 'recovery:%'");
+    return new ProviderRepository(sqlite, new FileProviderSecrets(paths, legacyRows.map(row => row.api_key_cipher)));
+  }
 
   listViews(): ProviderView[] {
     const rows = readRows<ProviderRow>(
       this.sqlite,
       "SELECT * FROM providers ORDER BY position ASC, name ASC",
     );
-    return rows.map(toView);
+    return rows.map(row => this.view(row));
+  }
+
+  private view(row: ProviderRow): ProviderView {
+    const view = toView(row);
+    if (row.api_key_cipher !== null) {
+      try {
+        this.secretBox.decrypt(row.api_key_cipher);
+      } catch {
+        view.hasApiKey = false;
+        view.apiKeyUnavailable = true;
+      }
+    }
+    return view;
   }
 
   /** 仅在构造模型请求时调用；返回值不得经协议层下发。 */
@@ -224,7 +196,7 @@ export class ProviderRepository {
       id,
     );
     if (!saved) throw new Error("provider.persist-failed");
-    const view = toView(saved);
+    const view = this.view(saved);
     this.changes.fire({ kind: "upserted", provider: view });
     return view;
   }

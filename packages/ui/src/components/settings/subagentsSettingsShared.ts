@@ -237,7 +237,7 @@ export function supportsModelOverride(agent: AgentSummary): boolean {
 
 /** 通配符 `*` 表示全部工具，不能按数组长度显示成 1 个工具。 */
 export function allowsAllTools(tools: readonly string[] | undefined): boolean {
-  return !tools || tools.length === 0 || tools.some((tool) => tool.trim() === "*");
+  return !tools || tools.some((tool) => tool.trim() === "*");
 }
 
 /** `providerId/modelId` → ModelSelection（服务端只收对象形状）。 */

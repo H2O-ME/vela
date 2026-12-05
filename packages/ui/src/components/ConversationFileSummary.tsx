@@ -8,7 +8,7 @@ import type {
 } from "@vela/shared";
 import { cn } from "../lib/cn.js";
 import { t } from "../i18n/messages.js";
-import { useVelaServices, useVelaStore } from "../store/StoreProvider.js";
+import { useDismissOnApprovalNavigation, useVelaServices, useVelaStore } from "../store/StoreProvider.js";
 import { Button } from "./ui/button.js";
 
 /**
@@ -37,23 +37,27 @@ export function ConversationFileSummary({
   const summary = header.fileChanges;
   const rewindLocked = useVelaStore(
     (state) =>
-      state.control.phase === "running" || state.pendingInteractions.length > 0,
+      state.control.phase === "running" || state.subagents.running.length > 0 || state.pendingInteractions.length > 0,
   );
-  const [open, setOpen] = useState(false);
+  const interrupted = summary?.state === "interrupted";
+  const reverted = summary?.state === "reverted";
+  const [expanded, setExpanded] = useState<boolean | null>(null);
+  const open = expanded ?? interrupted;
   const [items, setItems] = useState<TurnFileChangeItem[] | null>(null);
   const [detailsError, setDetailsError] = useState(false);
   const [dialogOpen, setDialogOpen] = useState(false);
+  useDismissOnApprovalNavigation(dialogOpen, () => setDialogOpen(false));
   const [preview, setPreview] = useState<TurnFileRewindPreview | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
   const [applying, setApplying] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  const reverted = summary?.state === "reverted";
-
-  // 展开时才拉明细；撤销会改变明细集合，关掉再开时重新拉一次。
+  // 文件进度随后台修订号变化。已展开的卡片也要重新查询，忽略先前查询的迟到结果。
   useEffect(() => {
-    if (!open || items !== null) return;
+    if (!open) return;
     let cancelled = false;
+    setItems(null);
+    setDetailsError(false);
     services.sessionService
       .fileChanges({ sessionId, turnId: header.turnId })
       .then((next) => {
@@ -65,7 +69,25 @@ export function ConversationFileSummary({
     return () => {
       cancelled = true;
     };
-  }, [header.turnId, items, open, services.sessionService, sessionId]);
+  }, [header.turnId, open, services.sessionService, sessionId, summary?.state, summary?.rewindRevision]);
+
+  useEffect(() => {
+    if (!dialogOpen || applying || reverted) return;
+    let cancelled = false;
+    setPreview(null);
+    setPreviewLoading(true);
+    services.sessionService.previewFileRewind({ sessionId, turnId: header.turnId })
+      .then((next) => {
+        if (!cancelled) setPreview(next);
+      })
+      .catch(() => {
+        if (!cancelled) setErrorMessage(t("chat.changeSummary.rewindDialog.error"));
+      })
+      .finally(() => {
+        if (!cancelled) setPreviewLoading(false);
+      });
+    return () => { cancelled = true; };
+  }, [dialogOpen, applying, reverted, header.turnId, services.sessionService, sessionId, summary?.rewindRevision]);
 
   useEffect(() => {
     if (!dialogOpen) return;
@@ -80,41 +102,32 @@ export function ConversationFileSummary({
 
   if (!summary) return null;
 
-  async function openRewindDialog(): Promise<void> {
+  function openRewindDialog(): void {
     setDialogOpen(true);
     setPreview(null);
     setErrorMessage(null);
-    setPreviewLoading(true);
-    try {
-      setPreview(
-        await services.sessionService.previewFileRewind({
-          sessionId,
-          turnId: header.turnId,
-        }),
-      );
-    } catch {
-      setErrorMessage(t("chat.changeSummary.rewindDialog.error"));
-    } finally {
-      setPreviewLoading(false);
-    }
   }
 
   async function applyRewind(): Promise<void> {
+    if (applying || rewindLocked || !preview?.canApply) return;
     setApplying(true);
     setErrorMessage(null);
     try {
       const result = await services.sessionService.rewindFiles({
         sessionId,
         turnId: header.turnId,
+        ...(interrupted ? { resume: true } : {}),
       });
       if (result.applied) {
         setDialogOpen(false);
-        setItems(null);
         return;
       }
-      // 预检与落地之间文件被改过：展示新的预检结果，让用户看到哪些文件不安全。
+      // 继续操作可能只还原部分文件；保留对话框供用户查看剩余项。
       setPreview(result);
-      setErrorMessage(t("chat.changeSummary.rewindDialog.cannotApply"));
+      if (!interrupted) {
+        setErrorMessage(t(result.unsafe.some((item) => item.reason === "uncertainWrite")
+          ? "chat.changeSummary.rewindDialog.uncertain" : "chat.changeSummary.rewindDialog.cannotApply"));
+      }
     } catch {
       setErrorMessage(t("chat.changeSummary.rewindDialog.error"));
     } finally {
@@ -138,7 +151,7 @@ export function ConversationFileSummary({
                 ? "chat.changeSummary.collapse"
                 : "chat.changeSummary.expand",
             )}
-            onClick={() => setOpen((value) => !value)}
+            onClick={() => setExpanded(!open)}
             className="flex h-full min-w-0 flex-1 items-center gap-2 px-1 text-left text-ui-base text-[var(--color-foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-input-border-focused)]"
           >
             <ChevronRight
@@ -158,9 +171,9 @@ export function ConversationFileSummary({
                 -{summary.deletions}
               </span>
             </span>
-            {reverted ? (
+            {reverted || interrupted ? (
               <span className="shrink-0 rounded-sm bg-[var(--color-input)] px-1.5 py-0.5 text-ui-xs text-[var(--color-foreground-subtle)]">
-                {t("chat.changeSummary.reverted")}
+                {t(reverted ? "chat.changeSummary.reverted" : "chat.changeSummary.interrupted")}
               </span>
             ) : null}
           </button>
@@ -168,15 +181,15 @@ export function ConversationFileSummary({
             <Button
               variant="ghost"
               size="sm"
-              disabled={rewindLocked || previewLoading || applying}
+              disabled={rewindLocked || applying}
               title={
                 rewindLocked
                   ? t("chat.changeSummary.rewindLocked")
-                  : t("chat.changeSummary.rewind")
+                  : t(interrupted ? "chat.changeSummary.resume" : "chat.changeSummary.rewind")
               }
-              onClick={() => void openRewindDialog()}
+              onClick={openRewindDialog}
             >
-              {previewLoading || applying ? (
+              {(dialogOpen && previewLoading) || applying ? (
                 <LoaderCircle
                   className="size-3.5 animate-spin"
                   strokeWidth={2}
@@ -184,7 +197,7 @@ export function ConversationFileSummary({
               ) : (
                 <Undo2 className="size-3.5" strokeWidth={1.8} />
               )}
-              <span>{t("chat.changeSummary.rewind")}</span>
+              <span>{t(interrupted ? "chat.changeSummary.resume" : "chat.changeSummary.rewind")}</span>
             </Button>
           ) : null}
         </div>
@@ -239,6 +252,8 @@ export function ConversationFileSummary({
                   <span className="min-w-0 flex-1 truncate text-ui-base text-[var(--color-foreground)]">
                     {item.relativePath}
                   </span>
+                  {item.rewindState ? <span>{t(`chat.changeSummary.fileState.${item.rewindState}`)}</span>
+                    : item.uncertain ? <span>{t("chat.changeSummary.uncertain")}</span> : null}
                   <span className="flex shrink-0 items-center gap-2 tabular-nums text-ui-base">
                     {item.additions > 0 ? (
                       <span className="text-[var(--color-success)]">
@@ -258,8 +273,10 @@ export function ConversationFileSummary({
         ) : null}
       </div>
 
-      {dialogOpen ? (
+      {dialogOpen && !reverted ? (
         <RewindDialog
+          interrupted={interrupted}
+          locked={rewindLocked}
           preview={preview}
           loading={previewLoading}
           applying={applying}
@@ -275,6 +292,8 @@ export function ConversationFileSummary({
 }
 
 function RewindDialog({
+  interrupted,
+  locked,
   preview,
   loading,
   applying,
@@ -282,6 +301,8 @@ function RewindDialog({
   onCancel,
   onConfirm,
 }: {
+  interrupted: boolean;
+  locked: boolean;
   preview: TurnFileRewindPreview | null;
   loading: boolean;
   applying: boolean;
@@ -306,10 +327,10 @@ function RewindDialog({
           id="file-rewind-dialog-title"
           className="text-ui-base font-semibold text-[var(--color-foreground)]"
         >
-          {t("chat.changeSummary.rewindDialog.title")}
+          {t(interrupted ? "chat.changeSummary.resume" : "chat.changeSummary.rewindDialog.title")}
         </h2>
         <p className="mt-2 text-ui-sm leading-relaxed text-[var(--color-foreground-subtle)]">
-          {t("chat.changeSummary.rewindDialog.description")}
+          {t(interrupted ? "chat.changeSummary.rewindDialog.resumeDescription" : "chat.changeSummary.rewindDialog.description")}
         </p>
 
         <div className="mt-3 max-h-64 overflow-y-auto rounded-lg border border-[var(--color-border)]">
@@ -324,6 +345,16 @@ function RewindDialog({
             </div>
           ) : (
             <>
+              {preview.restored && preview.restored.length > 0 && (
+                <>
+                  <div className="border-b border-[var(--color-border)] px-3 py-2 text-ui-sm text-[var(--color-foreground-subtle)]">
+                    {t("chat.changeSummary.rewindDialog.restoredTitle", { count: preview.restored.length })}
+                  </div>
+                  {preview.restored.map((item) => (
+                    <div key={item.relativePath} className="break-all px-3 py-1.5 text-ui-base">{item.relativePath}</div>
+                  ))}
+                </>
+              )}
               <div className="border-b border-[var(--color-border)] px-3 py-2 text-ui-sm text-[var(--color-foreground-subtle)]">
                 {t("chat.changeSummary.rewindDialog.safeTitle", {
                   count: preview.items.length,
@@ -384,7 +415,7 @@ function RewindDialog({
         </div>
 
         {errorMessage ? (
-          <p className="mt-2 text-ui-sm text-[var(--color-danger)]">
+          <p role="alert" className="mt-2 text-ui-sm text-[var(--color-danger)]">
             {errorMessage}
           </p>
         ) : null}
@@ -402,14 +433,14 @@ function RewindDialog({
             variant="danger"
             size="sm"
             disabled={
-              applying || loading || preview === null || !preview.canApply
+              locked || applying || loading || preview === null || !preview.canApply
             }
             onClick={onConfirm}
           >
             {applying ? (
               <LoaderCircle className="size-3.5 animate-spin" strokeWidth={2} />
             ) : null}
-            {t("chat.changeSummary.rewindDialog.confirm")}
+            {t(interrupted ? "chat.changeSummary.resume" : "chat.changeSummary.rewindDialog.confirm")}
           </Button>
         </div>
       </div>

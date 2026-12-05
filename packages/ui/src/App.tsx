@@ -4,6 +4,8 @@ import { useWorkbench } from "./store/workbench.js";
 import { describeError } from "./lib/errors.js";
 import { StoreProvider } from "./store/StoreProvider.js";
 import { Workbench } from "./components/Workbench.js";
+import { hasApproval } from "./store/approvalInbox.js";
+import { connectApprovalNotifications } from "./store/approvalNotifications.js";
 
 /**
  * 应用根组件。
@@ -27,9 +29,16 @@ export function App({ client }: { client: VelaClient }) {
 
 function AppBootstrap({ client }: { client: VelaClient }) {
   useEffect(() => {
-    // 权限提示不在这里接线：它是会话状态（`pendingInteractions`），
-    // 随快照与 state.updated 到达 store。
     const state = useWorkbench.getState();
+    let active = true;
+    const disconnectNotifications = connectApprovalNotifications();
+    const inbox = client.services.agentService.onDynamicApprovalInbox({})(
+      (snapshot) => useWorkbench.setState((current) => ({
+        approvalInbox: snapshot,
+        selectedApproval: current.selectedApproval && hasApproval(snapshot, current.selectedApproval) ? current.selectedApproval : null,
+      })),
+      (error) => useWorkbench.setState({ approvalInbox: null, errorMessage: describeError(error) }),
+    );
 
     // 侧栏列表的实时源：新建 / 自动标题 / 阶段变化 / 归档 / 删除都由 Host 推送，
     // 不再依赖"下一次 loadSessions"才刷新（ZCode 的任务列表同样是推送态）。
@@ -65,16 +74,23 @@ function AppBootstrap({ client }: { client: VelaClient }) {
         // app.info 失败不影响主流程：设置页「常规」会显示占位数据。
       }
 
+      if (!active) return;
+      void state.loadProviders().catch((error) => {
+        if (active) state.setError(describeError(error));
+      });
       try {
-        await state.loadProviders();
         await state.loadProjects();
       } catch (error) {
-        state.setError(describeError(error));
+        if (active) state.setError(describeError(error));
       }
     })();
 
     return () => {
+      active = false;
       peerClosed.dispose();
+      inbox.dispose();
+      disconnectNotifications();
+      useWorkbench.setState({ approvalInbox: null, selectedApproval: null, directoryStatus: "loading", displayedApproval: null });
       sessionChanges.dispose();
       projectChanges.dispose();
       providerChanges.dispose();

@@ -70,11 +70,11 @@ import type { IServiceAccessor } from "#src/accessor.js";
 import { ProjectRepository } from "#src/project-repository.js";
 import { SessionRepository } from "#src/session-repository.js";
 import { SessionRuntime } from "#src/session-runtime.js";
-import { ProviderRepository, SecretBox } from "#src/provider-repository.js";
+import { ProviderRepository } from "#src/provider-repository.js";
 import { FileSystemService } from "#src/filesystem-service.js";
 import { GitService } from "#src/git-service.js";
 import { TerminalService } from "#src/terminal-service.js";
-import { loadOrCreateSecret, resolveAppPaths } from "#src/app-paths.js";
+import { ensureUserDataDir, resolveAppPaths } from "#src/app-paths.js";
 import { createServiceLogger } from "#src/service-logger.js";
 import { McpAdapter } from "#src/mcp-adapter.js";
 import { loadMcpConfig } from "#src/mcp-config.js";
@@ -135,19 +135,17 @@ export async function createHost(
   options: HostOptions,
 ): Promise<VelaHost> {
   const paths = resolveAppPaths(options.userDataDir);
-  const secret = loadOrCreateSecret(paths);
+  ensureUserDataDir(paths);
   const database = await openDatabase(paths.databaseFile);
 
   const projectsRepo = new ProjectRepository(database.db, database.sqlite);
   const sessionsRepo = new SessionRepository(database.db, database.sqlite);
-  const providersRepo = new ProviderRepository(
-    database.sqlite,
-    new SecretBox(secret),
-  );
+  const providersRepo = ProviderRepository.open(database.sqlite, paths);
   providersRepo.seedDefaults(providerPresets);
 
   // 上次进程可能被强杀，数据库里残留 running/prewarming：
   // 不在这里收口，UI 会显示一个永远不会结束的会话。
+  await sessionsRepo.fileCheckpoints.recoverInterruptedWrites();
   sessionsRepo.resetInterruptedStatuses();
 
   const hostLogger = createServiceLogger("vela-host");
@@ -293,6 +291,7 @@ export async function createHost(
     // 代次校验在 runner 内部：过期请求返回原快照，不会停掉恢复后的新执行。
     stopSubagent: createSubagentStopWiring(subagentService).stopSubagent,
   });
+  await runtime.recoverInterruptedRewinds();
   // 启动恢复（回填子代理投影）在 SessionRuntime 构造器内完成：投影构造后
   // 立即 hydrate（Host 构造期没有订阅者，静默回填），此处不重复调用。
   subagentService.bindRuntime(runtime);
@@ -307,6 +306,7 @@ export async function createHost(
 
   const collection = new ServiceCollection()
     .register(ISkillsService, skills.service, {
+      buildPromptContext: { params: schemas.skillsPrompt },
       list: { params: schemas.skillsList, result: skillsListResultSchema },
       setEnabled: { params: schemas.skillsSetEnabled, result: okResult },
     })
@@ -335,14 +335,23 @@ export async function createHost(
       },
       deleteAgent: { params: agentDeleteParamsSchema, result: okResult },
     })
-    .register(IProjectService, new ProjectService(projectsRepo), {
+    .register(IProjectService, new ProjectService(projectsRepo, (projectId) =>
+      sessionsRepo.list({ projectId, includeArchived: true }).some((session) => runtime.hasActiveWork(session.id)),
+    ), {
       list: { result: z.array(projectSchema) },
       add: { params: schemas.projectAdd, result: projectSchema },
+      onDynamicProjectChanged: { params: schemas.empty },
       update: { params: schemas.projectUpdate, result: projectSchema },
       remove: { params: schemas.projectId, result: okResult },
       open: { params: schemas.projectId, result: projectSchema },
     })
     .register(ISessionService, new SessionService(sessionsRepo, runtime), {
+      onDynamicSessionChanged: { params: schemas.sessionFilter },
+      previewDeletion: { params: schemas.sessionId },
+      permanentlyDelete: { params: schemas.sessionDeletion, result: okResult },
+      fileChanges: { params: schemas.sessionTurn },
+      previewFileRewind: { params: schemas.sessionTurn },
+      rewindFiles: { params: schemas.sessionRewind },
       list: { params: schemas.sessionList, result: z.array(sessionSchema) },
       create: { params: schemas.sessionCreate, result: sessionSchema },
       patch: { params: schemas.sessionPatch, result: sessionSchema },
@@ -357,6 +366,8 @@ export async function createHost(
       },
     })
     .register(IAgentService, new AgentService(runtime), {
+      onDynamicSessionEvent: { params: schemas.sessionSubscription },
+      onDynamicApprovalInbox: { params: schemas.empty },
       send: { params: schemas.agentSend, result: okResult },
       cancel: { params: schemas.sessionId, result: okResult },
       compact: {
@@ -389,6 +400,7 @@ export async function createHost(
       },
     })
     .register(IProviderService, new ProviderService(providersRepo), {
+      onDynamicProviderChanged: { params: schemas.empty },
       list: { result: z.array(providerViewSchema) },
       connectCloudModel: { params: cloudModelSetupInputSchema, result: cloudModelSetupResultSchema },
       upsert: { params: schemas.providerUpsert, result: providerViewSchema },
@@ -408,6 +420,10 @@ export async function createHost(
       },
     )
     .register(IFileService, fileService, {
+      onDynamicFileTreeChanged: { params: schemas.gitStatus },
+      readImagePreview: { params: schemas.fileImage },
+      readMediaPreview: { params: schemas.fileMedia },
+      searchWorkspaceFiles: { params: schemas.fileSearch },
       readdir: { params: schemas.fileReaddir },
       readTextFile: { params: schemas.fileText },
       listWorkspaceFiles: { params: schemas.fileListWorkspace },
@@ -421,6 +437,8 @@ export async function createHost(
       diff: { params: schemas.gitDiff },
     })
     .register(ITerminalService, new TerminalServiceImpl(terminal), {
+      onDynamicTerminalData: { params: schemas.terminalId },
+      onDynamicTerminalExit: { params: schemas.terminalId },
       create: { params: schemas.terminalCreate },
       write: { params: schemas.terminalWrite, result: okResult },
       resize: { params: schemas.terminalResize, result: okResult },
@@ -429,6 +447,7 @@ export async function createHost(
     .register(
       IAppService,
       new AppServiceImpl(options.version, options.platform, paths.userDataDir),
+      { info: { params: schemas.empty } },
     );
 
   const initial = attachTransport(transport, terminal);

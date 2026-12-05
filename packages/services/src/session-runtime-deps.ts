@@ -102,6 +102,7 @@ export interface StartTurnOptions {
   origin?: TurnHeaderOrigin;
   systemPromptAppend?: string;
   allowToolNames?: readonly string[];
+  disallowToolNames?: readonly string[];
   /**
    * 子代理会话的对外交互归属（ZCode `ChildClientPortsContext` 的 Vela 子集）。
    *

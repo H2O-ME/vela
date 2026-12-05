@@ -334,6 +334,32 @@ test("read-only tools skip the approval prompt", async () => {
   assert.match(String(events.rows.get("call_r")?.output), /alpha/);
 });
 
+test("模型中断、拒绝、截断或缺少结束帧时不调度工具", async () => {
+  const root = workspace("rejected-tool");
+  for (const [reason, expectedError] of [
+    ["error", /模型未正常完成/],
+    ["content-filter", /content_filter/],
+    ["length", /截断/],
+    [undefined, /模型未正常完成/],
+    ["toolUse", /没有提供工具调用/],
+  ] as const) {
+    const events = createEvents();
+    const round: StreamEvent[] = reason === "toolUse" ? [] : [
+      { type: "toolCall.start", toolCallId: "proposal", toolName: "Write" },
+      { type: "toolCall.input", toolCallId: "proposal", input: { file_path: "file.txt", content: "changed" } },
+    ];
+    if (reason) round.push({ type: "finish", reason });
+    const provider = scriptedProvider([round]);
+    await assert.rejects(runTurn({
+      sessionId: "session", turnId: "turn", rootPath: root, systemPrompt: "", history: [],
+      userInput: "edit", provider, tools: new ToolRegistry(builtinTools), permissions: allowAll,
+      signal: new AbortController().signal, events,
+    }), expectedError);
+    assert.ok(!events.order.includes("scheduled:proposal"));
+    assert.throws(() => readFileSync(join(root, "file.txt")), { code: "ENOENT" });
+  }
+});
+
 test("denied tool call is reported to the model, not executed", async () => {
   const root = workspace("denied");
   const provider = scriptedProvider([

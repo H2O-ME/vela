@@ -1,4 +1,4 @@
-import { readFile, realpath } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { basename, dirname, join } from "node:path";
 import { existsSync } from "node:fs";
@@ -19,7 +19,7 @@ import { createServiceLogger } from "../service-logger.js";
 import type { ISkillsService } from "./contract.js";
 import { readSkillFrontmatter } from "./frontmatter.js";
 import { walkSkillMarkdownPaths } from "./discovery.js";
-import { resolveSkillRoots, type SkillRootDescriptor } from "./roots.js";
+import { resolveSkillPath, resolveSkillRoots, type SkillRootDescriptor } from "./roots.js";
 import { createSkillPort } from "./port.js";
 import { updateJsonObjectFile } from "./state-file.js";
 
@@ -118,8 +118,10 @@ function buildActivatedSkillsPromptBlock(skills: SkillSummary[]): string {
  */
 async function readSkillMetadata(
   skillPath: string,
+  workspaceBoundary?: string,
 ): Promise<SkillMetadata | undefined> {
-  const metaPath = join(dirname(skillPath), SKILL_META_FILE_NAME);
+  const metaPath = await resolveSkillPath(join(dirname(skillPath), SKILL_META_FILE_NAME), workspaceBoundary);
+  if (!metaPath) return undefined;
   const raw = await readFile(metaPath, "utf-8").catch(() => null);
   if (!raw) return undefined;
   let parsed: unknown;
@@ -209,9 +211,11 @@ async function isUserAgentsSkillCoveredByZcode(params: {
 async function collectSkillMarkdownPaths(
   rootPath: string,
   diagnostics: SkillDiagnostic[],
+  workspaceBoundary?: string,
 ): Promise<string[]> {
   const discovered = new Set<string>();
   for await (const skillPath of walkSkillMarkdownPaths(rootPath, {
+    workspaceBoundary,
     onError: (path, error) => {
       diagnostics.push({
         code: "skill_scan_failed",
@@ -269,7 +273,7 @@ async function discoverSkills(params: {
     // 根不存在是常态（多数项目没有 .zcode/skills），不产诊断。
     if (!existsSync(root.path)) continue;
 
-    const skillPaths = await collectSkillMarkdownPaths(root.path, diagnostics);
+    const skillPaths = await collectSkillMarkdownPaths(root.path, diagnostics, root.workspaceBoundary);
     for (const skillPath of skillPaths) {
       if (
         await isUserAgentsSkillCoveredByZcode({
@@ -282,10 +286,8 @@ async function discoverSkills(params: {
         continue;
       }
       // 去重按 realpath：软链导入与目标各扫一次时只保留先到的那条。
-      const canonicalSkillPath = await realpath(skillPath).catch(
-        () => skillPath,
-      );
-      if (seenSkillPaths.has(canonicalSkillPath)) continue;
+      const canonicalSkillPath = await resolveSkillPath(skillPath, root.workspaceBoundary);
+      if (!canonicalSkillPath || seenSkillPaths.has(canonicalSkillPath)) continue;
       seenSkillPaths.add(canonicalSkillPath);
 
       // 扫描与读取之间文件可能已被删除（外部编辑器 / 安装器并发操作）。
@@ -295,7 +297,7 @@ async function discoverSkills(params: {
 
       let markdown: string;
       try {
-        markdown = await readFile(skillPath, "utf-8");
+        markdown = await readFile(canonicalSkillPath, "utf-8");
       } catch (error) {
         diagnostics.push({
           code: "skill_read_failed",
@@ -344,7 +346,7 @@ async function discoverSkills(params: {
       }
 
       const body = parsed.body.trim();
-      const metadata = await readSkillMetadata(skillPath);
+      const metadata = await readSkillMetadata(skillPath, root.workspaceBoundary);
       skills.push({
         id: buildSkillId({
           scope: root.scope,

@@ -1,4 +1,5 @@
 import type { PermissionBroker } from "./permission.js";
+import { createId } from "@vela/shared";
 import type { ToolContext, ToolRegistry } from "./tool.js";
 import type { ToolCallPart } from "./provider.js";
 import type { ReadFileStateMap } from "./read-state.js";
@@ -100,6 +101,7 @@ export interface ToolDispatchRequest {
   readFileState?: ReadFileStateMap;
   /** 文件写入 checkpoint 上报；缺省时工具不记录（单元测试 / 无撤销场景）。 */
   recordFileChange?: ToolContext["recordFileChange"];
+  prepareFileChange?: ToolContext["prepareFileChange"];
   /** 会话任务清单读写；缺省时 Todo 工具返回空清单。 */
   readTodos?: ToolContext["readTodos"];
   writeTodos?: ToolContext["writeTodos"];
@@ -140,8 +142,7 @@ export async function dispatchToolCall(
     };
   }
 
-  let readPromptNumber = 0;
-  const context: ToolContext = {
+  let context: ToolContext = {
     rootPath: request.rootPath,
     sessionId: request.sessionId,
     toolCallId: call.toolCallId,
@@ -150,7 +151,7 @@ export async function dispatchToolCall(
     requestExternalRead: async (scope) => {
       request.signal.throwIfAborted();
       const decision = await request.permissions.request({
-        requestId: [request.turnId, call.toolCallId, "read", ++readPromptNumber].join(":"),
+        requestId: createId("per"),
         sessionId: request.sessionId,
         turnId: request.turnId,
         toolCallId: call.toolCallId,
@@ -168,6 +169,7 @@ export async function dispatchToolCall(
       // 工具进度暂不入行；保留接口以便后续接 toolCall.progress。
     },
     readFileState: request.readFileState ?? new Map(),
+    ...(request.prepareFileChange ? { prepareFileChange: request.prepareFileChange } : {}),
     ...(request.recordFileChange
       ? { recordFileChange: request.recordFileChange }
       : {}),
@@ -185,9 +187,19 @@ export async function dispatchToolCall(
   // 对齐 ZCode：`permission/service.ts` 的 `needsApproval` 先取工具元数据，
   // 缺省才回退到 `!isReadOnlyTool`；单一解析后再交给执行侧。
   if (tool.needsApproval) {
+    if (tool.prepareFileApproval) {
+      try {
+        const approvedFile = await tool.prepareFileApproval(args, context);
+        context = { ...context, approvedFile };
+      } catch (error) {
+        request.signal.throwIfAborted();
+        return { ok: false, error: { code: "execution_failed", detail: describeError(error), disposition: "error" } };
+      }
+    }
+    request.signal.throwIfAborted();
     const decision = await request.permissions.request(
       {
-        requestId: [request.turnId, call.toolCallId].join(":"),
+        requestId: createId("per"),
         sessionId: request.sessionId,
         // turnId 供子代理 broker 填 origin.childTurnId（ZCode `request.turnId`）。
         turnId: request.turnId,
@@ -195,7 +207,7 @@ export async function dispatchToolCall(
         toolName: call.toolName,
         sideEffect: tool.sideEffect,
         needsApproval: tool.needsApproval,
-        input: args,
+        input: context.approvedFile?.detail ?? args,
         reason: tool.description,
       },
       request.signal,
@@ -234,10 +246,13 @@ export async function dispatchToolCall(
     // `isError` 结果；若等它返回，用户点了停止却看到红色失败，而且工具 hang 住
     // （WebFetch 无 signal、MCP 忽略 signal）时整轮永远收不了口。
     // 迟到的真实结果由下面的 noop catch 吞掉，不产生未处理拒绝。
-    const result = await invokeOrAbort(
-      tool.invoke(args, context),
-      request.signal,
-    );
+    const invocation = tool.invoke(args, context);
+    // A file mutation already in progress must finish recording its checkpoint
+    // before the turn finalizes. Other tools may be waiting on unbounded external IO.
+    const result = tool.prepareFileApproval
+      ? await invocation
+      : await invokeOrAbort(invocation, request.signal);
+    request.signal.throwIfAborted();
     // ZCode `serializeOutput`：空输出也给占位文案，避免模型把"静默成功"
     // 误读成工具没有返回任何东西。
     const text =

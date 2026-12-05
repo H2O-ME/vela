@@ -177,6 +177,12 @@ export function SettingsSearch({
         label: t("settings.about.dataDir"),
         keywords: "data dir directory 数据目录 存储位置",
       },
+      ...(window.vela?.platform === "win32" ? [{
+        id: "general-approval-alerts",
+        section: "general" as const,
+        label: t("approval.notifications.title"),
+        keywords: "审批 通知 Windows notification",
+      }] : []),
     ];
     return items.map((item) => ({
       ...item,

@@ -4,6 +4,7 @@ import {
   dialog,
   ipcMain,
   nativeTheme,
+  Notification,
   screen,
   shell,
 } from "electron";
@@ -23,6 +24,7 @@ import {
   writePersistedWindowState,
 } from "./window-state.js";
 import { attachWindowsWindowRepaint } from "./windows-repaint.js";
+import { registerApprovalNotifications } from "./approval-notifications.js";
 
 /**
  * Electron 主进程。
@@ -41,12 +43,14 @@ let mainWindow: BrowserWindow | null = null;
 /** 当前窗口的 Host 句柄；renderer reload / macOS 重开窗口时用它重新 attach。 */
 let hostHandle: HostProcessHandle | null = null;
 let windowAwaitingHostPort: BrowserWindow | null = null;
+let hostExitCode: number | null = null;
 
 function deliverHostPort(): void {
-  if (!hostHandle || !windowAwaitingHostPort) return;
+  if (!windowAwaitingHostPort || (!hostHandle && hostExitCode === null)) return;
   const target = windowAwaitingHostPort;
   windowAwaitingHostPort = null;
-  hostHandle.attachToWindow(target);
+  if (hostHandle) hostHandle.attachToWindow(target);
+  else if (!target.isDestroyed()) target.webContents.send(PlatformChannels.HostExited, { code: hostExitCode });
 }
 let startingHost: Promise<HostProcessHandle> | null = null;
 const devUrl = !app.isPackaged ? process.env.ELECTRON_RENDERER_URL : undefined;
@@ -179,7 +183,13 @@ if (!app.requestSingleInstanceLock()) {
   });
 
   app.whenReady().then(async () => {
+    if (process.platform === "win32") {
+      // Keep installed and developer shortcuts separate, and retain the activator across restarts.
+      app.setAppUserModelId(app.isPackaged ? "dev.vela.agent" : "dev.vela.agent.development");
+      app.setToastActivatorCLSID(app.isPackaged ? "{44BB3CC6-8ACB-4F96-A539-A729A5BEE16C}" : "{D7A84549-80E1-47BF-BDDC-5379D831270A}");
+    }
     registerPlatformHandlers();
+    const onApproval = registerApprovalNotifications({ app, ipcMain, Notification }, () => mainWindow, trustedSender, isTrustedPage);
     // 窗口状态在创建前读取：恢复必须发生在 new BrowserWindow 之前。
     const persistedWindowState = await readPersistedWindowState(
       app.getPath("userData"),
@@ -198,8 +208,10 @@ if (!app.requestSingleInstanceLock()) {
         userDataDir: app.getPath("userData"),
         version: app.getVersion(),
         isTrustedPage,
+        onApproval,
         onExit: (code) => {
           hostHandle = null;
+          hostExitCode = code;
           if (mainWindow && !mainWindow.isDestroyed()) {
             mainWindow.webContents.send(PlatformChannels.HostExited, { code });
           }
@@ -212,7 +224,7 @@ if (!app.requestSingleInstanceLock()) {
       startingHost = null;
       // 启动失败必须让用户看到明确原因，而不是停在一个"连接中"的窗口。
       dialog.showErrorBox(
-        "Vela host failed to start",
+        "Vela 后台服务启动失败",
         error instanceof Error ? error.message : String(error),
       );
       app.quit();
@@ -313,11 +325,12 @@ function registerPlatformHandlers(): void {
       // 路径不存在时仍按规范化后的原路径交给系统，让系统返回具体错误。
     }
     if (
-      (await isExecutableFilePath(normalized)) &&
+      isExecutableFilePath(target, normalized) &&
       !(await confirmExecutableOpen(normalized))
     )
       return;
-    await shell.openPath(normalized);
+    const openError = await shell.openPath(normalized);
+    if (openError) throw new Error(openError);
   });
 
   ipcMain.handle(PlatformChannels.WindowGetState, (event) => ({

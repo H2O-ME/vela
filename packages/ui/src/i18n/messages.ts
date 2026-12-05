@@ -11,6 +11,8 @@
 import { conversationMessages } from "./messagesConversation.js";
 import { subagentsMessages } from "./messagesSubagents.js";
 import { commandCenterMessages } from "./messagesCommandCenter.js";
+import { errorMessages } from "./messagesErrors.js";
+import { approvalMessages } from "./messagesApproval.js";
 
 const coreMessages = {
   // ---- common ----
@@ -212,16 +214,6 @@ const coreMessages = {
   "vela.session.loadFailedHint":
     "任务内容没有成功同步。可以重试加载；如果仍然失败，请重启 Vela。",
   "vela.session.retry": "重试",
-  "vela.error.sessionBusy": "当前任务正在执行，请等本轮结束后再发送。",
-  "vela.error.sessionNotFound": "任务不存在或已被删除。",
-  "vela.error.modelNotConfigured":
-    "当前任务还没有配置模型，请先在设置中选择模型。",
-  "vela.error.subscribeTimeout": "会话加载超时，请重试。",
-  "vela.error.projectNotFound": "项目不存在或已被移除。",
-  "vela.error.providerNotFound": "当前供应商已停用或移除。请在输入框的模型菜单中切换模型，或在设置中启用供应商。",
-  "vela.error.modelUnavailable": "当前模型已停用或移除。请在输入框的模型菜单中选择可用模型，再发送消息。",
-  "vela.error.providerPersistFailed": "供应商配置保存失败，请重试。",
-  "vela.error.permissionNotFound": "这条授权请求已失效，请等待任务继续。",
 
   // ---- file manager / file tree / preview ----
   "fileManager.title": "文件",
@@ -275,6 +267,11 @@ const coreMessages = {
   "chat.permission.allowForSession": "允许本会话",
   "chat.permission.allowForSession.description": "本会话内不再询问",
   "chat.permission.approve": "允许",
+  "chat.permission.createFile": "新建文件",
+  "chat.permission.replaceMatches": "替换 {count} 处",
+  "chat.permission.overwriteFile": "覆盖已有文件",
+  "chat.permission.previousDiffPage": "上一页差异",
+  "chat.permission.nextDiffPage": "下一页差异",
   "chat.permission.keyboardHint": "使用上下键选择，回车确认",
 
   // ---- settings ----
@@ -577,9 +574,11 @@ const coreMessages = {
 // 合并后仍保持单一 messages 表，调用点与 MessageId 推断不变。
 export const messages = {
   ...coreMessages,
+  ...errorMessages,
   ...conversationMessages,
   ...subagentsMessages,
   ...commandCenterMessages,
+  ...approvalMessages,
 } as const;
 
 export type MessageId = keyof typeof messages;

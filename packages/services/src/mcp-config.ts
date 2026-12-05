@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { dirname } from "node:path";
 import { z } from "zod";
@@ -35,8 +35,6 @@ export interface LoadedMcpConfig {
 }
 
 export function loadMcpConfig(filePath: string): LoadedMcpConfig {
-  if (!existsSync(filePath)) return { servers: {} };
-
   try {
     const raw: unknown = JSON.parse(readFileSync(filePath, "utf8"));
     const parsed = mcpConfigFileSchema.safeParse(raw);
@@ -45,7 +43,11 @@ export function loadMcpConfig(filePath: string): LoadedMcpConfig {
     }
     return { servers: parsed.data.mcpServers };
   } catch (error) {
-    return { servers: {}, error: error instanceof Error ? error.message : String(error) };
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return { servers: {} };
+    // JSON.parse can include fragments of headers or environment values in its message.
+    return { servers: {}, error: error instanceof SyntaxError
+      ? "JSON 格式不正确。请修正应用数据目录中的 mcp.json，再刷新列表。"
+      : "无法读取应用数据目录中的 mcp.json。请检查文件访问权限，再刷新列表。" };
   }
 }
 

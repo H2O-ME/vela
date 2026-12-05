@@ -1,4 +1,6 @@
 import type {
+  ApprovalInboxSnapshot,
+  PendingApprovalRef,
   ChatAttachmentRef,
   ConversationRow,
   InputRouting,
@@ -52,6 +54,10 @@ export interface WorkbenchState {
   // 数据
   projects: Project[];
   sessions: Session[];
+  directoryStatus: "loading" | "ready" | "error";
+  approvalInbox: ApprovalInboxSnapshot | null;
+  selectedApproval: (PendingApprovalRef & { activationId?: string }) | null;
+  displayedApproval: WorkbenchState["selectedApproval"];
   providers: ProviderView[];
   providersLoaded: boolean;
   activeProjectId: string | null;
@@ -161,6 +167,7 @@ export interface WorkbenchActions {
   /** 创建并选中会话；草稿页首发时由 sendMessage 调用，返回新会话 id（失败为 null）。 */
   createSession(): Promise<string | null>;
   selectSession(sessionId: string): Promise<void>;
+  selectApproval(sessionId: string, interactionId: string, activationId?: string): Promise<"selected" | "expired" | "retry" | "superseded">;
   /** 重新订阅当前会话并重新拉快照（会话加载失败面板的「重试」）。 */
   retrySessionSubscription(): Promise<void>;
   removeSession(sessionId: string): Promise<void>;

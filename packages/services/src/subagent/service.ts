@@ -117,6 +117,7 @@ interface TaskRecord {
    * 候选集（磁盘扫描），而子代理跑起来之后改文件不应改变本轮工具面。
    */
   toolAllowlist: readonly string[] | null;
+  disallowedTools?: readonly string[];
   parentSessionId: string;
   parentToolCallId: string;
   agentOutputDir: string;
@@ -183,7 +184,11 @@ export class SubagentService implements SubagentPort {
       ? [...(await this.deps.listProfiles(projectRoot))]
       : undefined;
     if (this.closed) throw new Error("subagent.service-closed");
+    options?.signal?.throwIfAborted();
     const profile = resolveAgentProfile(request.agentType, candidates);
+    if (profile.disallowedTools?.some(name => name !== "*" && !/^[\w-]+$/u.test(name))) {
+      throw new Error(`子智能体「${profile.name}」的禁用工具规则无法执行。请把 disallowedTools 改为完整工具名，或用 * 禁用全部工具。`);
+    }
 
     // ZCode createSubagentLifecycle：agentId = agent_<uuid>，
     // executionId = crypto.randomUUID()，输出目录按 父会话/agentId 分两层。
@@ -229,6 +234,7 @@ export class SubagentService implements SubagentPort {
       parentToolCallId: request.parentToolCallId,
       profileName: profile.name,
       toolAllowlist: profileToolAllowlist(profile),
+      disallowedTools: profile.disallowedTools,
       agentOutputDir,
       metadataFile,
       waiters: new Set(),
@@ -309,6 +315,7 @@ export class SubagentService implements SubagentPort {
       {
         systemPromptAppend: systemPrompt,
         ...(allow ? { allowToolNames: allow } : {}),
+        disallowToolNames: record.disallowedTools,
         // 审批代理到父会话时需要的归属信息（ZCode `deriveChildClientPorts`
         // 的 context）：parentSessionId 由 runtime 从会话行读，这里只给
         // "是谁派的、派的哪次调用"。

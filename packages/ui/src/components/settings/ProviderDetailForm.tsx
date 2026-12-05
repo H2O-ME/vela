@@ -9,6 +9,7 @@ import type {
 import { checkEndpointUrl } from "@vela/shared";
 import { useVelaStore } from "../../store/StoreProvider.js";
 import { t } from "../../i18n/messages.js";
+import { describeError } from "../../lib/errors.js";
 import { Button } from "../ui/button.js";
 import {
   Field,
@@ -133,9 +134,7 @@ export function ProviderDetailForm({
       setSaved(true);
       onSaved(result);
     } catch (saveError) {
-      setError(
-        saveError instanceof Error ? saveError.message : String(saveError),
-      );
+      setError(describeError(saveError));
     } finally {
       setSaving(false);
     }
@@ -310,7 +309,9 @@ export function ProviderDetailForm({
           </Button>
         </div>
         <p className="mt-1 flex items-center gap-1.5 text-ui-xs text-[var(--color-foreground-subtlest)]">
-          {provider?.hasApiKey ? (
+          {provider?.apiKeyUnavailable ? (
+            <span className="text-[var(--color-warning)]">{t("vela.error.credentialUnavailable")} 保存新密钥将替换此供应商的旧凭据。</span>
+          ) : provider?.hasApiKey ? (
             <>
               <Check className="size-3 text-[var(--color-success)]" strokeWidth={2.5} />
               <span className="text-[var(--color-success)]">{t("vela.settings.configured")}</span>

@@ -1,5 +1,4 @@
 import { create } from "zustand";
-import type { ConversationRow } from "@vela/shared";
 import { emptySessionUsage } from "@vela/shared";
 import type { ServiceAccess } from "@vela/client";
 import type { WorkbenchActions, WorkbenchState } from "./workbenchTypes.js";
@@ -25,6 +24,7 @@ import {
 } from "./listChanges.js";
 import { queueActions } from "./queueActions.js";
 import { sendMessageAction } from "./sendActions.js";
+import { beginNavigation, selectSessionAction } from "./sessionNavigation.js";
 import { subagentActions } from "./subagentActions.js";
 import {
   applySessionChangeAction,
@@ -33,7 +33,6 @@ import {
   retrySessionSubscriptionAction,
 } from "./sessionActions.js";
 import {
-  acquireSession,
   attachSessionDataLayer,
   disposeSessionDataLayer,
   forgetSession,
@@ -58,15 +57,11 @@ export type {
   WorkbenchState,
 } from "./workbenchTypes.js";
 
-const EMPTY_ROWS: ConversationRow[] = [];
-
-/** 快速连点任务的代际：open 是异步的，慢请求回来时可能已选了别的；对齐 ZCode `useProjectTaskNavigation` 的 sequence。 */
-let selectionGeneration = 0;
-
 /**
  * 服务访问器：由 StoreProvider 注入一次（ZCode 经 props 注入依赖同理）。
  * 不用模块级单例：测试无法注入替身，HMR 下的旧实例也无法判定。
  */
+let directoryGeneration = 0;
 let serviceAccess: ServiceAccess | null = null;
 
 export function setServiceAccess(access: ServiceAccess | null): void {
@@ -85,12 +80,16 @@ export const useWorkbench = create<WorkbenchState & WorkbenchActions>(
 
     projects: [],
     sessions: [],
+    directoryStatus: "loading",
+    displayedApproval: null,
+    approvalInbox: null,
+    selectedApproval: null,
     providers: [],
     providersLoaded: false,
     activeProjectId: null,
     activeSessionId: null,
 
-    rows: EMPTY_ROWS,
+    rows: [],
     totalCount: 0,
     firstRowId: null,
     logEpoch: "",
@@ -121,9 +120,12 @@ export const useWorkbench = create<WorkbenchState & WorkbenchActions>(
     peerDisconnected() {
       // Host 只接受一次 attach（已知限制），断线后无法自动重连：亮断线徽标、
       // 活跃会话换断线面板，并全部退订防止迟到帧写进死连接。
+      ++directoryGeneration;
+      beginNavigation();
       disposeSessionDataLayer();
       set((state) => ({
         connected: false,
+        approvalInbox: null, selectedApproval: null, directoryStatus: "loading", displayedApproval: null,
         sessionLoading: false,
         sessionLoadError: state.activeSessionId
           ? t("vela.hostDisconnected")
@@ -138,14 +140,20 @@ export const useWorkbench = create<WorkbenchState & WorkbenchActions>(
 
     async loadProjects() {
       const services = requireServices();
-      const projects = await services.projectService.list();
-      set({ projects });
-      // 一次性拉全部会话：侧栏需要跨项目任务。
-      await get().loadSessions();
-      // 首次进入自动选中最近使用的项目，避免用户面对一个空工作台。
-      if (!get().activeProjectId && projects.length > 0) {
+      const generation = ++directoryGeneration;
+      set({ directoryStatus: "loading" });
+      try {
+        const projects = await services.projectService.list();
+        if (generation !== directoryGeneration) return;
+        set({ projects });
+        await get().loadSessions();
+        if (generation !== directoryGeneration) return;
         const first = projects[0];
-        if (first) await get().selectProject(first.id);
+        if (!get().activeProjectId && first) await get().selectProject(first.id);
+        if (generation === directoryGeneration && get().connected) set({ directoryStatus: "ready" });
+      } catch (error) {
+        if (generation === directoryGeneration && get().connected) set({ directoryStatus: "error", errorMessage: describeError(error) });
+        throw error;
       }
     },
 
@@ -250,15 +258,16 @@ export const useWorkbench = create<WorkbenchState & WorkbenchActions>(
       const services = requireServices();
       // 任何一次新的导航意图都要作废在途的 selectSession：
       // 否则切项目后，之前跨项目点任务的慢 open 回来会把选择又改回去。
-      const request = ++selectionGeneration;
+      const navigation = beginNavigation();
       await services.projectService.open({ projectId });
-      if (request !== selectionGeneration) return;
+      if (navigation.aborted) return;
       // 切项目只是换选择，不销毁旧会话：交给 keep-warm，30s 内切回来仍是热的。
       const previous = get().activeSessionId;
       if (previous) releaseSession(previous);
       set({
         activeProjectId: projectId,
         activeSessionId: null,
+        selectedApproval: null,
         sessionLoading: false,
         sessionLoadError: null,
         ...emptySessionProjection(),
@@ -335,7 +344,7 @@ export const useWorkbench = create<WorkbenchState & WorkbenchActions>(
       const targetProjectId = projectId ?? get().activeProjectId;
       if (!targetProjectId) return;
       // 新建任务也是导航：作废在途的任务切换，避免慢请求把草稿页顶掉。
-      const request = ++selectionGeneration;
+      const navigation = beginNavigation();
 
       // 对齐 ZCode deferred draft task：新建任务只切到草稿态，首次发送才落会话行。
       // 立即建行会留下 0 行任务——既不是草稿页也没有时间线，侧栏还会多出空任务。
@@ -358,7 +367,7 @@ export const useWorkbench = create<WorkbenchState & WorkbenchActions>(
           set({ errorMessage: describeError(error) });
           return;
         }
-        if (request !== selectionGeneration) return;
+        if (navigation.aborted) return;
       }
 
       // 进草稿同样只是离开当前会话；keep-warm 让用户在 30s 内回来仍是从前的位置。
@@ -367,6 +376,7 @@ export const useWorkbench = create<WorkbenchState & WorkbenchActions>(
       set({
         activeProjectId: targetProjectId,
         activeSessionId: null,
+        selectedApproval: null,
         sessionLoading: false,
         sessionLoadError: null,
         draftModel: model ?? null,
@@ -443,56 +453,12 @@ export const useWorkbench = create<WorkbenchState & WorkbenchActions>(
     },
 
     async selectSession(sessionId) {
-      const services = requireServices();
-      // 对齐 ZCode `useProjectTaskNavigation` 的 sequence：慢的 open 返回时，
-      // 用户可能已点了另一条任务，旧请求不能再改 activeProjectId 或建订阅。
-      const request = ++selectionGeneration;
-
-      // 时间线 / 搜索结果可以跨项目选中任务：先把 activeProjectId 跟过去，
-      // 否则 composer 顶部的项目、终端与文件面板仍停留在上一个项目。
-      const target = get().sessions.find((session) => session.id === sessionId);
-      if (target && target.projectId !== get().activeProjectId) {
-        try {
-          await services.projectService.open({ projectId: target.projectId });
-        } catch (error) {
-          set({ errorMessage: describeError(error) });
-        }
-        if (request !== selectionGeneration) return;
-        set({ activeProjectId: target.projectId });
-      }
-
-      // 旧会话只释放引用：ZCode 的 SessionDataLayer 会保留订阅 30s（keep-warm），
-      // 这期间的帧继续更新它自己的投影，切回来直接命中，不再闪 loading。
-      const previous = get().activeSessionId;
-      if (previous && previous !== sessionId) releaseSession(previous);
-
-      // acquire 会返回已有投影（冷会话是空投影 + connecting）；一份 set 同时切换
-      // activeSessionId 与投影，避免"新会话 id + 旧会话行"的中间帧。
-      const entry = acquireSession(services, sessionId);
-      set({
-        activeSessionId: sessionId,
-        ...(entry.hasSnapshot ? entry.projection : emptySessionProjection()),
-        sessionLoading: entry.status === "connecting" && !entry.hasSnapshot,
-        sessionLoadError: entry.error ? describeError(entry.error) : null,
-      });
-
-      // 打开即已读（ZCode 侧栏 onSelect 把 unreadAt 交给宿主清除）。
-      // 先乐观清掉行上的蓝点，再异步落库；失败不回滚——蓝点消失比一次
-      // 未读标记写失败更不打扰，Host 的 session change 事件会以后到值为准。
-      if (target?.unreadAt != null) {
-        set((state) => ({
-          sessions: state.sessions.map((session) =>
-            session.id === sessionId ? { ...session, unreadAt: null } : session,
-          ),
-        }));
-        void services.sessionService
-          .patch({ sessionId, unread: false })
-          .catch(() => undefined);
-      }
+      await selectSessionAction(requireServices, get, set, sessionId);
     },
-
     retrySessionSubscription: () =>
       retrySessionSubscriptionAction(get, requireServices),
+    selectApproval: (sessionId, interactionId, activationId) =>
+      selectSessionAction(requireServices, get, set, sessionId, { sessionId, interactionId, activationId }),
 
     removeSession: (sessionId) =>
       removeSessionAction(set, get, requireServices, sessionId),
@@ -585,6 +551,8 @@ export const useWorkbench = create<WorkbenchState & WorkbenchActions>(
     disposeSubscription() {
       // 窗口卸载：与 ZCode `SessionDataLayer.dispose` 一致，全部退订；
       // 普通切会话走 releaseSession 的 keep-warm，不经过这里。
+      ++directoryGeneration;
+      beginNavigation();
       disposeSessionDataLayer();
     },
   }),

@@ -28,3 +28,4 @@ export * from "./permission-rules.js";
 // 不允许把凭据写进 URL。刻意不拒绝环回与私网（Ollama / 本地 MCP 是一等场景），
 // 与 WebFetch 的 SSRF 策略不同——理由见文件头。
 export * from "./endpoint-url.js";
+export * from "./text-diff.js";

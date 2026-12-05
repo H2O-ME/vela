@@ -46,6 +46,8 @@ export class McpServiceImpl implements IMcpService {
     servers: Record<string, McpServerConfig>;
   }): Promise<McpSnapshot> {
     const saved = this.pendingConfig.then(async () => {
+      const current = loadMcpConfig(this.configPath);
+      if (current.error) throw new Error("MCP 配置无法读取，原文件已保留。" + current.error);
       saveMcpConfig(this.configPath, input.servers);
       await this.adapter.connectConfiguredServers(input.servers);
       return this.snapshot(input.servers, null);

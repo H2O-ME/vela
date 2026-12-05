@@ -238,7 +238,9 @@ function ProviderNavGroup({
               title={
                 !provider.enabled
                   ? t("settings.modelProvider.enabled")
-                  : provider.hasApiKey
+                  : provider.apiKeyUnavailable
+                    ? t("vela.error.credentialUnavailable")
+                    : provider.hasApiKey
                     ? t("vela.settings.configured")
                     : t("vela.settings.needsKey")
               }

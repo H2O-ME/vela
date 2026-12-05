@@ -7,6 +7,8 @@
  * 文件系统、Git、终端等能力一律经 RPC 走 Host——它们需要权限裁决，
  * 而 contextBridge 暴露的方法无法被权限系统拦截。
  */
+import type { ApprovalActivation } from "@vela/shared";
+
 export interface VelaWindowControls {
   minimize(): void;
   toggleMaximize(): void;
@@ -27,6 +29,12 @@ export interface VelaBridge {
   openPath(absolutePath: string): Promise<void>;
   /** 自绘窗控（Windows/Linux）。只作用于当前窗口。 */
   windowControls?: VelaWindowControls;
+  approvalNotifications?: {
+    getEnabled(): Promise<boolean>;
+    setEnabled(enabled: boolean): Promise<void>;
+    onActivated(handler: (target: ApprovalActivation) => void): () => void;
+    handled(target: ApprovalActivation): void;
+  };
 }
 
 /** Host 进程生命周期事件。 */

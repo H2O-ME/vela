@@ -84,14 +84,22 @@ export const conversationMessages = {
   "chat.changeSummary.diffUnavailable": "暂时无法预览这份 Diff。",
   "chat.changeSummary.rewind": "撤销",
   "chat.changeSummary.rewindLocked":
-    "会话正在运行或有待处理的请求，完成后可撤销",
+    "会话或子任务仍在运行，或有待处理的请求。完成后可撤销。",
   "chat.changeSummary.reverted": "已撤销",
+  "chat.changeSummary.interrupted": "撤销中断",
+  "chat.changeSummary.resume": "继续撤销",
+  "chat.changeSummary.fileState.restored": "已还原",
+  "chat.changeSummary.fileState.pending": "待还原",
+  "chat.changeSummary.fileState.needsReview": "需要核对",
+  "chat.changeSummary.rewindDialog.resumeDescription":
+    "继续前会重新核对文件，只还原仍然安全的项目。已还原的文件会跳过，你后来的修改会保留。",
+  "chat.changeSummary.rewindDialog.restoredTitle": "已还原 {count}",
   // 原生文件动作（ZCode appHeader.openInFileManager / chat.changeSummary.openInEditor）。
   "appHeader.openInFileManager": "在文件管理器中打开",
   "chat.changeSummary.openInEditor": "在编辑器中打开",
   "chat.changeSummary.rewindDialog.title": "撤销文件改动",
   "chat.changeSummary.rewindDialog.description":
-    "撤销前会重新检查当前文件内容；如果文件已被其他进程改过，本次不会写入任何文件。",
+    "Vela 会核对当前文件内容并还原本轮改动。发现其他修改时会停止撤销。",
   "chat.changeSummary.rewindDialog.loading": "正在检查可撤销文件…",
   "chat.changeSummary.rewindDialog.safeTitle": "可安全撤销 {count}",
   "chat.changeSummary.rewindDialog.unsafeTitle": "不能安全撤销 {count}",
@@ -100,8 +108,11 @@ export const conversationMessages = {
   "chat.changeSummary.rewindDialog.noPreview": "暂时没有预检结果。",
   "chat.changeSummary.rewindDialog.confirm": "撤销文件",
   "chat.changeSummary.rewindDialog.cannotApply":
-    "存在不能安全撤销的文件，未写入任何文件。",
+    "文件状态已变化，请重新检查后再撤销。",
+  "chat.changeSummary.rewindDialog.uncertain": "部分文件的最终内容待核对，请检查下方标记的文件。",
   "chat.changeSummary.rewindDialog.error": "文件撤销请求失败，请稍后再试。",
+  "chat.changeSummary.rewindDialog.reason.uncertainWrite": "写入中断，无法确认最终内容。请手动核对这个文件。",
+  "chat.changeSummary.uncertain": "写入结果待核对",
   "chat.changeSummary.rewindDialog.reason.externalModified":
     "当前文件已被外部修改",
   "chat.changeSummary.rewindDialog.reason.fileMissing":

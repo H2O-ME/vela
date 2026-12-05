@@ -1,4 +1,4 @@
-import { isAbsolute, normalize, resolve, sep } from "node:path";
+import { isAbsolute, normalize, relative, resolve, sep } from "node:path";
 import { stat } from "node:fs/promises";
 import { buildBaseEnv, ProcessSpawnError, runProcess, type RunProcessResult } from "./process.js";
 
@@ -29,30 +29,32 @@ const GIT_TIMEOUT_MS = 15_000;
 
 export class GitService {
   async status(rootPath: string): Promise<GitStatusResult> {
-    const inside = await this.run(rootPath, ["rev-parse", "--is-inside-work-tree"]);
+    const inside = await this.run(rootPath, ["rev-parse", "--is-inside-work-tree", "--show-prefix"]);
     if (inside.exitCode !== 0 && !inside.stderr.includes("not a git repository")) {
       throw gitError(inside);
     }
-    if (inside.stdout.trim() !== "true") {
+    const firstLine = inside.stdout.indexOf("\n");
+    if (inside.stdout.slice(0, firstLine).trim() !== "true") {
       return { isRepository: false, branch: null, files: [] };
     }
+    const prefix = inside.stdout.slice(firstLine + 1).replace(/\r?\n$/u, "");
 
     const branchResult = await this.run(rootPath, ["symbolic-ref", "--quiet", "--short", "HEAD"]);
     const branch = branchResult.exitCode === 0 ? branchResult.stdout.trim() : null;
 
     // -z 用 NUL 分隔，路径含空格/引号时也不会被错误切分。
-    const statusResult = await this.run(rootPath, ["status", "--porcelain=v1", "-z", "--untracked-files=all"]);
+    const statusResult = await this.run(rootPath, ["status", "--porcelain=v1", "-z", "--untracked-files=all", "--", "."]);
     if (statusResult.exitCode !== 0 || statusResult.outputTruncated) throw gitError(statusResult);
     return {
       isRepository: true,
       branch: branch === "HEAD" ? null : branch,
-      files: parsePorcelainZ(statusResult.stdout),
+      files: parsePorcelainZ(statusResult.stdout, prefix),
     };
   }
 
   async diff(rootPath: string, path?: string): Promise<{ patch: string }> {
-    const args = ["diff", "--no-color", "--no-ext-diff"];
-    if (path) args.push("--", path);
+    const pathspec = path ? relative(rootPath, assertInsideRoot(rootPath, path)).split(sep).join("/") || "." : ".";
+    const args = ["--literal-pathspecs", "diff", "--relative", "--no-color", "--no-ext-diff", "--no-textconv", "--", pathspec];
 
     const result = await this.run(rootPath, args);
     if (result.exitCode !== 0 || result.outputTruncated) {
@@ -61,18 +63,12 @@ export class GitService {
 
     // 未跟踪文件不出现在 git diff 里，但用户通常期望看到它们；
     // 因此额外拼接一份 "no index" diff，让 Review 面板不出现"改了却看不到"的困惑。
-    if (!path) {
-      const untracked = await this.untrackedDiff(rootPath);
-      if (untracked.length > 0) {
-        return { patch: result.stdout + "\n" + untracked };
-      }
-    }
-
-    return { patch: result.stdout };
+    const untracked = await this.untrackedDiff(rootPath, pathspec);
+    return { patch: [result.stdout, untracked].filter(Boolean).join("\n") };
   }
 
-  private async untrackedDiff(rootPath: string): Promise<string> {
-    const listed = await this.run(rootPath, ["ls-files", "--others", "--exclude-standard", "-z"]);
+  private async untrackedDiff(rootPath: string, pathspec: string): Promise<string> {
+    const listed = await this.run(rootPath, ["--literal-pathspecs", "ls-files", "--others", "--exclude-standard", "-z", "--", pathspec]);
     if (listed.exitCode !== 0 || listed.outputTruncated) throw gitError(listed);
 
     const paths = listed.stdout.split("\0").filter((entry) => entry.length > 0);
@@ -85,6 +81,7 @@ export class GitService {
         "diff",
         "--no-color",
         "--no-ext-diff",
+        "--no-textconv",
         "--no-index",
         "--",
         "/dev/null",
@@ -125,7 +122,7 @@ function gitError(result: RunProcessResult): Error {
  * -z 格式下重命名条目会输出两段：`R  new\0old\0`，必须成对消费，
  * 否则后续所有条目都会错位——这是最容易写错的地方。
  */
-function parsePorcelainZ(raw: string): GitFileStatus[] {
+function parsePorcelainZ(raw: string, prefix: string): GitFileStatus[] {
   const parts = raw.split("\0");
   const files: GitFileStatus[] = [];
 
@@ -136,14 +133,11 @@ function parsePorcelainZ(raw: string): GitFileStatus[] {
     const code = entry.slice(0, 2);
     const path = entry.slice(3);
 
-    if (code.startsWith("R") || code.startsWith("C")) {
+    if (/[RC]/u.test(code)) {
       // 下一段是被重命名/复制的原路径；消费掉以保证步进正确。
       index += 1;
-      files.push({ path, status: code });
-      continue;
     }
-
-    files.push({ path, status: code });
+    if (path.startsWith(prefix)) files.push({ path: path.slice(prefix.length), status: code });
   }
 
   return files;
@@ -156,8 +150,8 @@ export function assertInsideRoot(rootPath: string, targetPath: string): string {
     ? normalize(targetPath)
     : normalize(resolve(root, targetPath));
 
-  const withSeparator = root.endsWith(sep) ? root : root.concat(sep);
-  if (target !== root && !target.startsWith(withSeparator)) {
+  const local = relative(root, target);
+  if (local === ".." || local.startsWith(".." + sep) || isAbsolute(local)) {
     throw new Error("path.outside-workspace");
   }
   return target;

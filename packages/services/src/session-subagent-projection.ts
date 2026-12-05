@@ -54,6 +54,10 @@ interface MutableEntry {
   endedAt?: number;
 }
 
+function isRunning(entry: MutableEntry): boolean {
+  return entry.status === "running" || entry.status === "waiting" || entry.status === "blocked";
+}
+
 /**
  * 会话删档时的清理钩子：投影是 Host 内存态，随会话消失即可。
  * 这里只提供显式 forget，避免删除后仍持有字符串集合。
@@ -143,6 +147,13 @@ export class SessionSubagentProjection {
     return this.build(sessionId, this.entries.get(sessionId));
   }
 
+  hasRunning(sessionId: string): boolean {
+    for (const entry of this.entries.get(sessionId)?.values() ?? []) {
+      if (isRunning(entry)) return true;
+    }
+    return false;
+  }
+
   /**
    * 停止后仍待终态确认时不动投影：终态由 `reportEnded` 收口，
    * 否则会出现「已停止但仍在 running」与终态通知赛跑的双事实。
@@ -184,12 +195,7 @@ export class SessionSubagentProjection {
     }
     const all = [...table.values()];
     const running: RunningSubagentSummary[] = all
-      .filter(
-        (entry) =>
-          entry.status === "running" ||
-          entry.status === "waiting" ||
-          entry.status === "blocked",
-      )
+      .filter(isRunning)
       .map((entry) => ({
         childSessionId: entry.childSessionId,
         ...(entry.agentId ? { agentId: entry.agentId } : {}),

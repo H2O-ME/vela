@@ -9,6 +9,7 @@
   },
   "include": [
     "src/main/index.ts",
+    "src/main/approval-notifications.ts",
     "src/main/host-process.ts",
     "src/main/file-open-guard.ts",
     "src/main/window-state.ts",

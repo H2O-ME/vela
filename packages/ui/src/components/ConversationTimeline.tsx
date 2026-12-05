@@ -446,6 +446,7 @@ const TurnSection = memo(
             {!running && header?.fileChanges && sessionId ? (
               <div className="mt-5">
                 <ConversationFileSummary
+                  key={sessionId + "/" + header.turnId}
                   sessionId={sessionId}
                   header={header}
                   onOpenFilePreview={onOpenFilePreview}

@@ -20,6 +20,7 @@ export interface AgentProfile {
   systemPrompt: string;
   /** 工具面：`["*"]` 全部，或显式 allowlist（ZCode `AgentProfile.tools`）。 */
   tools: readonly string[];
+  disallowedTools?: readonly string[];
   /**
    * child 会话使用的模型选择（ZCode `AgentProfile.modelSelection`）。
    * 缺席 = 继承父会话模型；内置项的覆盖来自 `agents-state.json`，
@@ -128,7 +129,7 @@ export function resolveAgentProfile(
   type: string | undefined,
   candidates?: readonly AgentProfile[],
 ): AgentProfile {
-  const pool = candidates && candidates.length > 0 ? candidates : [...PROFILES.values()];
+  const pool = candidates ?? [...PROFILES.values()];
   const wanted = (type ?? AGENT_TYPE.GeneralPurpose).trim();
   const exact = pool.find((profile) => profile.name === wanted);
   if (exact) return exact;
@@ -138,13 +139,7 @@ export function resolveAgentProfile(
   for (const profile of pool) {
     if (normalize(profile.name) === normalized) return profile;
   }
-  // **偏离**：ZCode 未知类型报 agent_unknown_type 让工具调用失败；Vela 回落
-  // 到 general-purpose（记 AGENTS.md 第 23 条）。用户自定义 profile 已被
-  // 禁用时也走这条回落路径。
-  return (
-    pool.find((profile) => profile.name === AGENT_TYPE.GeneralPurpose) ??
-    PROFILES.get(AGENT_TYPE.GeneralPurpose)!
-  );
+  throw new Error(`找不到已启用的子智能体「${wanted}」。请在设置中确认名称和启用状态。`);
 }
 
 /**
@@ -191,7 +186,8 @@ export function toRuntimeAgentProfile(
     description: agent.description,
     // systemPrompt 为空时退回内建同名 prompt（用户只改 description/tools 的场景）。
     systemPrompt: agent.systemPrompt.trim() || (PROFILES.get(agent.name)?.systemPrompt ?? ""),
-    tools: agent.tools && agent.tools.length > 0 ? agent.tools : ["*"],
+    tools: agent.tools ?? ["*"],
+    disallowedTools: agent.disallowedTools,
     ...(agent.modelSelection ? { modelSelection: agent.modelSelection } : {}),
   };
 }

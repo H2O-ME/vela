@@ -88,6 +88,14 @@ export const sessionInputQueue = sqliteTable("session_input_queue", {
   payload: text("payload").notNull(),
 }, (table) => [primaryKey({ columns: [table.sessionId, table.queueItemId] })]);
 
+export const turnFileWriteIntents = sqliteTable("turn_file_write_intents", {
+  sessionId: text("session_id").notNull().references(() => sessions.id, { onDelete: "cascade" }),
+  turnId: text("turn_id").notNull(),
+  relativePath: text("relative_path").notNull(),
+  beforeContent: text("before_content"),
+  afterContent: text("after_content").notNull(),
+}, (table) => [primaryKey({ columns: [table.sessionId, table.turnId, table.relativePath] })]);
+
 export const providers = sqliteTable("providers", {
   id: text("id").primaryKey(),
   name: text("name").notNull(),

@@ -7,7 +7,7 @@ import { createServiceDescriptor } from "../descriptors.js";
  * Provider 服务契约。
  *
  * 布局照 ZCode：interface 与同名 const 同文件。
- * `hasApiKey` 是唯一的密钥相关信息——密钥本体永不过 RPC。
+ * 视图仅报告凭据能否使用，密钥本体留在 Host。
  */
 export interface IProviderService {
   list(): Promise<ProviderView[]>;

@@ -13,6 +13,7 @@ import { createHost } from "@vela/services/node";
 import {
   IAgentService,
   IAppService,
+  IAttachmentService,
   IGitService,
   IMcpService,
   IProjectService,
@@ -85,6 +86,14 @@ try {
   const info = await appService.info();
   assert.equal(info.version, "0.0.0-test");
   assert.equal(info.platform, "test");
+  const appChannel = channels.getChannel(IAppService.channelName);
+  await assert.rejects(appChannel.call("notInPublicContract"), /Unknown service method/);
+  const agentChannel = channels.getChannel(IAgentService.channelName);
+  await assert.rejects(agentChannel.call("onDynamicApprovalInbox", {}), /Unknown service method/);
+  const attachments = ProxyChannel.toService<IAttachmentService>(channels.getChannel(IAttachmentService.channelName));
+  const note = await attachments.put({ name: "notes.md", mediaType: "", dataBase64: Buffer.from("临时文档").toString("base64") });
+  assert.equal(note.mediaType, "text/plain");
+  assert.equal(note.sizeBytes, Buffer.byteLength("临时文档"));
   const mcp = ProxyChannel.toService<IMcpService>(channels.getChannel(IMcpService.channelName));
   assert.equal((await mcp.list()).servers[0]?.status.kind, "connecting");
 

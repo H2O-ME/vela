@@ -4,6 +4,7 @@ import type {
   ChatMessage,
   ContentPart,
   ModelProvider,
+  StreamEvent,
   ToolCallPart,
 } from "./provider.js";
 import type { PermissionBroker } from "./permission.js";
@@ -64,12 +65,7 @@ import {
  * - 每一步都检查 abort，保证 UI 的"停止"能立即生效，而不是等当前网络请求超时。
  */
 
-export type FinishReason =
-  | "stop"
-  | "toolUse"
-  | "length"
-  | "error"
-  | "content-filter";
+export type FinishReason = Extract<StreamEvent, { type: "finish" }>["reason"];
 
 export interface ToolCallScheduledEvent {
   toolCallId: string;
@@ -172,6 +168,7 @@ export interface RunTurnInput {
   readFileState?: ReadFileStateMap;
   /** 本轮文件写入 checkpoint 上报；runtime 用它汇总轮尾文件变更与撤销数据。 */
   recordFileChange?: ToolContext["recordFileChange"];
+  prepareFileChange?: ToolContext["prepareFileChange"];
   /** 会话任务清单读写（TodoRead / TodoWrite）。 */
   readTodos?: ToolContext["readTodos"];
   writeTodos?: ToolContext["writeTodos"];
@@ -405,6 +402,7 @@ async function executeToolCall(
       ...(input.recordFileChange
         ? { recordFileChange: input.recordFileChange }
         : {}),
+      ...(input.prepareFileChange ? { prepareFileChange: input.prepareFileChange } : {}),
       ...(input.readTodos ? { readTodos: input.readTodos } : {}),
       ...(input.writeTodos ? { writeTodos: input.writeTodos } : {}),
       onBeforeInvoke: reportStart,
@@ -484,8 +482,6 @@ async function runModelRound(
 ): Promise<ModelRound> {
   const assistantText: string[] = [];
   const toolCalls = new Map<string, ToolCallPart>();
-  const finishReason: FinishReason = "stop";
-
   // 参数文本按 toolCallId 累积，供 onToolCallScheduled 解析后一并上报，
   // 与 ZCode 的 `tool_input_delta` / `finalizeStreamingToolInput` 分工一致。
   const inputTexts = new Map<string, string>();
@@ -499,7 +495,7 @@ async function runModelRound(
     signal: input.signal,
   });
 
-  let finalReason: FinishReason = finishReason;
+  let finalReason: FinishReason | undefined;
   for await (const event of stream) {
     throwIfAborted(input.signal);
     switch (event.type) {
@@ -554,6 +550,12 @@ async function runModelRound(
         break;
     }
   }
+
+  // 工具参数可能先于结束原因到达。被截断的回复即使已有完整 JSON，也不能开始执行。
+  if (finalReason === "content-filter") throw new Error("content_filter");
+  if (!finalReason || finalReason === "error") throw new Error("模型未正常完成响应，本次工具未执行。");
+  if (finalReason === "length" && toolCalls.size > 0) throw new Error("工具调用被输出长度限制截断，本次工具未执行。");
+  if (finalReason === "toolUse" && toolCalls.size === 0) throw new Error("模型声明调用工具，但没有提供工具调用。");
 
   // 参数定稿：ZCode 在 `tool_call` 事实到达时投递 ToolCallScheduled，携带解析后的 input。
   for (const call of toolCalls.values()) {
