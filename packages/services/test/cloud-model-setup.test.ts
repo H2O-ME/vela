@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -11,13 +11,80 @@ import {
 } from "@vela/rpc";
 import { IAgentService, IProjectService, IProviderService, ISessionService } from "@vela/services";
 import { createHost } from "@vela/services/node";
-import type { ConversationSnapshot, PendingInteraction } from "@vela/shared";
+import type { ApprovalInboxSnapshot, ConversationSnapshot, PendingInteraction } from "@vela/shared";
 
 function streamed(body: string): Response {
   return new Response(body, {
     headers: { "content-type": "text/event-stream" },
   });
 }
+
+test("history opens when credential material is missing or damaged; recovery and restored keys coexist", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "vela-credential-recovery-"));
+  const secret = join(root, "secret.key");
+  const start = () => createHost(createLoopbackPair()[1], {
+    userDataDir: root, homeDirectory: root, platform: "test", version: "test",
+  });
+  let host = await start();
+  t.after(async () => {
+    await host.dispose();
+    rmSync(root, { recursive: true, force: true });
+  });
+  const requests: string[] = [];
+  t.mock.method(globalThis, "fetch", async (_url: unknown, init: RequestInit) => {
+    requests.push(new Headers(init.headers).get("authorization") ?? "");
+    return streamed('data: {"id":"reply","model":"test","choices":[{"index":0,"delta":{"content":"hello"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n');
+  });
+  const cloud = { name: "Example", kind: "openai-compatible" as const, baseUrl: "https://test.invalid/v1", modelId: "test" };
+  const first = await host.services.providerService.connectCloudModel({ ...cloud, apiKey: "fixture-first" });
+  const second = await host.services.providerService.connectCloudModel({ ...cloud, apiKey: "fixture-second" });
+  assert.ok(first.ok && second.ok);
+  const project = await host.services.projectService.add({ rootPath: root });
+  const session = await host.services.sessionService.create({
+    projectId: project.id, model: { providerId: first.provider.id, modelId: cloud.modelId },
+  });
+  await host.services.agentService.send({ sessionId: session.id, text: "message before recovery" });
+  await waitFor(async () => (await host.services.sessionService.list({ projectId: project.id }))[0]?.phase === "completedSuccess", "turn did not finish");
+  const rows = await host.services.sessionService.rows({ sessionId: session.id });
+  assert.ok(rows.some(row => row.kind === "userInput" && row.text === "message before recovery"));
+  await host.dispose();
+  const original = readFileSync(secret);
+  unlinkSync(secret);
+
+  for (const material of [undefined, Buffer.from("truncated"), Buffer.alloc(32, 7)]) {
+    if (material) writeFileSync(secret, material);
+    host = await start();
+    assert.deepEqual(await host.services.sessionService.rows({ sessionId: session.id }), rows);
+    const unavailable = (await host.services.providerService.list()).find(p => p.id === first.provider.id);
+    assert.ok(unavailable?.apiKeyUnavailable && !unavailable.hasApiKey);
+    assert.equal(existsSync(secret), material !== undefined);
+    if (material) assert.deepEqual(readFileSync(secret), material);
+    const before = requests.length;
+    assert.deepEqual(await host.services.providerService.connectCloudModel({ ...cloud, providerId: first.provider.id }),
+      { ok: false, reason: "unreadable-key" });
+    await assert.rejects(host.services.agentService.send({ sessionId: session.id, text: "blocked" }), /credential-unavailable/);
+    await assert.rejects(host.services.providerService.upsert({
+      id: first.provider.id, name: cloud.name, kind: cloud.kind, baseUrl: "https://different.invalid",
+    }), /API Key/);
+    assert.equal(requests.length, before);
+    await host.dispose();
+  }
+
+  host = await start();
+  assert.ok((await host.services.providerService.connectCloudModel({
+    ...cloud, providerId: first.provider.id, apiKey: "fixture-recovered",
+  })).ok);
+  assert.deepEqual(readFileSync(secret), Buffer.alloc(32, 7));
+  assert.ok((await host.services.providerService.list()).find(p => p.id === second.provider.id)?.apiKeyUnavailable);
+  await host.dispose();
+  writeFileSync(secret, original);
+  host = await start();
+  assert.deepEqual(await host.services.sessionService.rows({ sessionId: session.id }), rows);
+  for (const id of [first.provider.id, second.provider.id]) {
+    assert.ok((await host.services.providerService.connectCloudModel({ ...cloud, providerId: id })).ok);
+  }
+  assert.deepEqual(requests.slice(-2), ["Bearer fixture-recovered", "Bearer fixture-second"]);
+});
 
 async function waitFor(check: () => boolean | Promise<boolean>, description: string): Promise<void> {
   const deadline = Date.now() + 5_000;
@@ -209,6 +276,8 @@ test("cloud setup protects saved credentials and runs an approved tool through t
   });
   assert.deepEqual(session.model, { providerId: second.provider.id, modelId: "model-b" });
   let permission: PendingInteraction | undefined;
+  const inbox: ApprovalInboxSnapshot[] = [];
+  const inboxSub = agent.onDynamicApprovalInbox({})((snapshot) => inbox.push(snapshot));
   const subscription = agent.onDynamicSessionEvent({ sessionId: session.id })((frame) => {
     if (frame.payload.kind !== "deltas") return;
     for (const delta of frame.payload.deltas) {
@@ -220,6 +289,16 @@ test("cloud setup protects saved credentials and runs an approved tool through t
   await agent.send({ sessionId: session.id, text: userPrompt });
   await waitFor(() => !!permission, "no permission request reached the renderer");
   assert.ok(permission);
+  const ref = { sessionId: session.id, interactionId: permission.interactionId };
+  await waitFor(() => inbox.length === 2, "global approval stream did not publish the request");
+  assert.deepEqual(inbox, [{ requests: [] }, { requests: [ref], added: ref }]);
+  await assert.rejects(sessions.patch({ sessionId: session.id, archived: true }), /session.active-work/);
+  await assert.rejects(projects.remove({ projectId: project.id }), /project.active-work/);
+  const reconnected: ApprovalInboxSnapshot[] = [];
+  const replay = agent.onDynamicApprovalInbox({})((snapshot) => reconnected.push(snapshot));
+  await waitFor(() => reconnected.length > 0, "missing approval snapshot on reconnect");
+  assert.deepEqual(reconnected, [{ requests: [ref] }]);
+  replay.dispose();
   assert.equal(permission.payload.toolName, "Write");
   assert.equal(existsSync(join(workspace, fileName)), false);
   assert.equal(requests.length, count + 1);
@@ -227,6 +306,8 @@ test("cloud setup protects saved credentials and runs an approved tool through t
   await waitFor(async () => (await sessions.list({ projectId: project.id }))[0]?.phase === "completedSuccess",
     "first conversation did not finish after tool approval");
   subscription.dispose();
+  assert.deepEqual(inbox.at(-1), { requests: [] });
+  inboxSub.dispose();
   assert.equal(readFileSync(join(workspace, fileName), "utf8"), fileContent);
   assert.deepEqual(requests.slice(count), Array(2).fill({
     url: input.baseUrl + "/chat/completions", key: "Bearer " + key, model: "model-b",

@@ -3,7 +3,8 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import type { AgentTool, ToolContext } from "../src/tool.js";
+import { ToolRegistry, type AgentTool, type ToolContext } from "../src/tool.js";
+import { dispatchToolCall } from "../src/execute-tool.js";
 import { builtinTools } from "../src/tools/files.js";
 import { bashTool } from "../src/tools/bash.js";
 
@@ -24,6 +25,41 @@ function workspace(name: string): string {
   mkdirSync(root, { recursive: true });
   return root;
 }
+
+test("覆盖审批显示磁盘原文，批准期间被修改或替换的文件不按旧预览写入", async () => {
+  const root = workspace("approval-preimage");
+  const path = join(root, "notes.md");
+  writeFileSync(path, "version A");
+  const ctx = context(root);
+  await tool("Read").invoke({ file_path: "notes.md" }, ctx);
+  const outcome = await dispatchToolCall({
+    call: { type: "toolCall", toolName: "Write", toolCallId: "call", inputText: JSON.stringify({
+      file_path: "notes.md", content: "proposed", previousContent: "invented",
+    }) },
+    sessionId: ctx.sessionId, turnId: "turn", rootPath: root, readFileState: ctx.readFileState,
+    signal: ctx.signal, tools: new ToolRegistry(builtinTools),
+    permissions: { async request(request) {
+      assert.equal((request.input as { previousContent: string }).previousContent, "version A");
+      writeFileSync(path, "version B");
+      return "allow";
+    } },
+  });
+  assert.equal(outcome.ok, false);
+  assert.equal(readFileSync(path, "utf8"), "version B");
+});
+
+test("Edit preserves mixed line endings outside the requested ranges", async () => {
+  const root = workspace("mixed-endings");
+  const path = join(root, "mixed.txt");
+  writeFileSync(path, "first\nold\r\nvalue\r\nlast\n");
+  const ctx = context(root);
+  await tool("Read").invoke({ file_path: "mixed.txt" }, ctx);
+  const result = await tool("Edit").invoke({
+    file_path: "mixed.txt", old_string: "old\nvalue", new_string: "new\nline",
+  }, ctx);
+  assert.ok(!result.isError);
+  assert.equal(readFileSync(path, "utf8"), "first\nnew\r\nline\r\nlast\n");
+});
 
 function context(rootPath: string): ToolContext {
   return {

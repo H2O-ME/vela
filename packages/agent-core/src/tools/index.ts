@@ -5,6 +5,7 @@ import { todoReadTool, todoWriteTool } from "./todo.js";
 import { webFetchTool } from "./webfetch.js";
 
 export * from "./path.js";
+export { acquireFileMutation } from "./file-write.js";
 export { bashTool } from "./bash.js";
 export { listFilesTool, searchFilesTool } from "./search.js";
 export {

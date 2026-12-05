@@ -9,6 +9,9 @@ import { t, type MessageId } from "../i18n/messages.js";
  * 方便定位问题，而不是编一个可能误导用户的说明。
  */
 const ERROR_MESSAGES: Record<string, MessageId> = {
+  "project.active-work": "approval.projectActive",
+  "session.active-work": "approval.sessionActive",
+  "session.archived": "approval.archived",
   "session.busy": "vela.error.sessionBusy",
   "session.not-found": "vela.error.sessionNotFound",
   "session.model-not-configured": "vela.error.modelNotConfigured",
@@ -17,6 +20,8 @@ const ERROR_MESSAGES: Record<string, MessageId> = {
   "provider.not-found": "vela.error.providerNotFound",
   "provider.model-unavailable": "vela.error.modelUnavailable",
   "provider.persist-failed": "vela.error.providerPersistFailed",
+  "provider.credential-unavailable": "vela.error.credentialUnavailable",
+  "provider.credential-storage-unavailable": "vela.error.credentialStorageUnavailable",
   "permission.not-found": "vela.error.permissionNotFound",
 };
 

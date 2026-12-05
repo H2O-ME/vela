@@ -1,5 +1,6 @@
 import { z } from "zod";
 import {
+  CHAT_ATTACHMENT_LIMITS,
   chatAttachmentRefSchema,
   permissionDecisionSchema,
   permissionOptionIdSchema,
@@ -29,6 +30,15 @@ export const id = z.string().min(1);
 export const okResult = z.object({ ok: z.literal(true) }).strict();
 
 export const schemas = {
+  empty: z.object({}).strict(),
+  sessionFilter: z.object({ projectId: id.optional() }).strict(),
+  sessionSubscription: z.object({ sessionId: id, fromSeq: z.number().int().nonnegative().optional() }).strict(),
+  sessionTurn: z.object({ sessionId: id, turnId: id }).strict(),
+  sessionDeletion: z.object({ sessionId: id, revision: id, operationId: id }).strict(),
+  fileImage: z.object({ rootPath: id, relativePath: id }).strict(),
+  fileMedia: z.object({ rootPath: id, relativePath: id, maxBytes: z.number().int().positive().optional() }).strict(),
+  fileSearch: z.object({ rootPath: id, query: z.string(), limit: z.number().int().positive().optional(), refresh: z.boolean().optional() }).strict(),
+  skillsPrompt: z.object({ workspacePath: id, prompt: z.string() }).strict(),
   projectAdd: z
     .object({ rootPath: id, name: z.string().min(1).optional() })
     .strict(),
@@ -57,7 +67,7 @@ export const schemas = {
       // ZCode `sendText.requestedDelivery`：修饰键发送只覆盖本次提交。
       requestedDelivery: requestedDeliverySchema.optional(),
       // 附件引用由 attachment.put 换得；Host 发送时按引用读回文件内容。
-      attachments: z.array(chatAttachmentRefSchema).optional(),
+      attachments: z.array(chatAttachmentRefSchema).max(CHAT_ATTACHMENT_LIMITS.maxCount).optional(),
     })
     .strict(),
   agentEditQueued: z
@@ -116,7 +126,7 @@ export const schemas = {
   attachmentPut: z
     .object({
       name: z.string().min(1),
-      mediaType: z.string().min(1),
+      mediaType: z.string(),
       dataBase64: z.string().min(1),
     })
     .strict(),

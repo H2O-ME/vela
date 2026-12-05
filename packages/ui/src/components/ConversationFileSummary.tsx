@@ -8,7 +8,7 @@ import type {
 } from "@vela/shared";
 import { cn } from "../lib/cn.js";
 import { t } from "../i18n/messages.js";
-import { useVelaServices, useVelaStore } from "../store/StoreProvider.js";
+import { useDismissOnApprovalNavigation, useVelaServices, useVelaStore } from "../store/StoreProvider.js";
 import { Button } from "./ui/button.js";
 
 /**
@@ -43,6 +43,7 @@ export function ConversationFileSummary({
   const [items, setItems] = useState<TurnFileChangeItem[] | null>(null);
   const [detailsError, setDetailsError] = useState(false);
   const [dialogOpen, setDialogOpen] = useState(false);
+  useDismissOnApprovalNavigation(dialogOpen, () => setDialogOpen(false));
   const [preview, setPreview] = useState<TurnFileRewindPreview | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
   const [applying, setApplying] = useState(false);
@@ -54,6 +55,7 @@ export function ConversationFileSummary({
   useEffect(() => {
     if (!open || items !== null) return;
     let cancelled = false;
+    setDetailsError(false);
     services.sessionService
       .fileChanges({ sessionId, turnId: header.turnId })
       .then((next) => {
@@ -114,7 +116,9 @@ export function ConversationFileSummary({
       }
       // 预检与落地之间文件被改过：展示新的预检结果，让用户看到哪些文件不安全。
       setPreview(result);
-      setErrorMessage(t("chat.changeSummary.rewindDialog.cannotApply"));
+      setItems(null);
+      setErrorMessage(t(result.unsafe.some((item) => item.reason === "uncertainWrite")
+        ? "chat.changeSummary.rewindDialog.uncertain" : "chat.changeSummary.rewindDialog.cannotApply"));
     } catch {
       setErrorMessage(t("chat.changeSummary.rewindDialog.error"));
     } finally {
@@ -239,6 +243,7 @@ export function ConversationFileSummary({
                   <span className="min-w-0 flex-1 truncate text-ui-base text-[var(--color-foreground)]">
                     {item.relativePath}
                   </span>
+                  {item.uncertain ? <span>{t("chat.changeSummary.uncertain")}</span> : null}
                   <span className="flex shrink-0 items-center gap-2 tabular-nums text-ui-base">
                     {item.additions > 0 ? (
                       <span className="text-[var(--color-success)]">

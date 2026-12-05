@@ -63,7 +63,23 @@ jobs:
           else
             VERSION=$(node -p "require('./apps/desktop/package.json').version")
           fi
+          number='(0|[1-9][0-9]*)'
+          pre="($number|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*)"
+          version_pattern="^${number}\.${number}\.${number}(-${pre}(\.${pre})*)?(\\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$"
+          if [[ ! "$VERSION" =~ $version_pattern ]]; then
+            echo "Expected a release version such as 0.1.0 or 0.1.0-beta.1" >&2
+            exit 1
+          fi
+          if TAG_COMMIT=$(git rev-parse -q --verify "refs/tags/v${VERSION}^{commit}") && [[ "$TAG_COMMIT" != "$GITHUB_SHA" ]] && [[ "$TAG_COMMIT" != "$(git rev-parse HEAD)" ]]; then
+            echo "This version already points to a different commit" >&2
+            exit 1
+          fi
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          if [[ "${VERSION%%+*}" == *-* ]]; then
+            echo "prerelease=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "prerelease=false" >> "$GITHUB_OUTPUT"
+          fi
           echo "Release version: $VERSION"
 
       # 让安装包版本号与 tag 一致。只改 version 字段，不影响依赖解析，
@@ -84,12 +100,13 @@ jobs:
           '
 
       - name: Verify before packaging
+        shell: bash
         run: |
           pnpm typecheck
           pnpm architecture:check
 
       - name: Build Windows installer
-        run: pnpm --filter @vela/desktop dist
+        run: pnpm --filter @vela/desktop dist --publish never
 
       # 用 softprops 上传，而不是给 electron-builder 配 publish provider：
       # 不改 electron-builder.json（避免 --publish 副作用），只精确上传 exe。
@@ -99,8 +116,10 @@ jobs:
           tag_name: ${{ github.event_name == 'push' && github.ref_name || format('v{0}', steps.version.outputs.version) }}
           name: Vela v${{ steps.version.outputs.version }}
           draft: false
-          prerelease: ${{ contains(steps.version.outputs.version, '-') }}
+          prerelease: ${{ steps.version.outputs.prerelease == 'true' }}
           generate_release_notes: true
+          target_commitish: ${{ github.sha }}
+          fail_on_unmatched_files: true
           files: |
             apps/desktop/release/*.exe
         env:

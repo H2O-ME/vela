@@ -3,6 +3,7 @@ import type { TurnFileChangeItem, TurnFileRewindPreview } from "@vela/shared";
 import type { SessionRepository } from "./session-repository.js";
 import type { ProjectRepository } from "./project-repository.js";
 import type { SessionFramePublisher } from "./session-frame-publisher.js";
+import { createServiceLogger } from "./service-logger.js";
 import {
   applyTurnFileRewind,
   previewTurnFileRewind,
@@ -31,6 +32,7 @@ export class SessionFileChangeService {
         relativePath: entry.relativePath,
         additions: entry.additions,
         deletions: entry.deletions,
+        ...(entry.uncertain ? { uncertain: true } : {}),
       }));
   }
 
@@ -52,10 +54,17 @@ export class SessionFileChangeService {
     const result = await applyTurnFileRewind(
       rootPath,
       this.sessions.fileCheckpoints.read(sessionId, turnId),
+      (preview) => this.recordRewind(sessionId, turnId, preview.items),
     );
-    if (!result.applied) return result;
+    if (!result.applied) {
+      this.sessions.fileCheckpoints.markUncertain(sessionId, turnId,
+        result.unsafe.filter((item) => item.reason === "uncertainWrite").map((item) => item.relativePath));
+    }
+    return result;
+  }
 
-    this.sessions.fileCheckpoints.markReverted(sessionId, turnId, nowMs());
+  private recordRewind(sessionId: string, turnId: string, items: TurnFileChangeItem[]): void {
+    const markReverted = () => this.sessions.fileCheckpoints.markReverted(sessionId, turnId, nowMs());
     const header = this.sessions
       .readRows(sessionId)
       .find((row) => row.kind === "turnHeader" && row.turnId === turnId);
@@ -66,19 +75,27 @@ export class SessionFileChangeService {
         fileChanges: {
           additions:
             previous?.additions ??
-            result.items.reduce((sum, item) => sum + item.additions, 0),
+            items.reduce((sum, item) => sum + item.additions, 0),
           deletions:
             previous?.deletions ??
-            result.items.reduce((sum, item) => sum + item.deletions, 0),
-          files: previous?.files ?? result.items.length,
+            items.reduce((sum, item) => sum + item.deletions, 0),
+          files: previous?.files ?? items.length,
           state: "reverted" as const,
         },
       };
       // 走 row.upserted 而不是本地改 header：撤销状态必须在所有窗口一致，
       // 也要能作为 delta 进入后续 resync 的快照。
-      this.frames.updateRow(sessionId, next, { op: "row.upserted", row: next });
+      const seq = this.sessions.replaceRow(sessionId, next, markReverted);
+      // A broken subscriber cannot undo the disk operation after its database commit.
+      try {
+        this.frames.publishPersistedRow(sessionId, seq, next);
+      } catch (error) {
+        createServiceLogger("file-rewind").warn("Could not publish committed rewind", { sessionId, turnId, error: String(error) });
+      }
+    } else {
+      // Legacy records may have checkpoints without a readable turn header.
+      markReverted();
     }
-    return result;
   }
 
   private requireProjectRoot(sessionId: string): string {

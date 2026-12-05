@@ -1,5 +1,6 @@
 import { lstat, readdir, realpath, stat } from "node:fs/promises";
 import { join } from "node:path";
+import { resolveSkillPath } from "./roots.js";
 import {
   MAX_SKILL_SCAN_DEPTH,
   SKILL_FILE_NAME,
@@ -25,6 +26,7 @@ import {
  */
 
 export interface WalkSkillMarkdownOptions {
+  workspaceBoundary?: string;
   /** readdir / stat 失败时回调；不传则静默跳过该目录，调用方按需收集诊断。 */
   onError?: (path: string, error: unknown) => void;
   /** 命中 SKILL.md 后不再进入其子目录（插件入口语义；Vela 当前未使用）。 */
@@ -56,7 +58,9 @@ export async function* walkSkillMarkdownPaths(
 
     let entries;
     try {
-      entries = await readdir(dir, { withFileTypes: true });
+      const target = options.workspaceBoundary ? await resolveSkillPath(dir, options.workspaceBoundary) : dir;
+      if (!target) continue;
+      entries = await readdir(target, { withFileTypes: true });
     } catch (error) {
       options.onError?.(dir, error);
       continue;

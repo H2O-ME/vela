@@ -48,8 +48,9 @@ export interface ToolPolicy {
 export function createTurnToolPolicy(
   sessionKind: string | undefined,
   allowToolNames?: readonly string[],
+  disallowToolNames?: readonly string[],
 ): ToolPolicy | undefined {
-  const disallow = new Set<string>();
+  const disallow = new Set(disallowToolNames);
   if (isAuxiliarySessionKind(sessionKind)) {
     disallow.add(AGENT_TOOL_NAME);
     disallow.add(TASK_TOOL_NAME);
@@ -83,7 +84,7 @@ export function buildToolRegistry(
   if (toolPolicy) {
     return new ToolRegistry(
       registry.list().filter((tool) => {
-        if (toolPolicy.disallow?.has(tool.name)) return false;
+        if (toolPolicy.disallow?.has("*") || toolPolicy.disallow?.has(tool.name)) return false;
         if (toolPolicy.allow && !toolPolicy.allow.includes(tool.name)) {
           return false;
         }

@@ -232,4 +232,19 @@ export const migrations: readonly SqliteMigration[] = [
       )`,
     ],
   },
+  {
+    id: "0010_file_write_intents",
+    appVersion: "0.1.0",
+    statements: [
+      `ALTER TABLE turn_file_checkpoints ADD COLUMN uncertain INTEGER NOT NULL DEFAULT 0`,
+      `CREATE TABLE turn_file_write_intents (
+        session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+        turn_id TEXT NOT NULL,
+        relative_path TEXT NOT NULL,
+        before_content TEXT,
+        after_content TEXT NOT NULL,
+        PRIMARY KEY (session_id, turn_id, relative_path)
+      )`,
+    ],
+  },
 ];

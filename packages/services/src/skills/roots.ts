@@ -1,6 +1,6 @@
 import { realpath } from "node:fs/promises";
 import { existsSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 /**
  * 技能根目录解析。
@@ -27,6 +27,8 @@ import { dirname, join, resolve } from "node:path";
  */
 
 export interface SkillRootDescriptor {
+  /** Canonical worktree root. User-installed skill imports may span directories. */
+  workspaceBoundary?: string;
   /** 扫描根绝对路径。 */
   path: string;
   scope: "workspace" | "user";
@@ -54,17 +56,19 @@ export async function resolveSkillRoots(
 ): Promise<SkillRootDescriptor[]> {
   const roots: SkillRootDescriptor[] = [];
 
-  for (const directory of await resolveAncestorWorkspaceDirectories(
-    workspacePath,
-  )) {
+  const directories = await resolveAncestorWorkspaceDirectories(workspacePath);
+  const workspaceBoundary = await realpath(directories.at(-1)!).catch(() => directories.at(-1)!);
+  for (const directory of directories) {
     roots.push(
       {
         path: join(directory, ZCODE_DIR, SKILLS_DIR),
+        workspaceBoundary,
         scope: "workspace",
         kind: "zcode",
       },
       {
         path: join(directory, AGENTS_DIR, SKILLS_DIR),
+        workspaceBoundary,
         scope: "workspace",
         kind: "agents",
       },
@@ -167,13 +171,20 @@ async function dedupeByRealpath(
   for (const root of roots) {
     let canonical = normalizeScanRootPath(root.path);
     if (existsSync(root.path)) {
-      canonical = normalizeScanRootPath(
-        await realpath(root.path).catch(() => root.path),
-      );
+      const target = await resolveSkillPath(root.path, root.workspaceBoundary);
+      if (!target) continue;
+      canonical = normalizeScanRootPath(target);
     }
     if (seen.has(canonical)) continue;
     seen.add(canonical);
     result.push(root);
   }
   return result;
+}
+
+export async function resolveSkillPath(path: string, boundary?: string): Promise<string | undefined> {
+  const target = await realpath(path).catch(() => undefined);
+  if (!target || !boundary) return target;
+  const local = relative(boundary, target);
+  return local === ".." || local.startsWith(".." + sep) || isAbsolute(local) ? undefined : target;
 }

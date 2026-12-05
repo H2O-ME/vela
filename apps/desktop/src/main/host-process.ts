@@ -1,5 +1,6 @@
 import { BrowserWindow, MessageChannelMain, utilityProcess } from "electron";
 import { pickChildProcessEnv } from "@vela/shared";
+import type { PendingApprovalRef } from "@vela/shared";
 import { PlatformChannels } from "@vela/shared/channels";
 
 /**
@@ -52,6 +53,7 @@ export interface HostProcessOptions {
   userDataDir: string;
   version: string;
   isTrustedPage(url: string): boolean;
+  onApproval(target: PendingApprovalRef): void;
   onExit(code: number): void;
 }
 
@@ -74,6 +76,12 @@ export async function startHostProcess(
   // utilityProcess 的日志不会自动出现在终端，转接到主进程 stderr 便于开发排查。
   child.stdout?.on("data", (data: Buffer) => process.stdout.write("[host] " + data.toString()));
   child.stderr?.on("data", (data: Buffer) => process.stderr.write("[host] " + data.toString()));
+  child.on("message", (message) => {
+    if (message?.type === "approval-requested" && typeof message.sessionId === "string" &&
+        typeof message.interactionId === "string") {
+      options.onApproval({ sessionId: message.sessionId, interactionId: message.interactionId });
+    }
+  });
 
   await new Promise<void>((resolve, reject) => {
     const onSpawn = () => {
@@ -81,7 +89,7 @@ export async function startHostProcess(
       resolve();
     };
     const onEarlyExit = (code: number) => {
-      reject(new Error("Host process exited during startup with code " + String(code)));
+      reject(new Error("后台服务在启动时退出，退出码为 " + String(code)));
     };
     child.once("spawn", onSpawn);
     child.once("exit", onEarlyExit);
@@ -91,10 +99,8 @@ export async function startHostProcess(
   // 主进程不保留 port1：一旦保留就意味着主进程也能读写业务消息，
   // 那会破坏"业务状态只在 Host 内"这条边界。
   const { port1, port2 } = new MessageChannelMain();
-  const ready = waitForHostReady(child);
-  child.postMessage({ type: "attach-port" }, [port1]);
   try {
-    await ready;
+    await waitForHostReady(child, port1);
   } catch (error) {
     port2.close();
     child.kill();
@@ -155,7 +161,7 @@ export async function startHostProcess(
  *
  * 超时或 Host 提前退出都必须让启动失败可见：否则窗口会一直停在 BootScreen。
  */
-function waitForHostReady(child: Electron.UtilityProcess): Promise<void> {
+function waitForHostReady(child: Electron.UtilityProcess, port: Electron.MessagePortMain): Promise<void> {
   return new Promise<void>((resolve, reject) => {
     const cleanup = (): void => {
       clearTimeout(timer);
@@ -169,14 +175,21 @@ function waitForHostReady(child: Electron.UtilityProcess): Promise<void> {
     };
     const onExit = (code: number): void => {
       cleanup();
-      reject(new Error("Host process exited before it became ready (code " + String(code) + ")"));
+      reject(new Error("后台服务未完成初始化就已退出，退出码为 " + String(code)));
     };
     const timer = setTimeout(() => {
       cleanup();
-      reject(new Error("Host process did not become ready within " + String(HOST_READY_TIMEOUT_MS) + "ms"));
+      reject(new Error("等待后台服务启动超时（" + String(HOST_READY_TIMEOUT_MS / 1000) + " 秒）。请重新打开 Vela。"));
     }, HOST_READY_TIMEOUT_MS);
 
     child.on("message", onMessage);
     child.once("exit", onExit);
+    try {
+      child.postMessage({ type: "attach-port" }, [port]);
+    } catch (error) {
+      cleanup();
+      port.close();
+      reject(error);
+    }
   });
 }

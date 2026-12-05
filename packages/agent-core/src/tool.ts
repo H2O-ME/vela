@@ -16,6 +16,19 @@ import type { ReadFileStateMap } from "./read-state.js";
 
 export type ToolSideEffect = "none" | "read" | "write" | "execute";
 
+export interface FileChange {
+  relativePath: string;
+  before: string | null;
+  after: string | null;
+}
+
+export interface FileApproval {
+  path: string;
+  before: string | null;
+  identity: string | null;
+  detail: Record<string, unknown>;
+}
+
 export interface ToolContext {
   /** 会话所属项目的根目录；所有文件类工具的路径解析基准。 */
   readonly rootPath: string;
@@ -36,6 +49,8 @@ export interface ToolContext {
    * 工具共享同一张 map；别的工具不要读写它。
    */
   readonly readFileState: ReadFileStateMap;
+  readonly approvedFile?: FileApproval;
+  prepareFileChange?(change: FileChange): (status: "unchanged" | "uncertain") => void;
   /**
    * 记录一次文件写入的前后内容（ZCode `CheckpointCreated` 的 Vela 等价物）。
    *
@@ -43,14 +58,7 @@ export interface ToolContext {
    * 工具只上报事实，不决定是否可撤销；没注入时（单元测试 / 无 checkpoint
    * 场景）工具照常工作，不产生副作用记录。
    */
-  recordFileChange?(change: {
-    /** 项目根内的相对路径，作为撤销条目的稳定键。 */
-    relativePath: string;
-    /** 写入前内容；新建文件为 null。 */
-    before: string | null;
-    /** 写入后内容；删除文件为 null（当前工具集不产生删除）。 */
-    after: string | null;
-  }): void;
+  recordFileChange?(change: FileChange): void;
   /** 读取会话任务清单（TodoRead）；未注入时返回空数组。 */
   readTodos?(): TodoItem[];
   /** 整体替换会话任务清单（TodoWrite）；未注入时 no-op。 */
@@ -92,6 +100,7 @@ export interface AgentTool {
   readonly needsApproval: boolean;
   /** Read/Glob/Grep notify the dispatcher after their path-specific authorization. */
   readonly requiresReadPath?: true;
+  prepareFileApproval?(args: unknown, context: ToolContext): Promise<FileApproval>;
   /**
    * 执行体。方法名用 `invoke` 而非 `execute`：工具接收的是已解析的结构化参数，
    * 不是待执行的命令文本；命名上避免与"执行外部命令"混淆。

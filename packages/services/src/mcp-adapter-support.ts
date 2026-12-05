@@ -1,5 +1,22 @@
 import { pickChildProcessEnv, type McpServerConfig } from "@vela/shared";
 
+/** Servers can echo configured credentials in SDK errors. These messages also reach logs and model history. */
+export function safeMcpErrorMessage(error: unknown, config: McpServerConfig): string {
+  let message = error instanceof Error ? error.message : String(error);
+  const values = config.type === "stdio"
+    ? Object.entries(config.env ?? {}).filter(([key]) => /key|token|secret|password|auth|credential/i.test(key)).map(([, value]) => value)
+    : [...Object.values(config.headers ?? {}), ...(URL.parse(config.url)?.searchParams.values() ?? [])];
+  const sensitive = new Set(values);
+  for (const value of values) {
+    const token = /^(?:Bearer|Basic)\s+(.+)$/i.exec(value)?.[1];
+    if (token) sensitive.add(token);
+  }
+  for (const value of [...sensitive].filter(Boolean).sort((a, b) => b.length - a.length)) {
+    message = message.replaceAll(value, "[redacted]");
+  }
+  return message;
+}
+
 /**
  * MCP 适配器的运行时支撑：超时、环境变量白名单、错误判定。
  *

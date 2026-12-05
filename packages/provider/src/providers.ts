@@ -182,9 +182,10 @@ function resolveLanguageModel(
   reasoningFetch: ReasoningFetch,
 ): LanguageModel {
   if (input.kind === "anthropic") {
+    if (!input.apiKey) throw new Error("请先在模型设置中填写此供应商的 API Key。");
     const anthropic = createAnthropic({
       baseURL: modelBaseUrl(input.kind, input.baseUrl),
-      apiKey: input.apiKey ?? undefined,
+      apiKey: input.apiKey,
       fetch: reasoningFetch,
     });
     return anthropic(input.modelId);
@@ -238,8 +239,11 @@ async function* streamOnce(
     ...(params.maxTokens !== undefined ? { maxOutputTokens: params.maxTokens } : {}),
   });
 
+  const startedTools = new Set<string>();
+  const finalizedTools = new Set<string>();
+  let finished = false;
   for await (const chunk of result.fullStream) {
-    if (params.signal.aborted) return;
+    if (params.signal.aborted) throw abortError();
 
     switch (chunk.type) {
       case "text-delta":
@@ -251,6 +255,7 @@ async function* streamOnce(
         break;
 
       case "tool-input-start":
+        startedTools.add(chunk.id);
         yield {
           type: "toolCall.start",
           toolCallId: chunk.id,
@@ -272,6 +277,14 @@ async function* streamOnce(
 
       case "tool-call":
         // SDK 给出的最终对象：包含校验/修复后的 input，作为定稿依据。
+        if (chunk.invalid || finalizedTools.has(chunk.toolCallId)) {
+          throw new Error("模型返回了无效或重复的工具调用，本次工具未执行。");
+        }
+        if (!startedTools.has(chunk.toolCallId)) {
+          yield { type: "toolCall.start", toolCallId: chunk.toolCallId, toolName: chunk.toolName };
+          startedTools.add(chunk.toolCallId);
+        }
+        finalizedTools.add(chunk.toolCallId);
         yield {
           type: "toolCall.input",
           toolCallId: chunk.toolCallId,
@@ -284,12 +297,16 @@ async function* streamOnce(
         throw abortError();
 
       case "finish":
+        finished = true;
+        if (startedTools.size !== finalizedTools.size) {
+          throw new Error("模型在工具参数确认前结束了响应，本次工具未执行。");
+        }
         yield {
           type: "usage",
           inputTokens: chunk.totalUsage?.inputTokens ?? null,
           outputTokens: chunk.totalUsage?.outputTokens ?? null,
         };
-        yield { type: "finish", reason: mapFinishReason(chunk.finishReason) };
+        yield { type: "finish", reason: mapFinishReason(chunk.finishReason, chunk.rawFinishReason) };
         break;
 
       case "error":
@@ -306,6 +323,7 @@ async function* streamOnce(
 
   // 生成器可能因 abort 静默结束（不产生 abort chunk 的实现）；收尾前再确认一次。
   if (params.signal.aborted) throw abortError();
+  if (!finished) throw new Error("模型响应意外中断，未收到结束标记。");
 }
 
 function abortError(): Error {
@@ -316,12 +334,18 @@ function abortError(): Error {
 
 function mapFinishReason(
   reason: string | undefined,
+  raw: string | undefined,
 ): "stop" | "toolUse" | "length" | "error" | "content-filter" {
+  const original = raw?.trim().toLowerCase();
+  if (original === "refusal" || original === "sensitive" || original === "content_filter") return "content-filter";
+  if (original === "context_window_exceeded" || original === "model_context_window_exceeded" || original === "context_length_exceeded") {
+    throw new Error("model_context_window_exceeded");
+  }
+  if (reason === "stop") return "stop";
   if (reason === "tool-calls") return "toolUse";
   if (reason === "length") return "length";
   if (reason === "content-filter") return "content-filter";
-  if (reason === "error") return "error";
-  return "stop";
+  return "error";
 }
 
 function toStreamError(error: unknown): Error {

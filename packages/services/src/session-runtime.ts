@@ -42,7 +42,6 @@ import { SessionFramePublisher } from "./session-frame-publisher.js";
 import { SessionInputQueue } from "./session-input-queue.js";
 import { SessionPermissionCoordinator } from "./session-permission-coordinator.js";
 import { assertCanSend } from "./session-send-guard.js";
-import { TurnFileChangeTracker } from "./session-file-changes.js";
 import { SessionCompactor } from "./session-compactor.js";
 import { resolveCompactThreshold } from "./session-compaction.js";
 import { SessionFileChangeService } from "./session-file-change-service.js";
@@ -116,6 +115,7 @@ export class SessionRuntime {
    * 一一对应；Map 的插入顺序即交互顺序，快照按此顺序下发。
    */
   private readonly state = new SessionStateStore();
+  readonly onApprovalInbox = this.state.onApprovalInbox;
   /**
    * 会话级"已读文件"状态：跨 turn 持有（第 1 轮 Read 过，第 2 轮 Edit 仍算
    * "读过"）；按会话隔离，另一个会话不继承。
@@ -234,6 +234,10 @@ export class SessionRuntime {
     return this.activeTurns.has(sessionId) || this.manualCompactions.has(sessionId);
   }
 
+  hasActiveWork(sessionId: string): boolean {
+    return this.isRunning(sessionId) || this.subagents.hasRunning(sessionId);
+  }
+
   /** 会话是否仍存在。订阅前校验用：已删除的会话不能假装订阅成功。 */
   hasSession(sessionId: string): boolean {
     return this.deps.sessions.findById(sessionId) !== null;
@@ -284,9 +288,7 @@ export class SessionRuntime {
       onMicrocompact: (payload) =>
         this.compactor.persistMicrocompact(sessionId, payload),
     });
-    // 文件 checkpoint 按轮持有：同一文件多次写入只保留首次 before，
-    // 轮尾统一落库并在 header 上写聚合值（ZCode checkpoint 同职责）。
-    const fileChangeTracker = new TurnFileChangeTracker();
+    const checkpoints = this.deps.sessions.fileCheckpoints;
 
     let meta: SessionMetaState = {
       title: session.title,
@@ -376,6 +378,7 @@ export class SessionRuntime {
       const toolPolicy = createTurnToolPolicy(
         session.sessionKind,
         turn?.allowToolNames,
+        turn?.disallowToolNames,
       );
       const toolTable = createToolTableRefresher(
         this.deps.mcp,
@@ -407,7 +410,8 @@ export class SessionRuntime {
         ...(toolTable ? { refreshTools: toolTable.refreshTools } : {}),
         permissions: this.permissionBrokerFor(session, turn),
         readFileState: this.readStateFor(sessionId),
-        recordFileChange: (change) => fileChangeTracker.record(change),
+        prepareFileChange: (change) => checkpoints.prepare(sessionId, turnId, change),
+        recordFileChange: (change) => checkpoints.settle(sessionId, turnId, change, "applied"),
         readTodos: () => this.todosBySession.get(sessionId) ?? [],
         writeTodos: (todos) => {
           if (todos.length === 0) this.todosBySession.delete(sessionId);
@@ -464,16 +468,7 @@ export class SessionRuntime {
         this.activeTurns.get(sessionId),
         nowMs(),
       );
-      const fileChangeSummary = fileChangeTracker.summary();
-      if (fileChangeSummary) {
-        // checkpoint 先落库再写 header：header 一旦带 fileChanges 就代表
-        // "可以展开明细/撤销"，此时明细必须已经可读。
-        this.deps.sessions.fileCheckpoints.save(
-          sessionId,
-          turnId,
-          fileChangeTracker.list(),
-        );
-      }
+      const fileChangeSummary = checkpoints.summary(sessionId, turnId);
       finalizeTurnRow({
         sessions: this.deps.sessions,
         frames: this.frames,
@@ -485,7 +480,7 @@ export class SessionRuntime {
         ...(fileChangeSummary ? { fileChanges: fileChangeSummary } : {}),
       });
       this.activeTurns.delete(sessionId);
-      this.permissions.resolveAll(sessionId, "deny");
+      this.permissions.resolveTurn(sessionId);
       // 会话级规则不能随轮次清理：ZCode `persistPermissionUpdates()` 只调
       // `grantSessionPermission()` 累积进 PermissionService 的 sessionRules，
       // 生命周期与会话一致。此前在轮尾 forgetSession 让「本会话始终允许」

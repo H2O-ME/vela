@@ -35,7 +35,7 @@ export interface PermissionTurnState {
 
 export interface SessionPermissionCoordinatorDeps {
   state: SessionStateStore;
-  frames: SessionFramePublisher;
+  frames: Pick<SessionFramePublisher, "broadcastState">;
   activeTurn(sessionId: string): PermissionTurnState | undefined;
   applySessionRules(sessionId: string, rules: readonly PermissionRuleValue[]): void;
 }
@@ -176,7 +176,8 @@ export class SessionPermissionCoordinator {
     );
     if (decision === "allow" && allowRules.length > 0) {
       // Only rules the Host actually offered may outlive this prompt.
-      const offered = payload.options.flatMap((option) =>
+      const options = optionId ? payload.options.filter((option) => option.optionId === optionId) : payload.options;
+      const offered = options.flatMap((option) =>
         option.permissionUpdates?.flatMap((update) => update.rules) ?? []);
       if (!allowRules.every((rule) => offered.some((item) =>
         item.toolName === rule.toolName && item.ruleContent === rule.ruleContent))) {
@@ -197,16 +198,22 @@ export class SessionPermissionCoordinator {
    *  否则 child 轮已经结束、父会话还留着一条永远无法满足的审批。 */
   resolveAll(sessionId: string, decision: PermissionDecision): void {
     for (const entry of this.deps.state.pendingEntriesFor(sessionId)) {
-      this.deps.state.deletePending(entry.interaction.interactionId);
       entry.resolve(decision);
     }
     // 反向：这条会话自己作为 child 挂在父会话上的交互（删除 child 会话时用）。
     for (const entry of this.deps.state.pendingEntriesWithOrigin(
       sessionId,
     )) {
-      this.deps.state.deletePending(entry.interaction.interactionId);
       entry.resolve(decision);
     }
+  }
+
+  /** A finished parent turn must leave the requests of its still-running children available. */
+  resolveTurn(sessionId: string): void {
+    for (const entry of this.deps.state.pendingEntriesFor(sessionId)) {
+      if (!entry.interaction.origin) entry.resolve("deny");
+    }
+    for (const entry of this.deps.state.pendingEntriesWithOrigin(sessionId)) entry.resolve("deny");
   }
 
   private broadcast(sessionId: string): void {

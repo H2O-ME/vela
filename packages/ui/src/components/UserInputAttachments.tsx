@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { FileText, ImageIcon, LoaderCircle } from "lucide-react";
 import type { ChatAttachmentRef } from "@vela/shared";
-import { useVelaServices } from "../store/StoreProvider.js";
+import { useDismissOnApprovalNavigation, useVelaServices } from "../store/StoreProvider.js";
 import { t } from "../i18n/messages.js";
 
 /**
@@ -28,6 +28,7 @@ export function UserInputAttachments({
   const { attachmentService } = useVelaServices();
   const [thumbnails, setThumbnails] = useState<Record<string, string>>({});
   const [preview, setPreview] = useState<PreviewState | null>(null);
+  useDismissOnApprovalNavigation(preview !== null, () => setPreview(null));
   const [textContent, setTextContent] = useState<string | null>(null);
   const [textLoading, setTextLoading] = useState(false);
   const [textError, setTextError] = useState(false);

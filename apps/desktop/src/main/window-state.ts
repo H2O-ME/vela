@@ -74,6 +74,7 @@ export function attachWindowStatePersistence(
   onSaveError: (error: unknown) => void = () => undefined,
 ): void {
   let resizeTimer: ReturnType<typeof setTimeout> | null = null;
+  let lastSave = Promise.resolve();
 
   const persistCurrentState = (): void => {
     if (win.isDestroyed()) return;
@@ -83,7 +84,7 @@ export function attachWindowStatePersistence(
       height: Math.max(MIN_WINDOW_HEIGHT, Math.floor(bounds.height)),
       maximized: win.isMaximized(),
     };
-    void save(state).catch(onSaveError);
+    lastSave = lastSave.then(() => save(state)).catch(onSaveError);
   };
 
   const clearResizeTimer = (): void => {

@@ -43,6 +43,11 @@ export const PlatformChannels = {
   PickDirectory: "vela:pick-directory",
   GetTheme: "vela:get-theme",
   HostExited: "vela:host-exited",
+  GetApprovalAlerts: "vela:get-approval-alerts",
+  SetApprovalAlerts: "vela:set-approval-alerts",
+  ApprovalActivationReady: "vela:approval-activation-ready",
+  ApprovalActivated: "vela:approval-activated",
+  ApprovalActivationHandled: "vela:approval-activation-handled",
   ServicePort: "vela:service-port",
   /**
    * renderer → preload 的就绪信号，用于交付 ServicePort。

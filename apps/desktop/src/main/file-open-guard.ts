@@ -1,4 +1,3 @@
-import { realpath } from "node:fs/promises";
 import { basename, win32 } from "node:path";
 import { BrowserWindow, dialog } from "electron";
 
@@ -71,14 +70,13 @@ function fileExtension(path: string): string {
     .trim()
     .toLowerCase();
   const dot = name.lastIndexOf(".");
-  return dot > 0 ? name.slice(dot + 1) : "";
+  return dot >= 0 ? name.slice(dot + 1) : "";
 }
 
 /** 路径本身或其真实目标（符号链接）命中当前平台的可执行类后缀时返回 true。 */
-export async function isExecutableFilePath(path: string): Promise<boolean> {
+export function isExecutableFilePath(path: string, target: string): boolean {
   const extensions = EXECUTABLE_EXTENSIONS[process.platform];
   if (!extensions) return false;
-  const target = await realpath(path).catch(() => path);
   return (
     extensions.has(fileExtension(path)) || extensions.has(fileExtension(target))
   );

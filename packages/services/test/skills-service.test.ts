@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { readSkillFrontmatter } from "../src/skills/frontmatter.js";
@@ -275,6 +275,36 @@ test("list：description 超 1024 字符跳过该技能并产诊断（不截断�
         ),
       );
     });
+  });
+});
+
+test("project skill links stay within the worktree and user-installed links keep user scope", async (t) => {
+  await withTempDir(async (dir) => {
+    const home = join(dir, "home");
+    const repo = join(dir, "repo");
+    const workspace = join(repo, "app");
+    const projectSkills = join(workspace, ".agents", "skills");
+    const userSkills = join(home, ".agents", "skills");
+    await mkdir(join(repo, ".git"), { recursive: true });
+    await mkdir(projectSkills, { recursive: true });
+    await mkdir(userSkills, { recursive: true });
+    await writeSkill(repo, "docs/review", "---\nname: review\n---\nReview.");
+    await writeSkill(dir, "personal", "---\nname: personal\n---\nPersonal.");
+    const linkType = process.platform === "win32" ? "junction" : "dir";
+    try {
+      await symlink(join(repo, "docs/review"), join(projectSkills, "review"), linkType);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EPERM") throw error;
+      t.skip("The current environment does not permit directory links");
+      return;
+    }
+    await symlink(join(dir, "personal"), join(projectSkills, "personal"), linkType);
+    await symlink(join(dir, "personal"), join(userSkills, "personal"), linkType);
+    const { service } = createSkillsService({ homeDirectory: home, stateFilePath: join(home, "state.json") });
+    const { skills } = await service.list({ workspacePath: workspace });
+    assert.deepEqual(skills.map(({ name, scope }) => [name, scope]), [
+      ["personal", "user"], ["review", "workspace"],
+    ]);
   });
 });
 

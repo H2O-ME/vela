@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer } from "electron";
 import { PlatformChannels } from "@vela/shared/channels";
+import type { PendingApprovalRef } from "@vela/shared";
 
 /**
  * Preload：renderer 与原生能力之间的唯一桥梁。
@@ -30,6 +31,18 @@ contextBridge.exposeInMainWorld("vela", {
   getTheme: (): Promise<"light" | "dark"> =>
     ipcRenderer.invoke(PlatformChannels.GetTheme),
   platform: process.platform,
+  approvalNotifications: {
+    getEnabled: (): Promise<boolean> => ipcRenderer.invoke(PlatformChannels.GetApprovalAlerts),
+    setEnabled: (enabled: boolean): Promise<void> => ipcRenderer.invoke(PlatformChannels.SetApprovalAlerts, enabled),
+    onActivated: (handler: (target: PendingApprovalRef) => void): (() => void) => {
+      const listener = (_event: unknown, target: PendingApprovalRef) => handler(target);
+      ipcRenderer.on(PlatformChannels.ApprovalActivated, listener);
+      ipcRenderer.send(PlatformChannels.ApprovalActivationReady);
+      return () => ipcRenderer.off(PlatformChannels.ApprovalActivated, listener);
+    },
+    handled: (target: PendingApprovalRef): void =>
+      ipcRenderer.send(PlatformChannels.ApprovalActivationHandled, target),
+  },
   showItemInFolder: (absolutePath: string): Promise<void> =>
     ipcRenderer.invoke(PlatformChannels.ShowItemInFolder, absolutePath),
   openPath: (absolutePath: string): Promise<void> =>
@@ -82,11 +95,16 @@ window.addEventListener("message", (event) => {
 });
 
 /** Host 崩溃通知：renderer 需要知道"连接为什么断了"，而不是无限等待。 */
+let lastHostExit: { code: number } | undefined;
+ipcRenderer.on(PlatformChannels.HostExited, (_event, payload: { code: number }) => {
+  lastHostExit = payload;
+});
 contextBridge.exposeInMainWorld("velaHostEvents", {
   onExited: (handler: (payload: { code: number }) => void) => {
     const listener = (_event: unknown, payload: { code: number }) =>
       handler(payload);
     ipcRenderer.on(PlatformChannels.HostExited, listener);
+    if (lastHostExit) handler(lastHostExit);
     return () => ipcRenderer.off(PlatformChannels.HostExited, listener);
   },
 });

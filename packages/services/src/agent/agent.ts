@@ -1,4 +1,5 @@
 import type {
+  ApprovalInboxSnapshot,
   ChatAttachmentRef,
   ConversationFrame,
   ExternalReadScope,
@@ -31,6 +32,10 @@ import type { SessionRuntime } from "#src/session-runtime.js";
  */
 export class AgentService implements IAgentService {
   constructor(private readonly runtime: SessionRuntime) {}
+
+  onDynamicApprovalInbox(): Event<ApprovalInboxSnapshot> {
+    return this.runtime.onApprovalInbox;
+  }
 
   onDynamicSessionEvent(params: {
     sessionId: string;

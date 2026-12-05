@@ -99,6 +99,8 @@ export const providerViewSchema = z
     kind: providerKindSchema,
     baseUrl: z.string().nullable(),
     hasApiKey: z.boolean(),
+    /** 已存的凭据暂时无法解密；hasApiKey 只表示目前可用。 */
+    apiKeyUnavailable: z.literal(true).optional(),
     models: z.array(providerModelSchema),
     enabled: z.boolean(),
     isBuiltin: z.boolean(),
@@ -158,7 +160,7 @@ export const cloudModelSetupResultSchema = z.discriminatedUnion("ok", [
   z.object({ ok: z.literal(true), provider: providerViewSchema }).strict(),
   z.object({
     ok: z.literal(false),
-    reason: z.enum(["address", "missing-key", "endpoint-changed", "authentication",
+    reason: z.enum(["address", "missing-key", "unreadable-key", "key-storage", "endpoint-changed", "authentication",
       "permission", "model", "rate-limit", "timeout", "network", "service", "response", "changed"]),
   }).strict(),
 ]);

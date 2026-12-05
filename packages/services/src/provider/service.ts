@@ -33,6 +33,7 @@ export class ProviderService implements IProviderService {
       return { ok: false, reason: "address" };
     }
 
+    if (!input.apiKey && existing?.apiKeyUnavailable) return { ok: false, reason: "unreadable-key" };
     if (!input.apiKey && existing?.hasApiKey &&
         (existing.kind !== input.kind ||
          modelBaseUrl(existing.kind, existing.baseUrl) !== modelBaseUrl(input.kind, input.baseUrl))) {
@@ -48,6 +49,7 @@ export class ProviderService implements IProviderService {
 
     const latest = existing ? findExisting() : undefined;
     if (existing && (!latest || latest.kind !== existing.kind || latest.baseUrl !== existing.baseUrl ||
+        latest.apiKeyUnavailable !== existing.apiKeyUnavailable ||
         (!input.apiKey && this.providers.readSecret(existing.id) !== key))) {
       return { ok: false, reason: "changed" };
     }
@@ -58,12 +60,19 @@ export class ProviderService implements IProviderService {
     } else {
       models.push({ id: input.modelId, name: input.modelId, contextWindow: null, enabled: true, supportsTools: true });
     }
-    const provider = this.providers.upsert({
-      ...(latest ? { id: latest.id } : {}), name: latest?.name ?? input.name,
-      kind: input.kind, baseUrl: input.baseUrl, enabled: true, models,
-      ...(input.apiKey ? { apiKey: input.apiKey } : {}),
-    });
-    return { ok: true, provider };
+    try {
+      const provider = this.providers.upsert({
+        ...(latest ? { id: latest.id } : {}), name: latest?.name ?? input.name,
+        kind: input.kind, baseUrl: input.baseUrl, enabled: true, models,
+        ...(input.apiKey ? { apiKey: input.apiKey } : {}),
+      });
+      return { ok: true, provider };
+    } catch (error) {
+      if (error instanceof Error && error.message === "provider.credential-storage-unavailable") {
+        return { ok: false, reason: "key-storage" };
+      }
+      throw error;
+    }
   }
 
   async upsert(input: {
@@ -83,7 +92,7 @@ export class ProviderService implements IProviderService {
   }): Promise<ProviderView> {
     if (input.id && !input.apiKey) {
       const saved = this.providers.listViews().find((provider) => provider.id === input.id);
-      if (saved?.hasApiKey) {
+      if (saved?.hasApiKey || saved?.apiKeyUnavailable) {
         const baseUrl = input.baseUrl === undefined ? saved.baseUrl : input.baseUrl;
         if (input.kind !== saved.kind || modelBaseUrl(input.kind, baseUrl) !== modelBaseUrl(saved.kind, saved.baseUrl)) {
           throw new Error("接口地址或协议已改变，请重新输入用于此地址的 API Key。");

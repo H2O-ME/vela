@@ -91,7 +91,7 @@ export const conversationMessages = {
   "chat.changeSummary.openInEditor": "在编辑器中打开",
   "chat.changeSummary.rewindDialog.title": "撤销文件改动",
   "chat.changeSummary.rewindDialog.description":
-    "撤销前会重新检查当前文件内容；如果文件已被其他进程改过，本次不会写入任何文件。",
+    "Vela 会核对当前文件内容并还原本轮改动。发现其他修改时会停止撤销。",
   "chat.changeSummary.rewindDialog.loading": "正在检查可撤销文件…",
   "chat.changeSummary.rewindDialog.safeTitle": "可安全撤销 {count}",
   "chat.changeSummary.rewindDialog.unsafeTitle": "不能安全撤销 {count}",
@@ -100,8 +100,11 @@ export const conversationMessages = {
   "chat.changeSummary.rewindDialog.noPreview": "暂时没有预检结果。",
   "chat.changeSummary.rewindDialog.confirm": "撤销文件",
   "chat.changeSummary.rewindDialog.cannotApply":
-    "存在不能安全撤销的文件，未写入任何文件。",
+    "文件状态已变化，请重新检查后再撤销。",
+  "chat.changeSummary.rewindDialog.uncertain": "部分文件的最终内容待核对，请检查下方标记的文件。",
   "chat.changeSummary.rewindDialog.error": "文件撤销请求失败，请稍后再试。",
+  "chat.changeSummary.rewindDialog.reason.uncertainWrite": "写入中断，无法确认最终内容。请手动核对这个文件。",
+  "chat.changeSummary.uncertain": "写入结果待核对",
   "chat.changeSummary.rewindDialog.reason.externalModified":
     "当前文件已被外部修改",
   "chat.changeSummary.rewindDialog.reason.fileMissing":

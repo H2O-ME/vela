@@ -12,6 +12,7 @@ import {
   ModelRetryReason,
 } from "../src/retry.js";
 import { createRetryableStream } from "../src/stream-retry.js";
+import { createModelProvider } from "../src/providers.js";
 
 /**
  * 模型请求重试与失败分类的单元测试。
@@ -27,6 +28,33 @@ const quickRetry = resolveRetryOptions(
   { maxAttempts: 3, baseDelayMs: 0, maxDelayMs: 0, jitter: false },
   {},
 );
+
+test("SDK stream retains nonstandard finish reasons for empty retry and filtering", async (t) => {
+  const finishes = ["unrecognized", "stop", "sensitive", "model_context_window_exceeded"];
+  const calls: string[] = [];
+  t.mock.method(globalThis, "fetch", async () => {
+    const reason = finishes[calls.length];
+    assert.ok(reason);
+    calls.push(reason);
+    const chunk = { id: "fixture", model: "test", choices: [
+      { index: 0, delta: reason === "stop" ? { content: "recovered" } : {}, finish_reason: reason },
+    ] };
+    return new Response("data: " + JSON.stringify(chunk) + "\n\ndata: [DONE]\n\n", {
+      headers: { "content-type": "text/event-stream" },
+    });
+  });
+  const options = { providerId: "test", modelId: "test", kind: "openai-compatible", apiKey: "fixture",
+    baseUrl: "https://test.invalid/v1", retry: quickRetry };
+  const provider = createModelProvider(options);
+  const run = () => collect(provider.streamChat({ messages: [{ role: "user", content: "test" }],
+    systemPrompt: "", tools: [], signal: new AbortController().signal }));
+  assert.ok((await run()).some(event => event.type === "text.delta" && event.text === "recovered"));
+  assert.deepEqual(calls, finishes.slice(0, 2));
+  assert.deepEqual((await run()).at(-1), { type: "finish", reason: "content-filter" });
+  await assert.rejects(run(), /context_window_exceeded/);
+  assert.deepEqual(calls, finishes);
+  assert.throws(() => createModelProvider({ ...options, kind: "anthropic", apiKey: null }), /API Key/);
+});
 
 async function collect(
   stream: AsyncIterable<StreamEvent>,

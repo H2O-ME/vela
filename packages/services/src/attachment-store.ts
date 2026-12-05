@@ -1,8 +1,9 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   CHAT_ATTACHMENT_LIMITS,
   createId,
+  inferAttachmentMediaType,
   resolveAttachmentKind,
   type ChatAttachmentRef,
 } from "@vela/shared";
@@ -43,21 +44,17 @@ export class AttachmentStore implements AttachmentContentReader {
   async put(input: AttachmentPutInput): Promise<ChatAttachmentRef> {
     const name = input.name.trim();
     if (!name) throw new Error("attachment.invalid-name");
-    const kind = resolveAttachmentKind(name, input.mediaType);
+    const mediaType = inferAttachmentMediaType(name, input.mediaType);
+    const kind = resolveAttachmentKind(name, mediaType);
     if (!kind) throw new Error("attachment.unsupported-type");
 
-    let bytes: Buffer;
-    try {
-      bytes = Buffer.from(input.dataBase64, "base64");
-    } catch {
-      throw new Error("attachment.invalid-content");
-    }
-    if (bytes.length === 0) throw new Error("attachment.invalid-content");
     const maxBytes =
       kind === "image" ? CHAT_ATTACHMENT_LIMITS.maxImageBytes : CHAT_ATTACHMENT_LIMITS.maxTextBytes;
+    if (input.dataBase64.length > 4 * Math.ceil(maxBytes / 3)) throw new Error("attachment.too-large");
+    const bytes = Buffer.from(input.dataBase64, "base64");
+    if (bytes.length === 0) throw new Error("attachment.invalid-content");
     if (bytes.length > maxBytes) throw new Error("attachment.too-large");
 
-    const mediaType = normalizeMediaType(input.mediaType, name);
     const ref: ChatAttachmentRef = {
       id: createId("att"),
       name,
@@ -68,7 +65,12 @@ export class AttachmentStore implements AttachmentContentReader {
 
     await mkdir(this.directory, { recursive: true });
     await writeFile(this.attachmentPath(ref.id), bytes);
-    await writeFile(this.metaPath(ref.id), JSON.stringify(ref), "utf8");
+    try {
+      await writeFile(this.metaPath(ref.id), JSON.stringify(ref), "utf8");
+    } catch (error) {
+      await unlink(this.attachmentPath(ref.id)).catch(() => {});
+      throw error;
+    }
     return ref;
   }
 
@@ -117,16 +119,4 @@ export class AttachmentStore implements AttachmentContentReader {
   private metaPath(attachmentId: string): string {
     return join(this.directory, `${attachmentId}.json`);
   }
-}
-
-/** 空 MIME 时按扩展名兜底（浏览器对 .ts/.md 常给空字符串）。 */
-function normalizeMediaType(mediaType: string, name: string): string {
-  const normalized = mediaType.split(";", 1)[0]?.trim().toLowerCase() ?? "";
-  if (normalized.length > 0) return normalized;
-  const extension = name.includes(".") ? name.slice(name.lastIndexOf(".") + 1).toLowerCase() : "";
-  if (extension === "png") return "image/png";
-  if (extension === "jpg" || extension === "jpeg") return "image/jpeg";
-  if (extension === "webp") return "image/webp";
-  if (extension === "gif") return "image/gif";
-  return "text/plain";
 }

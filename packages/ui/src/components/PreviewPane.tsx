@@ -22,7 +22,7 @@ import {
   inferImageMediaType,
   type MediaPreviewKind,
 } from "@vela/shared";
-import { useVelaServices } from "../store/StoreProvider.js";
+import { useVelaServices, useVelaStore } from "../store/StoreProvider.js";
 import { t } from "../i18n/messages.js";
 import {
   CODE_HIGHLIGHT_MAX_CHARS,
@@ -98,6 +98,7 @@ export function PreviewPane({
   relativePath: string;
 }) {
   const { fileService } = useVelaServices();
+  const setError = useVelaStore((store) => store.setError);
   const [state, setState] = useState<PreviewState>({ status: "loading" });
   // 面包屑段（ZCode normalizeBreadcrumbPathSegments 同职责）：按 / 拆相对路径。
   const pathSegments = useMemo(
@@ -308,7 +309,7 @@ export function PreviewPane({
                 const root = rootPath.replace(/[\\/]+$/, "");
                 void window.vela?.openPath(
                   `${root}${separator}${relativePath.split("/").join(separator)}`,
-                );
+                ).catch((error: unknown) => setError(error instanceof Error ? error.message : String(error)));
               }}
               className="flex size-7 shrink-0 items-center justify-center rounded-md text-[var(--color-foreground-subtle)] transition-colors hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-foreground)]"
             >

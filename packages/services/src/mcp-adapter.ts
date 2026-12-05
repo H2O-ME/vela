@@ -28,6 +28,7 @@ import {
   isNotConnectedError,
   isPeerAnsweredError,
   isTimeoutError,
+  safeMcpErrorMessage,
   sameConfig,
   withTimeout,
 } from "./mcp-adapter-support.js";
@@ -360,7 +361,11 @@ export class McpAdapter implements McpPort {
         await this.closeRecord(record);
         this.fail(request.serverName, record, error, "unexpected_disconnect");
       }
-      throw error;
+      const message = safeMcpErrorMessage(error, record.config);
+      if (error instanceof Error && message === error.message) throw error;
+      const sanitized = new Error(message);
+      if (error instanceof Error) sanitized.name = error.name;
+      throw sanitized;
     }
   }
 
@@ -543,7 +548,7 @@ export class McpAdapter implements McpPort {
   ): McpServerStatus {
     // 配置替换或 Host 退出已主动取消本次握手，不覆盖新记录或记录为启动故障。
     if (this.records.get(name) !== record) return { kind: "disconnected", toolCount: 0 };
-    const message = error instanceof Error ? error.message : String(error);
+    const message = safeMcpErrorMessage(error, record.config);
     record.status = {
       kind: "failed",
       toolCount: 0,

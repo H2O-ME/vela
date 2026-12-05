@@ -5,6 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { openDatabase } from "@vela/db";
+import { parseSubagentMarkdown, serializeSubagentMarkdown } from "@vela/shared";
+import { toRuntimeAgentProfile, type AgentProfile } from "../src/subagent/profiles.js";
 import type { ConversationRowOf, SubagentCompletionNotification } from "@vela/shared";
 import {
   ProjectRepository,
@@ -65,7 +67,7 @@ interface Harness {
   dispose(): void;
 }
 
-async function createHarness(provider: ModelProvider): Promise<Harness> {
+async function createHarness(provider: ModelProvider, profiles?: AgentProfile[]): Promise<Harness> {
   const unique = randomUUID();
   const database = await openDatabase(join(dir, "db-" + unique + ".sqlite"));
   const projects = new ProjectRepository(database.db, database.sqlite);
@@ -80,7 +82,7 @@ async function createHarness(provider: ModelProvider): Promise<Harness> {
     model: { providerId: "mock", modelId: "mock-1" },
   });
 
-  const service = new SubagentService({ sessions, agentsDir });
+  const service = new SubagentService({ sessions, agentsDir, listProfiles: profiles && (async () => profiles) });
   const runtime = new SessionRuntime({
     sessions,
     projects,
@@ -390,5 +392,40 @@ test("general-purpose keeps write tools but never the dispatch tools", async () 
     assert.equal(childTools.includes("Edit"), true);
   } finally {
     harness.dispose();
+  }
+});
+
+test("saved custom tool rules reach the child provider, including an explicit empty allowlist", async () => {
+  for (const allowed of [[], ["*"]]) {
+    const content = serializeSubagentMarkdown({
+      name: "reviewer", description: "Review", systemPrompt: "Review the project.",
+      tools: allowed, disallowedTools: ["Write"],
+    });
+    const parsed = parseSubagentMarkdown({ content, path: "/profiles/reviewer.md", scope: "user" });
+    const profile = toRuntimeAgentProfile(parsed.agent!)!;
+    const provider = scriptedProvider([
+      [{ type: "text.delta", text: "Reviewed." }, { type: "finish", reason: "stop" }],
+      [{ type: "text.delta", text: "Received." }, { type: "finish", reason: "stop" }],
+    ]);
+    const harness = await createHarness(provider, [profile, { ...profile, name: "legacy", disallowedTools: ["Bash(git:*)"] }]);
+    try {
+      const request = {
+        parentSessionId: harness.parentSessionId, parentToolCallId: "review",
+        agentType: "reviewer", description: "review", prompt: "review",
+        workingDirectory: harness.projectRoot, parentToolNames: [], permissionMode: "build" as const,
+      };
+      await assert.rejects(harness.service.start({ ...request, agentType: "legacy" }), /disallowedTools/);
+      await assert.rejects(harness.service.start({ ...request, agentType: "missing" }));
+      await harness.service.start(request);
+      await waitFor(() => harness.notifications.length > 0, "review completed");
+      const names = (provider.calls[0]!.tools ?? []).map((tool) => tool.name);
+      if (!allowed.length) assert.deepEqual(names, []);
+      else {
+        assert.ok(names.includes("Read"));
+        assert.ok(!names.includes("Write"));
+      }
+    } finally {
+      harness.dispose();
+    }
   }
 });

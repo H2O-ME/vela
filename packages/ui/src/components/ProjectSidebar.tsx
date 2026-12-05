@@ -10,6 +10,7 @@ import {
 import { Sidebar, SidebarDragRegion } from "./Sidebar.js";
 import { SidebarTaskRow } from "./SidebarTaskRow.js";
 import { EmptyProjects } from "./sidebar/SidebarParts.js";
+import { ApprovalInbox } from "./sidebar/ApprovalInbox.js";
 import { SidebarSessionViews } from "./sidebar/SidebarSessionViews.js";
 import {
   ProjectContextItems,
@@ -366,6 +367,7 @@ export function ProjectSidebar({
             {t("workspaceSidebar.addProject")}
           </span>
         </button>
+        <ApprovalInbox />
       </div>
 
       <div className="flex min-h-0 flex-1 flex-col border-t border-[var(--color-border)]/50 pt-3">

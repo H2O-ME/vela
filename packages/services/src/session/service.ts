@@ -27,6 +27,7 @@ import { logEpochOf } from "#src/session-snapshot.js";
  */
 export interface SessionRuntimeControl {
   isRunning(sessionId: string): boolean;
+  hasActiveWork(sessionId: string): boolean;
   forgetSession(sessionId: string): void;
   fileChangesFor(sessionId: string, turnId: string): TurnFileChangeItem[];
   previewFileRewind(
@@ -72,6 +73,7 @@ export class SessionService implements ISessionService {
     permissionMode?: SessionPermissionMode;
     unread?: boolean;
   }): Promise<Session> {
+    if (input.archived && this.runtime?.hasActiveWork(input.sessionId)) throw new Error("session.active-work");
     return this.sessions.patch(input.sessionId, {
       ...(input.title !== undefined ? { title: input.title } : {}),
       ...(input.archived !== undefined ? { archived: input.archived } : {}),
@@ -84,8 +86,8 @@ export class SessionService implements ISessionService {
   }
 
   async remove(input: { sessionId: string }): Promise<{ ok: true }> {
-    if (this.runtime?.isRunning(input.sessionId)) {
-      throw new Error("session.busy");
+    if (this.runtime?.hasActiveWork(input.sessionId)) {
+      throw new Error("session.active-work");
     }
     this.sessions.remove(input.sessionId);
     this.runtime?.forgetSession(input.sessionId);
@@ -114,7 +116,7 @@ export class SessionService implements ISessionService {
         blockedReason: "not-archived",
       };
     }
-    if (this.runtime?.isRunning(session.id)) {
+    if (this.runtime?.hasActiveWork(session.id)) {
       return {
         sessionId: session.id,
         revision: String(seq),
@@ -142,8 +144,8 @@ export class SessionService implements ISessionService {
     if (!Number.isSafeInteger(expectedSeq) || expectedSeq < 0) {
       throw new Error("session.changed");
     }
-    if (this.runtime?.isRunning(input.sessionId)) {
-      throw new Error("session.busy");
+    if (this.runtime?.hasActiveWork(input.sessionId)) {
+      throw new Error("session.active-work");
     }
     this.sessions.purge(input.sessionId, expectedSeq);
     this.runtime?.forgetSession(input.sessionId);

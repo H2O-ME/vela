@@ -80,10 +80,9 @@ export function AgentFormView({
   const handleToolsModeChange = (mode: AgentFormDraft["toolsMode"]): void => {
     // 从「全部」切到「自定义」时，ZCode 预选全部已知工具（`setSelectedTools([...TOOL_OPTIONS])`），
     // 避免用户看到空勾选而以为没有工具可用。
-    if (mode === "custom" && selectedTools.length === 0) {
-      update("toolsText", [...TOOL_OPTIONS].join(", "));
-    }
-    update("toolsMode", mode);
+    onDraftChange({ ...draft, toolsMode: mode,
+      toolsText: mode === "custom" && selectedTools.length === 0
+        ? TOOL_OPTIONS.join(", ") : draft.toolsText });
   };
   // 照 ZCode `SubagentsSection.validate()`：名称 3–50 且只允许字母数字连字符，
   // 描述 / 系统提示词非空。服务侧 `validateUserAgentConfig` 是同一套约束，

@@ -1,6 +1,7 @@
 import { createMessagePortTransport, type MessagePortLike } from "@vela/rpc";
 import { createHost } from "@vela/services/node";
 import type { VelaHost } from "@vela/services/node";
+import type { IDisposable } from "@vela/rpc";
 
 /**
  * Host 进程入口（utilityProcess）。
@@ -14,6 +15,7 @@ import type { VelaHost } from "@vela/services/node";
 
 let host: VelaHost | null = null;
 let closing = false;
+let approvalSubscription: IDisposable | undefined;
 
 process.parentPort.on("message", (event) => {
   const message = event.data as { type?: string } | undefined;
@@ -61,6 +63,11 @@ async function bootstrap(port: MessagePortLike): Promise<void> {
     // 通知主进程：可以把这个端口交给 renderer 了。
     // 之前主进程 spawn 后立刻投递端口，renderer 的首个 RPC 可能在
     // `createHost` 完成之前到达，撞上"未知频道"超时。
+    if (process.platform === "win32") {
+      approvalSubscription = host.services.agentService.onDynamicApprovalInbox({})((snapshot) => {
+        if (snapshot.added) process.parentPort.postMessage({ type: "approval-requested", ...snapshot.added });
+      });
+    }
     process.parentPort.postMessage({ type: "host-ready" });
   } catch (error) {
     // 启动失败必须让进程退出并让主进程感知：否则窗口会一直停在"连接中"。
@@ -84,6 +91,7 @@ process.on("unhandledRejection", (reason) => {
 
 async function stopHost(): Promise<void> {
   try {
+    approvalSubscription?.dispose();
     await host?.dispose();
     process.exit(0);
   } catch (error) {

@@ -172,6 +172,7 @@ export interface RunTurnInput {
   readFileState?: ReadFileStateMap;
   /** 本轮文件写入 checkpoint 上报；runtime 用它汇总轮尾文件变更与撤销数据。 */
   recordFileChange?: ToolContext["recordFileChange"];
+  prepareFileChange?: ToolContext["prepareFileChange"];
   /** 会话任务清单读写（TodoRead / TodoWrite）。 */
   readTodos?: ToolContext["readTodos"];
   writeTodos?: ToolContext["writeTodos"];
@@ -405,6 +406,7 @@ async function executeToolCall(
       ...(input.recordFileChange
         ? { recordFileChange: input.recordFileChange }
         : {}),
+      ...(input.prepareFileChange ? { prepareFileChange: input.prepareFileChange } : {}),
       ...(input.readTodos ? { readTodos: input.readTodos } : {}),
       ...(input.writeTodos ? { writeTodos: input.writeTodos } : {}),
       onBeforeInvoke: reportStart,
@@ -484,8 +486,6 @@ async function runModelRound(
 ): Promise<ModelRound> {
   const assistantText: string[] = [];
   const toolCalls = new Map<string, ToolCallPart>();
-  const finishReason: FinishReason = "stop";
-
   // 参数文本按 toolCallId 累积，供 onToolCallScheduled 解析后一并上报，
   // 与 ZCode 的 `tool_input_delta` / `finalizeStreamingToolInput` 分工一致。
   const inputTexts = new Map<string, string>();
@@ -499,7 +499,7 @@ async function runModelRound(
     signal: input.signal,
   });
 
-  let finalReason: FinishReason = finishReason;
+  let finalReason: FinishReason = "stop";
   for await (const event of stream) {
     throwIfAborted(input.signal);
     switch (event.type) {
@@ -554,6 +554,10 @@ async function runModelRound(
         break;
     }
   }
+
+  // A failed/filtered stream can still contain tool-call chunks, but it never authorizes execution.
+  if (finalReason === "content-filter") throw new Error("content_filter");
+  if (finalReason === "error") throw new Error("模型未正常完成响应，本次工具未执行。");
 
   // 参数定稿：ZCode 在 `tool_call` 事实到达时投递 ToolCallScheduled，携带解析后的 input。
   for (const call of toolCalls.values()) {

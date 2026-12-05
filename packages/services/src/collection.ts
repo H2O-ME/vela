@@ -15,8 +15,8 @@ export interface SchemaLike<T = unknown> {
   parse(input: unknown): T;
 }
 
-export type MethodValidators = Record<
-  string,
+export type MethodValidators<K extends string = string> = Record<
+  K,
   { params?: SchemaLike; result?: SchemaLike }
 >;
 
@@ -32,37 +32,33 @@ export type MethodValidators = Record<
  *
  * ```ts
  * const services = new ServiceCollection()
- *   .register(IProjectService, projectService, { add: { params: projectAddParams } })
- *   .register(ISessionService, sessionService);
+ *   .register(IProjectService, projectService, projectMethods)
+ *   .register(ISessionService, sessionService, sessionMethods);
  * services.exposeOnChannelServer(channelServer);
  * ```
  */
 export class ServiceCollection {
-  private readonly _services = new Map<string, unknown>();
-  private readonly _validators = new Map<string, MethodValidators>();
+  private readonly _services = new Map<string, { instance: unknown; validators: MethodValidators }>();
 
   register<T>(
     descriptor: ServiceDescriptor<T>,
-    instance: T,
-    validators: MethodValidators = {},
+    instance: NoInfer<T>,
+    validators: MethodValidators<Extract<keyof NoInfer<T>, string>>,
   ): this {
-    this._services.set(descriptor.channelName, instance);
-    if (Object.keys(validators).length > 0) {
-      this._validators.set(descriptor.channelName, validators);
-    }
+    this._services.set(descriptor.channelName, { instance, validators });
     return this;
   }
 
   get<T>(descriptor: ServiceDescriptor<T>): T {
-    const instance = this._services.get(descriptor.channelName);
-    if (!instance) {
+    const registered = this._services.get(descriptor.channelName);
+    if (!registered) {
       throw new Error("Service not registered: " + descriptor.channelName);
     }
-    return instance as T;
+    return registered.instance as T;
   }
 
   getOptional<T>(descriptor: ServiceDescriptor<T>): T | undefined {
-    return this._services.get(descriptor.channelName) as T | undefined;
+    return this._services.get(descriptor.channelName)?.instance as T | undefined;
   }
 
   /**
@@ -76,14 +72,10 @@ export class ServiceCollection {
     server: IChannelServer,
     overrides: ReadonlyMap<string, unknown> = new Map(),
   ): void {
-    for (const [channelName, instance] of this._services) {
+    for (const [channelName, { instance, validators }] of this._services) {
       const selected = overrides.get(channelName) ?? instance;
       const channel = ProxyChannel.fromService(selected as Record<string, unknown>);
-      const validators = this._validators.get(channelName);
-      server.registerChannel(
-        channelName,
-        validators ? withValidators(channel, validators) : channel,
-      );
+      server.registerChannel(channelName, withValidators(channel, validators));
     }
   }
 
@@ -97,20 +89,24 @@ export class ServiceCollection {
  * 在频道边界套一层校验。
  *
  * 放在这里而不是每个服务实现里：服务实现只关心业务，校验是协议关注点；
- * 而且只在 `call` 上做——`listen` 的参数是订阅键（如 sessionId），
- * 由服务自己校验更合适（它才知道订阅是否合法）。
+ * 普通调用与事件订阅各自只允许声明过的契约入口。
  */
 function withValidators<TContext>(
   channel: IServerChannel<TContext>,
   validators: MethodValidators,
 ): IServerChannel<TContext> {
   return {
-    listen: (ctx, event, arg) => channel.listen(ctx, event, arg),
+    listen: (ctx, event, arg) => {
+      if (!Object.hasOwn(validators, event) || !/^on[A-Z]/.test(event)) throw new Error("Unknown service event");
+      const rules = validators[event]!;
+      return channel.listen(ctx, event, rules.params ? rules.params.parse(arg ?? {}) : arg);
+    },
     call: async <T>(ctx: TContext, command: string, arg?: unknown, token?: CancellationToken) => {
-      const rules = validators[command];
-      const params = rules?.params ? rules.params.parse(arg ?? {}) : arg;
+      if (!Object.hasOwn(validators, command) || /^on[A-Z]/.test(command)) throw new Error("Unknown service method");
+      const rules = validators[command]!;
+      const params = rules.params ? rules.params.parse(arg ?? {}) : arg;
       const result: unknown = await channel.call<T>(ctx, command, params, token);
-      return (rules?.result ? rules.result.parse(result) : result) as T;
+      return (rules.result ? rules.result.parse(result) : result) as T;
     },
   };
 }

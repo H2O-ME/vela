@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Info } from "lucide-react";
 import type { PermissionOption } from "@vela/shared";
 import { useVelaStore } from "../store/StoreProvider.js";
+import { approvalForCard } from "../store/approvalInbox.js";
 import { Button } from "./ui/button.js";
 import { ComposerPermissionMenu } from "./ComposerPermissionMenu.js";
 import { InteractionOriginBadge } from "./InteractionOriginBadge.js";
@@ -22,10 +23,11 @@ import { t } from "../i18n/messages.js";
  * 数据源是会话状态里的 `pendingInteractions`（照 ZCode），不是一次性反向 RPC。
  */
 export function PermissionBar() {
-  const interaction = useVelaStore(
-    (state) => state.pendingInteractions[0] ?? null,
-  );
-  const queueLength = useVelaStore((state) => state.pendingInteractions.length);
+  const interaction = useVelaStore(approvalForCard);
+  const selectedApproval = useVelaStore((state) => state.selectedApproval);
+  const pending = useVelaStore((state) => state.pendingInteractions);
+  const position = interaction ? pending.indexOf(interaction) + 1 : 0;
+  const queueLength = pending.length;
   const respond = useVelaStore((state) => state.respondPermission);
   const [submitting, setSubmitting] = useState(false);
   const [selectedIndex, setSelectedIndex] = useState(0);
@@ -39,6 +41,12 @@ export function PermissionBar() {
   useEffect(() => {
     setSelectedIndex(0);
   }, [interactionId]);
+  useEffect(() => {
+    if (selectedApproval && interactionId === selectedApproval.interactionId) {
+      rootRef.current?.scrollIntoView({ block: "nearest" });
+      rootRef.current?.focus({ preventScroll: true });
+    }
+  }, [selectedApproval, interactionId]);
 
   if (!interaction) return null;
   const { payload } = interaction;
@@ -143,7 +151,9 @@ export function PermissionBar() {
         className={cn("mx-auto w-full", CONVERSATION_CONTENT_WIDTH_CLASS_NAME)}
       >
         <div
+          key={interaction.interactionId}
           ref={rootRef}
+          tabIndex={-1}
           onKeyDown={handleKeyDown}
           aria-busy={submitting || undefined}
           className="w-full overflow-hidden rounded-2xl border-[0.5px] border-[var(--color-border)] bg-[var(--color-panel)] shadow-xs"
@@ -160,7 +170,7 @@ export function PermissionBar() {
                 <InteractionOriginBadge origin={interaction.origin} />
                 {queueLength > 1 ? (
                   <span className="text-ui-sm text-[var(--color-foreground-subtlest)]">
-                    1 / {queueLength}
+                    {position} / {queueLength}
                   </span>
                 ) : null}
               </div>

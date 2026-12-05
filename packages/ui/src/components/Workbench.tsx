@@ -7,7 +7,7 @@ import {
 import { useSessionErrorBanner } from "../lib/useSessionErrorBanner.js";
 import { LoaderCircle } from "lucide-react";
 import { usePanelRef } from "react-resizable-panels";
-import { useVelaStore } from "../store/StoreProvider.js";
+import { useDismissOnApprovalNavigation, useVelaStore } from "../store/StoreProvider.js";
 import { ProjectSidebar } from "./ProjectSidebar.js";
 import { ConversationTimeline } from "./ConversationTimeline.js";
 import { Composer } from "./Composer.js";
@@ -144,6 +144,8 @@ export function Workbench() {
     onToggleTerminal: () => setTerminalOpen((open) => !open),
     onOpenTerminalTab: () => setTerminalOpen(true),
   });
+  useDismissOnApprovalNavigation(settings.open, settings.closeSettings);
+  useDismissOnApprovalNavigation(commandCenter.open, () => commandCenter.setOpen(false));
 
   // Ctrl/Cmd+B 与 ZCode 的 toggleSidebar 快捷键一致；Ctrl/Cmd+K 打开命令中心。
   useEffect(() => {

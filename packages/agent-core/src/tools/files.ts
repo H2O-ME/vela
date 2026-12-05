@@ -1,9 +1,10 @@
-import { mkdir, readFile, readdir, realpath, stat, writeFile } from "node:fs/promises";
+import { readFile, readdir, stat } from "node:fs/promises";
 import { basename, dirname, extname } from "node:path";
 import { isUtf8 } from "node:buffer";
 import { MAX_TEXT_BYTES, readTextLines } from "./text-lines.js";
-import type { AgentTool } from "../tool.js";
-import { resolveReadablePath, resolveWritablePath, toDisplayPath } from "./path.js";
+import type { AgentTool, ToolContext, ToolResult, FileApproval } from "../tool.js";
+import { resolveReadablePath, toDisplayPath } from "./path.js";
+import { FileFreshnessError, prepareFileApproval, persistFileChange } from "./file-write.js";
 import {
   errorResult,
   optionalInteger,
@@ -13,7 +14,7 @@ import {
 import { listFilesTool, searchFilesTool } from "./search.js";
 import { levenshteinDistance } from "./levenshtein.js";
 import {
-  checkFileFreshness,
+  fileContentHash,
   createReadStateEntry,
   setReadState,
 } from "../read-state.js";
@@ -139,6 +140,7 @@ export const readFileTool: AgentTool = {
           path: absolute,
           mtimeMs: stats.mtimeMs,
           sizeBytes: stats.size,
+          contentHash: fileContentHash(bytes),
           isPartialView: false,
         }),
       );
@@ -172,6 +174,7 @@ export const readFileTool: AgentTool = {
         path: absolute,
         mtimeMs: stats.mtimeMs,
         sizeBytes: stats.size,
+        contentHash: fileContentHash(bytes),
         isPartialView: startLine > 1 || slice.length < lines.length,
       }),
     );
@@ -180,12 +183,22 @@ export const readFileTool: AgentTool = {
   },
 };
 
+async function writeTarget(args: unknown, context: ToolContext): Promise<FileApproval | ToolResult> {
+  try {
+    return context.approvedFile ?? await prepareFileApproval(args, context);
+  } catch (error) {
+    if (error instanceof FileFreshnessError) return errorResult(error.message);
+    throw error;
+  }
+}
+
 export const writeFileTool: AgentTool = {
   name: "Write",
   description:
     "Create or overwrite a file in the workspace with the given content.",
   sideEffect: "write",
   needsApproval: true,
+  prepareFileApproval,
   inputSchema: {
     type: "object",
     properties: {
@@ -201,50 +214,17 @@ export const writeFileTool: AgentTool = {
   },
   async invoke(args, context) {
     const input = parseArgs(args);
-    const absolute = await resolveWritablePath(context.rootPath, requireString(input, "file_path"));
+    const inputPath = requireString(input, "file_path");
     const content = requireString(input, "content", true);
 
-    const existing = await stat(absolute).catch((error: unknown) => {
-      if (isNotFound(error)) return null;
-      throw error;
-    });
-    // 覆盖写入要先留一份旧内容，否则这一轮无法撤销。读不出来（二进制/权限）
-    // 时不伪造 checkpoint：把"未知旧内容"当成 null 会让撤销误删已有文件。
-    let before: string | null = null;
-    if (existing !== null) {
-      // 已存在的文件必须先完整读过：否则模型可能用几分钟前的认知覆盖
-      // 用户或 linter 刚刚做过的修改（ZCode 同款 read-before-write 约束）。
-      const freshness = checkFileFreshness(context.readFileState, absolute, {
-        mtimeMs: existing.mtimeMs,
-        sizeBytes: existing.size,
-      });
-      if (!freshness.ok) return errorResult(freshness.message);
-      before = await readFile(absolute, "utf8");
-    }
-
-    // 新建文件允许带目录：模型经常直接写 `src/foo/bar.ts`，
-    // 父目录不存在时失败会迫使其额外调用一次 shell（ZCode Write 同样自动建目录）。
-    if (existing === null) await mkdir(dirname(absolute), { recursive: true });
-    context.signal.throwIfAborted();
-    await writeFile(absolute, content, { encoding: "utf8", flag: existing ? "w" : "wx" });
-    const written = await stat(absolute);
-    setReadState(
-      context.readFileState,
-      createReadStateEntry({
-        path: absolute,
-        mtimeMs: written.mtimeMs,
-        sizeBytes: written.size,
-        isPartialView: false,
-      }),
-    );
-
-    const display = toDisplayPath(await realpath(context.rootPath), absolute);
-    context.recordFileChange?.({ relativePath: display, before, after: content });
+    const target = await writeTarget(args, context);
+    if ("text" in target) return target;
+    const display = await persistFileChange(context, inputPath, target, content);
     const bytes = Buffer.byteLength(content, "utf8");
     return {
       text: JSON.stringify({
         filePath: display,
-        changeType: existing !== null ? "update" : "create",
+        changeType: target.before !== null ? "update" : "create",
         bytes,
       }),
     };
@@ -257,6 +237,10 @@ export const editFileTool: AgentTool = {
     "Replace an exact string in a file. old_string must match exactly and uniquely unless replace_all is set.",
   sideEffect: "write",
   needsApproval: true,
+  prepareFileApproval: async (args, context) => {
+    const target = await prepareFileApproval(args, context);
+    return { ...target, detail: parseArgs(args) };
+  },
   inputSchema: {
     type: "object",
     properties: {
@@ -274,7 +258,7 @@ export const editFileTool: AgentTool = {
   },
   async invoke(args, context) {
     const input = parseArgs(args);
-    const absolute = await resolveWritablePath(context.rootPath, requireString(input, "file_path"));
+    const inputPath = requireString(input, "file_path");
     const oldString = requireString(input, "old_string", true);
     const newString = requireString(input, "new_string", true);
     const replaceAll = input.replace_all === true;
@@ -290,14 +274,10 @@ export const editFileTool: AgentTool = {
       );
     }
 
-    const stats = await stat(absolute);
-    const freshness = checkFileFreshness(context.readFileState, absolute, {
-      mtimeMs: stats.mtimeMs,
-      sizeBytes: stats.size,
-    });
-    if (!freshness.ok) return errorResult(freshness.message);
-
-    const original = await readFile(absolute, "utf8");
+    const target = await writeTarget(args, context);
+    if ("text" in target) return target;
+    const original = target.before;
+    if (original === null) return errorResult("The file to edit no longer exists.");
     // 照 ZCode `edit-matchers.ts` 的 normalizeLineEndings + `detectLineEndings`：
     // 匹配一律在 LF 空间做，写回时再还原原文件的换行风格。少了这一步，
     // Windows 上 CRLF 文件里模型传 `\n` 组成的 old_string 永远匹配不到
@@ -319,30 +299,29 @@ export const editFileTool: AgentTool = {
       );
     }
 
-    const replaced = replaceAll
-      ? normalizedOriginal.split(normalizedOld).join(normalizedNew)
-      : normalizedOriginal.replace(normalizedOld, () => normalizedNew);
-    const updated =
-      lineEnding === "CRLF" ? replaced.replaceAll("\n", "\r\n") : replaced;
-    context.signal.throwIfAborted();
-    await writeFile(absolute, updated, "utf8");
-    const written = await stat(absolute);
-    setReadState(
-      context.readFileState,
-      createReadStateEntry({
-        path: absolute,
-        mtimeMs: written.mtimeMs,
-        sizeBytes: written.size,
-        isPartialView: false,
-      }),
-    );
-
-    const display = toDisplayPath(await realpath(context.rootPath), absolute);
-    context.recordFileChange?.({
-      relativePath: display,
-      before: original,
-      after: updated,
-    });
+    // Match in LF space, but copy unchanged slices verbatim. Reformatting the
+    // whole file here used to rewrite unrelated lines in mixed-ending files.
+    const parts: string[] = [];
+    let normalizedOffset = 0;
+    let originalOffset = 0;
+    const takeOriginal = (length: number): string => {
+      const start = originalOffset;
+      for (let i = 0; i < length; i++) {
+        if (original.startsWith("\r\n", originalOffset)) originalOffset++;
+        originalOffset++;
+      }
+      normalizedOffset += length;
+      return original.slice(start, originalOffset);
+    };
+    for (let i = 0; i < (replaceAll ? occurrences : 1); i++) {
+      const next = normalizedOriginal.indexOf(normalizedOld, normalizedOffset);
+      parts.push(takeOriginal(next - normalizedOffset));
+      const matched = takeOriginal(normalizedOld.length);
+      const ending = matched.match(/\r?\n/)?.[0] ?? (lineEnding === "CRLF" ? "\r\n" : "\n");
+      parts.push(normalizedNew.replaceAll("\n", ending));
+    }
+    const updated = parts.join("") + original.slice(originalOffset);
+    const display = await persistFileChange(context, inputPath, target, updated);
 
     return {
       text: JSON.stringify({

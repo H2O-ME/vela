@@ -1,6 +1,5 @@
 import { randomBytes } from "node:crypto";
 import {
-  chmodSync,
   existsSync,
   mkdirSync,
   readFileSync,
@@ -65,23 +64,29 @@ export function ensureUserDataDir(paths: AppPaths): void {
   }
 }
 
+export function readSecretFile(path: string): Buffer {
+  const existing = readFileSync(path);
+  if (existing.length < 32) throw new Error("secret-file.corrupted");
+  return existing;
+}
+
+export function createSecretFile(path: string): Buffer {
+  const material = randomBytes(32);
+  writeFileSync(path, material, { flag: "wx", mode: 0o600, flush: true });
+  return material;
+}
+
 export function loadOrCreateSecret(paths: AppPaths): Buffer {
   ensureUserDataDir(paths);
-
-  if (existsSync(paths.secretFile)) {
-    const existing = readFileSync(paths.secretFile);
-    // 材料过短说明文件被截断/损坏；继续用它会静默降低加密强度，必须显式失败。
-    if (existing.length < 32) throw new Error("secret-file.corrupted");
-    return existing;
-  }
-
-  const material = randomBytes(32);
-  writeFileSync(paths.secretFile, material, { mode: 0o600 });
   try {
-    // Windows 上 chmod 语义有限，但显式调用能收窄默认权限位，且不影响其他平台。
-    chmodSync(paths.secretFile, 0o600);
-  } catch {
-    // 某些文件系统不支持权限位；材料本身仍在用户私有目录内。
+    return readSecretFile(paths.secretFile);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
   }
-  return material;
+  try {
+    return createSecretFile(paths.secretFile);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    return readSecretFile(paths.secretFile);
+  }
 }

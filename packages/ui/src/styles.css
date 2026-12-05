@@ -3,6 +3,7 @@
  * slide-in-from-* 工具类。Vela 的菜单、对话框、列表行入场全部复用这些原语，
  * 不自建一套近似动画，避免两边的时长与缓动曲线漂移。 */
 @import "tw-animate-css";
+@import "katex/dist/katex.min.css";
 
 /* 照 ZCode `packages/ui/src/styles.css`：Streamdown 的内置组件类名在它自己的
  * 包里，`source(".")` 扫不到 node_modules。不显式扫描就不会生成 markdown 根部的

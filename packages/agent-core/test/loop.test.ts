@@ -334,6 +334,24 @@ test("read-only tools skip the approval prompt", async () => {
   assert.match(String(events.rows.get("call_r")?.output), /alpha/);
 });
 
+test("failed and filtered model rounds never dispatch their suggested tools", async () => {
+  const root = workspace("rejected-tool");
+  for (const reason of ["error", "content-filter"] as const) {
+    const events = createEvents();
+    const provider = scriptedProvider([[
+      { type: "toolCall.start", toolCallId: "proposal", toolName: "Write" },
+      { type: "toolCall.input", toolCallId: "proposal", input: { file_path: "file.txt", content: "changed" } },
+      { type: "finish", reason },
+    ]]);
+    await assert.rejects(runTurn({
+      sessionId: "session", turnId: "turn", rootPath: root, systemPrompt: "", history: [],
+      userInput: "edit", provider, tools: new ToolRegistry(builtinTools), permissions: allowAll,
+      signal: new AbortController().signal, events,
+    }), reason === "error" ? /模型未正常完成/ : /content_filter/);
+    assert.throws(() => readFileSync(join(root, "file.txt")), { code: "ENOENT" });
+  }
+});
+
 test("denied tool call is reported to the model, not executed", async () => {
   const root = workspace("denied");
   const provider = scriptedProvider([

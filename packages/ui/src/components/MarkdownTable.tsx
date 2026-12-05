@@ -1,3 +1,4 @@
+import { useDismissOnApprovalNavigation } from "../store/StoreProvider.js";
 import {
   useCallback,
   useEffect,
@@ -154,6 +155,7 @@ export function MarkdownTable({ className, children, node: _node, ...props }: Co
   const thumbDragOffsetRef = useRef<number | null>(null);
   const [metrics, setMetrics] = useState<ScrollMetrics>(EMPTY_SCROLL_METRICS);
   const [previewOpen, setPreviewOpen] = useState(false);
+  useDismissOnApprovalNavigation(previewOpen, () => setPreviewOpen(false));
   const [copied, setCopied] = useState(false);
 
   const measure = useCallback(() => {

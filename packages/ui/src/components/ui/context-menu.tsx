@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useDismissOnApprovalNavigation } from "../../store/StoreProvider.js";
 import { createPortal } from "react-dom";
 import { cn } from "../../lib/cn.js";
 import { usePresence } from "../../lib/usePresence.js";
@@ -31,6 +32,7 @@ export function ContextMenu({
   className?: string;
 }) {
   const { mounted, exiting } = usePresence(open, 100);
+  useDismissOnApprovalNavigation(open, onClose);
   const menuRef = useRef<HTMLDivElement>(null);
   const [position, setPosition] = useState<ContextMenuPoint | null>(null);
 

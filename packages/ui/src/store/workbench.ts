@@ -1,5 +1,4 @@
 import { create } from "zustand";
-import type { ConversationRow } from "@vela/shared";
 import { emptySessionUsage } from "@vela/shared";
 import type { ServiceAccess } from "@vela/client";
 import type { WorkbenchActions, WorkbenchState } from "./workbenchTypes.js";
@@ -25,6 +24,7 @@ import {
 } from "./listChanges.js";
 import { queueActions } from "./queueActions.js";
 import { sendMessageAction } from "./sendActions.js";
+import { selectApprovalAction } from "./approvalInbox.js";
 import { subagentActions } from "./subagentActions.js";
 import {
   applySessionChangeAction,
@@ -58,8 +58,6 @@ export type {
   WorkbenchState,
 } from "./workbenchTypes.js";
 
-const EMPTY_ROWS: ConversationRow[] = [];
-
 /** 快速连点任务的代际：open 是异步的，慢请求回来时可能已选了别的；对齐 ZCode `useProjectTaskNavigation` 的 sequence。 */
 let selectionGeneration = 0;
 
@@ -85,12 +83,15 @@ export const useWorkbench = create<WorkbenchState & WorkbenchActions>(
 
     projects: [],
     sessions: [],
+    sessionsLoaded: false,
+    approvalInbox: null,
+    selectedApproval: null,
     providers: [],
     providersLoaded: false,
     activeProjectId: null,
     activeSessionId: null,
 
-    rows: EMPTY_ROWS,
+    rows: [],
     totalCount: 0,
     firstRowId: null,
     logEpoch: "",
@@ -124,6 +125,7 @@ export const useWorkbench = create<WorkbenchState & WorkbenchActions>(
       disposeSessionDataLayer();
       set((state) => ({
         connected: false,
+        approvalInbox: null, selectedApproval: null, sessionsLoaded: false,
         sessionLoading: false,
         sessionLoadError: state.activeSessionId
           ? t("vela.hostDisconnected")
@@ -455,7 +457,8 @@ export const useWorkbench = create<WorkbenchState & WorkbenchActions>(
         try {
           await services.projectService.open({ projectId: target.projectId });
         } catch (error) {
-          set({ errorMessage: describeError(error) });
+          if (request === selectionGeneration) set({ errorMessage: describeError(error) });
+          return;
         }
         if (request !== selectionGeneration) return;
         set({ activeProjectId: target.projectId });
@@ -493,6 +496,7 @@ export const useWorkbench = create<WorkbenchState & WorkbenchActions>(
 
     retrySessionSubscription: () =>
       retrySessionSubscriptionAction(get, requireServices),
+    selectApproval: (sessionId, interactionId) => selectApprovalAction(get, set, sessionId, interactionId),
 
     removeSession: (sessionId) =>
       removeSessionAction(set, get, requireServices, sessionId),

@@ -99,6 +99,30 @@ test("connects over stdio, lists tools, and calls them", async () => {
   }
 });
 
+test("connection diagnostics and logs redact credentials echoed by a remote transport", async () => {
+  const fakeToken = "fixture-mcp-token";
+  const logs: unknown[] = [];
+  const adapter = new McpAdapter({
+    env: {},
+    logger: { info() {}, warn: (_message, data) => logs.push(data) },
+    createClient: () => {
+      const client = new Client({ name: "test", version: "1" });
+      client.connect = async () => { throw new Error("Access denied for " + fakeToken); };
+      return client;
+    },
+  });
+  try {
+    const status = await adapter.connectServer("example", {
+      type: "http", url: "https://example.test/mcp", headers: { Authorization: "Bearer " + fakeToken },
+    });
+    assert.equal(status.kind, "failed");
+    assert.match(JSON.stringify([status, logs]), /Access denied for \[redacted\]/);
+    assert.ok(!JSON.stringify([status, logs]).includes(fakeToken));
+  } finally {
+    await adapter.close();
+  }
+});
+
 test("stdio child process only sees the env whitelist", async () => {
   const adapter = createAdapter();
   try {

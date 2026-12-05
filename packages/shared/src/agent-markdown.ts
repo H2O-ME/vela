@@ -84,6 +84,14 @@ export function parseSubagentMarkdown(
   const maxTurns = normalizePositiveInteger(frontmatter.maxTurns);
   const tools = parseToolSpecList(frontmatter.tools);
   const disallowedTools = parseToolSpecList(frontmatter.disallowedTools);
+  if (tools === null || disallowedTools === null) {
+    const field = tools === null ? "tools" : "disallowedTools";
+    return { diagnostic: {
+      code: "agent_invalid_tool_rules",
+      message: `Invalid ${field}. Use a tool name or a list of tool names: ${input.path}`,
+      path: input.path,
+    } };
+  }
   const injectAgentsMd = parseOptionalBoolean(frontmatter.injectAgentsMd);
   // `model: providerId/modelId` + 独立 `thoughtLevel` 键写进 AgentSummary
   // （照 ZCode `parseSubagentMarkdownSelection`：两个 frontmatter 键合并成
@@ -396,15 +404,13 @@ export function parseAgentModelValue(
   return { providerId, modelId };
 }
 
-function parseToolSpecList(value: unknown): string[] | undefined {
+function parseToolSpecList(value: unknown): string[] | null | undefined {
   if (Array.isArray(value)) {
-    return nonEmptyList(
-      value
-        .filter((item): item is string => typeof item === "string")
-        .map((item) => item.trim()),
-    );
+    if (!value.every((item): item is string => typeof item === "string")) return null;
+    return value.map(item => item.trim()).filter(Boolean);
   }
-  if (typeof value !== "string") return undefined;
+  if (value === undefined) return undefined;
+  if (typeof value !== "string") return null;
 
   const result: string[] = [];
   let current = "";
@@ -420,12 +426,7 @@ function parseToolSpecList(value: unknown): string[] | undefined {
     current += char;
   }
   if (current.trim()) result.push(current.trim());
-  return nonEmptyList(result);
-}
-
-function nonEmptyList(values: string[]): string[] | undefined {
-  const filtered = values.filter((item) => item.length > 0);
-  return filtered.length > 0 ? filtered : undefined;
+  return result;
 }
 
 // ── 序列化辅助 ──────────────────────────────────────────────────────────────
@@ -444,7 +445,11 @@ function appendList(
   key: string,
   values: readonly string[] | undefined,
 ): void {
-  if (!values || values.length === 0) return;
+  if (!values) return;
+  if (values.length === 0) {
+    lines.push(`${key}: []`);
+    return;
+  }
   lines.push(`${key}:`);
   for (const value of values) lines.push(`  - ${formatYamlScalar(value)}`);
 }

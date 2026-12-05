@@ -109,6 +109,10 @@ export class SessionFramePublisher {
     this.broadcast(sessionId, seq, [op]);
   }
 
+  publishPersistedRow(sessionId: string, seq: number, row: WireConversationRow): void {
+    this.broadcast(sessionId, seq, [{ op: "row.upserted", row }]);
+  }
+
   /**
    * 广播状态补丁。
    *

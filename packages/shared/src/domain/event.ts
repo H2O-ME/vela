@@ -200,6 +200,18 @@ export const pendingInteractionSchema = z.object({
 
 export type PendingInteraction = z.infer<typeof pendingInteractionSchema>;
 
+/** Cross-session discovery carries identifiers only. Approval contents stay in the session. */
+export interface PendingApprovalRef {
+  sessionId: string;
+  interactionId: string;
+}
+
+export interface ApprovalInboxSnapshot {
+  requests: PendingApprovalRef[];
+  /** Absent on subscription/reconnection and when a request ends. */
+  added?: PendingApprovalRef;
+}
+
 // ── inputRouting（这条输入会被怎么处理）──────────────────────────────────────
 //
 // 照 ZCode `zcode-protocol-v4/snapshot.ts` 的 inputRouting：

@@ -1,0 +1,16 @@
+export const approvalMessages = {
+  "approval.inbox": "待审批",
+  "approval.empty": "当前没有待审批任务",
+  "approval.unavailable": "正在等待后台服务同步审批列表。",
+  "approval.requestCount": "{count} 项待审批",
+  "approval.ended": "这项审批已结束。",
+  "approval.sessionUnavailable": "任务未在当前项目列表中。请检查已归档任务，或重新打开它所属的项目。",
+  "approval.sessionActive": "请先结束这个任务和它的后台子任务，再归档或删除。",
+  "approval.projectActive": "此项目仍有任务正在运行。请先完成或停止任务，再移除项目。",
+  "approval.archived": "任务已归档。请先恢复该任务，再继续对话。",
+  "approval.notifications.title": "Windows 审批通知",
+  "approval.notifications.description": "在其他应用中工作时，每项新请求提醒一次。通知中只显示通用提示。",
+  "approval.notifications.readError": "无法读取通知设置，请重新打开设置。",
+  "approval.notifications.saveError": "未能保存通知设置，请重试。",
+  "approval.notifications.navigationError": "无法打开审批任务，请从待审批列表重试。",
+} as const;
