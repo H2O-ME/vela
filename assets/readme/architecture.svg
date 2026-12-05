@@ -80,8 +80,7 @@
 
   <!-- 右侧说明：渲染进程与 Host 的直接通道 -->
   <g>
-    <rect x="60" y="628" width="1080" height="1" fill="#1D2735"/>
-    <text x="60" y="648" font-size="18" fill="#7F8FA6"
+    <text x="60" y="636" font-size="18" fill="#7F8FA6"
           font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">明文业务数据不经过主进程：服务调用走 Renderer ↔ Host 的 MessagePort RPC。</text>
   </g>
 </svg>
