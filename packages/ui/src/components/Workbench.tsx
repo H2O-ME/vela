@@ -5,6 +5,7 @@ import {
   matchesShortcut,
 } from "../lib/keyboardShortcuts.js";
 import { useSessionErrorBanner } from "../lib/useSessionErrorBanner.js";
+import { createPortal } from "react-dom";
 import { LoaderCircle } from "lucide-react";
 import { usePanelRef } from "react-resizable-panels";
 import { useDismissOnApprovalNavigation, useVelaStore } from "../store/StoreProvider.js";
@@ -62,6 +63,7 @@ export function Workbench() {
   const connected = useVelaStore((state) => state.connected);
   const errorMessage = useVelaStore((state) => state.errorMessage);
   const clearError = useVelaStore((state) => state.clearError);
+  const expiredNotice = errorMessage === t("approval.ended") && typeof document !== "undefined";
   const activeSessionId = useVelaStore((state) => state.activeSessionId);
   const activeProjectId = useVelaStore((state) => state.activeProjectId);
   const projects = useVelaStore((state) => state.projects);
@@ -249,6 +251,11 @@ export function Workbench() {
       ref={shellRef}
       className="flex h-full w-full overflow-hidden bg-[var(--color-background-win-alt)] animate-in fade-in-0 duration-200 motion-reduce:animate-none"
     >
+      {expiredNotice && createPortal(
+        <div role="status" className="fixed right-4 top-10 z-[100] max-w-sm overflow-hidden rounded-lg shadow-md">
+          <ErrorBanner message={errorMessage} onDismiss={clearError} />
+        </div>, document.body,
+      )}
       {/* 侧栏宽度过渡照 ZCode：普通展开/收起 200ms ease-out；
           拖动期间关闭过渡，宽度直接跟手。折叠时保持挂载，避免回来时重新拉数据。 */}
       <div
@@ -350,7 +357,7 @@ export function Workbench() {
                   </ScopedErrorBoundary>
 
                   <CloudModelSetupEntry firstRun />
-                  {errorMessage ? (
+                  {errorMessage && !expiredNotice ? (
                     <ErrorBanner
                       message={errorMessage}
                       onDismiss={clearError}

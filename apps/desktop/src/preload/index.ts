@@ -1,6 +1,6 @@
 import { contextBridge, ipcRenderer } from "electron";
 import { PlatformChannels } from "@vela/shared/channels";
-import type { PendingApprovalRef } from "@vela/shared";
+import type { ApprovalActivation } from "@vela/shared";
 
 /**
  * Preload：renderer 与原生能力之间的唯一桥梁。
@@ -34,13 +34,13 @@ contextBridge.exposeInMainWorld("vela", {
   approvalNotifications: {
     getEnabled: (): Promise<boolean> => ipcRenderer.invoke(PlatformChannels.GetApprovalAlerts),
     setEnabled: (enabled: boolean): Promise<void> => ipcRenderer.invoke(PlatformChannels.SetApprovalAlerts, enabled),
-    onActivated: (handler: (target: PendingApprovalRef) => void): (() => void) => {
-      const listener = (_event: unknown, target: PendingApprovalRef) => handler(target);
+    onActivated: (handler: (target: ApprovalActivation) => void): (() => void) => {
+      const listener = (_event: unknown, target: ApprovalActivation) => handler(target);
       ipcRenderer.on(PlatformChannels.ApprovalActivated, listener);
       ipcRenderer.send(PlatformChannels.ApprovalActivationReady);
       return () => ipcRenderer.off(PlatformChannels.ApprovalActivated, listener);
     },
-    handled: (target: PendingApprovalRef): void =>
+    handled: (target: ApprovalActivation): void =>
       ipcRenderer.send(PlatformChannels.ApprovalActivationHandled, target),
   },
   showItemInFolder: (absolutePath: string): Promise<void> =>

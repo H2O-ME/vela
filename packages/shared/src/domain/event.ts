@@ -206,6 +206,11 @@ export interface PendingApprovalRef {
   interactionId: string;
 }
 
+/** 同一审批可多次点开，确认消息必须对应 Windows 交付的那一次点击。 */
+export interface ApprovalActivation extends PendingApprovalRef {
+  activationId: string;
+}
+
 export interface ApprovalInboxSnapshot {
   requests: PendingApprovalRef[];
   /** Absent on subscription/reconnection and when a request ends. */

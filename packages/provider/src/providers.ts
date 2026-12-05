@@ -8,6 +8,7 @@ import {
   type ToolSet,
 } from "ai";
 import type {
+  FinishReason,
   ModelProvider,
   StreamChatParams,
   StreamEvent,
@@ -67,7 +68,7 @@ function normalizeAnthropicBaseUrl(url: string): string {
   return trimmed.endsWith("/v1") ? trimmed : trimmed + "/v1";
 }
 
-/** Both the saved-key check and the SDK must use the same effective destination. */
+/** 检查已保存密钥时使用 SDK 实际访问的地址，防止改地址后沿用旧凭据。 */
 export function modelBaseUrl(kind: string, baseUrl: string | null): string {
   const configured = baseUrl?.trim();
   return kind === "anthropic"
@@ -77,7 +78,7 @@ export function modelBaseUrl(kind: string, baseUrl: string | null): string {
 
 type ProbeFailure = Extract<CloudModelSetupResult, { ok: false }>["reason"];
 
-/** One streamed request with no tools, project data or automatic retries. */
+/** 用一次不含工具和项目内容的流式请求验证配置，避免自动重试延长设置向导的等待。 */
 export async function probeCloudModel(input: ProviderCreateInput): Promise<ProbeFailure | null> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 20_000);
@@ -93,7 +94,7 @@ export async function probeCloudModel(input: ProviderCreateInput): Promise<Probe
       prompt: "Reply with just the word OK.",
       maxRetries: 0,
       abortSignal: controller.signal,
-      // SDK errors may contain provider response bodies. Only a code leaves this probe.
+      // 供应商的错误正文可能回显凭据，设置向导只接收分类后的错误码。
       onError: () => {},
     });
     for await (const part of response.fullStream) {
@@ -230,7 +231,7 @@ async function* streamOnce(
     system: params.systemPrompt,
     messages: toModelMessages(params.messages) as ModelMessage[],
     tools: buildToolSet(params),
-    // fullStream routes errors to the Host, where diagnostics are redacted before storage.
+    // fullStream 会把错误交给 Host 脱敏并记录，避免 SDK 先输出原始响应。
     onError: () => {},
     maxRetries: 0,
     abortSignal: params.signal,
@@ -306,7 +307,7 @@ async function* streamOnce(
           inputTokens: chunk.totalUsage?.inputTokens ?? null,
           outputTokens: chunk.totalUsage?.outputTokens ?? null,
         };
-        yield { type: "finish", reason: mapFinishReason(chunk.finishReason, chunk.rawFinishReason) };
+        yield { type: "finish", reason: mapFinishReason(chunk.finishReason, chunk.rawFinishReason, startedTools.size > 0) };
         break;
 
       case "error":
@@ -335,7 +336,8 @@ function abortError(): Error {
 function mapFinishReason(
   reason: string | undefined,
   raw: string | undefined,
-): "stop" | "toolUse" | "length" | "error" | "content-filter" {
+  hasToolCalls: boolean,
+): FinishReason {
   const original = raw?.trim().toLowerCase();
   if (original === "refusal" || original === "sensitive" || original === "content_filter") return "content-filter";
   if (original === "context_window_exceeded" || original === "model_context_window_exceeded" || original === "context_length_exceeded") {
@@ -345,6 +347,12 @@ function mapFinishReason(
   if (reason === "tool-calls") return "toolUse";
   if (reason === "length") return "length";
   if (reason === "content-filter") return "content-filter";
+  // 部分兼容网关在 OpenAI 格式的响应中保留 Anthropic 的原始结束原因，SDK 统一归为 other。
+  // 这些文本结束标志只足以确认回答完成；不能据此执行同一响应里夹带的工具调用。
+  if (reason === "other") {
+    if (!hasToolCalls && (original === "end_turn" || original === "stop_sequence")) return "stop";
+    if (original === "max_tokens") return "length";
+  }
   return "error";
 }
 

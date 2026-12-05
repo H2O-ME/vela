@@ -47,6 +47,28 @@ before(async () => {
   root = await mkdtemp(join(tmpdir(), "vela-rewind-"));
 });
 
+test("0010 历史检查点升级后保留原判定，不为旧文件推断撤销进度", async () => {
+  const sqlite = new DatabaseSync(":memory:");
+  try {
+    const next = migrations.findIndex((migration) => migration.id === "0011_file_rewind_progress");
+    assert.ok(next > 0);
+    await migrate(sqlite, migrations.slice(0, next));
+    const insert = sqlite.prepare(`INSERT INTO turn_file_checkpoints
+      (session_id,turn_id,relative_path,before_content,after_content,additions,deletions,sequence,reverted_at,uncertain)
+      VALUES ('session','turn',?,'before','after',1,1,0,?,?)`);
+    insert.run("active", null, 0);
+    insert.run("done", 5, 0);
+    insert.run("uncertain", null, 1);
+    await migrate(sqlite);
+    const rows = sqlite.prepare("SELECT relative_path, reverted_at, uncertain, rewind_stage, rewind_identity FROM turn_file_checkpoints ORDER BY relative_path").all();
+    assert.deepEqual(rows.map(row => Object.values(row)), [
+      ["active", null, 0, null, null], ["done", 5, 0, null, null], ["uncertain", null, 1, null, null],
+    ]);
+  } finally {
+    sqlite.close();
+  }
+});
+
 after(async () => {
   await rm(root, { recursive: true, force: true });
 });

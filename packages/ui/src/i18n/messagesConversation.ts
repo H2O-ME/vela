@@ -84,8 +84,16 @@ export const conversationMessages = {
   "chat.changeSummary.diffUnavailable": "暂时无法预览这份 Diff。",
   "chat.changeSummary.rewind": "撤销",
   "chat.changeSummary.rewindLocked":
-    "会话正在运行或有待处理的请求，完成后可撤销",
+    "会话或子任务仍在运行，或有待处理的请求。完成后可撤销。",
   "chat.changeSummary.reverted": "已撤销",
+  "chat.changeSummary.interrupted": "撤销中断",
+  "chat.changeSummary.resume": "继续撤销",
+  "chat.changeSummary.fileState.restored": "已还原",
+  "chat.changeSummary.fileState.pending": "待还原",
+  "chat.changeSummary.fileState.needsReview": "需要核对",
+  "chat.changeSummary.rewindDialog.resumeDescription":
+    "继续前会重新核对文件，只还原仍然安全的项目。已还原的文件会跳过，你后来的修改会保留。",
+  "chat.changeSummary.rewindDialog.restoredTitle": "已还原 {count}",
   // 原生文件动作（ZCode appHeader.openInFileManager / chat.changeSummary.openInEditor）。
   "appHeader.openInFileManager": "在文件管理器中打开",
   "chat.changeSummary.openInEditor": "在编辑器中打开",

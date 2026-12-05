@@ -1,5 +1,6 @@
 export const approvalMessages = {
   "approval.inbox": "待审批",
+  "approval.directoryRetry": "重新加载项目和任务列表",
   "approval.empty": "当前没有待审批任务",
   "approval.unavailable": "正在等待后台服务同步审批列表。",
   "approval.requestCount": "{count} 项待审批",

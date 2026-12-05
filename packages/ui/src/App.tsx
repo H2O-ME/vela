@@ -4,6 +4,7 @@ import { useWorkbench } from "./store/workbench.js";
 import { describeError } from "./lib/errors.js";
 import { StoreProvider } from "./store/StoreProvider.js";
 import { Workbench } from "./components/Workbench.js";
+import { hasApproval } from "./store/approvalInbox.js";
 import { connectApprovalNotifications } from "./store/approvalNotifications.js";
 
 /**
@@ -32,7 +33,10 @@ function AppBootstrap({ client }: { client: VelaClient }) {
     let active = true;
     const disconnectNotifications = connectApprovalNotifications();
     const inbox = client.services.agentService.onDynamicApprovalInbox({})(
-      (snapshot) => useWorkbench.setState({ approvalInbox: snapshot }),
+      (snapshot) => useWorkbench.setState((current) => ({
+        approvalInbox: snapshot,
+        selectedApproval: current.selectedApproval && hasApproval(snapshot, current.selectedApproval) ? current.selectedApproval : null,
+      })),
       (error) => useWorkbench.setState({ approvalInbox: null, errorMessage: describeError(error) }),
     );
 
@@ -79,8 +83,6 @@ function AppBootstrap({ client }: { client: VelaClient }) {
       } catch (error) {
         if (active) state.setError(describeError(error));
       }
-      // Automatic project selection must finish before a queued notification can take focus.
-      if (active && useWorkbench.getState().connected) useWorkbench.setState({ sessionsLoaded: true });
     })();
 
     return () => {
@@ -88,7 +90,7 @@ function AppBootstrap({ client }: { client: VelaClient }) {
       peerClosed.dispose();
       inbox.dispose();
       disconnectNotifications();
-      useWorkbench.setState({ approvalInbox: null, selectedApproval: null, sessionsLoaded: false });
+      useWorkbench.setState({ approvalInbox: null, selectedApproval: null, directoryStatus: "loading", displayedApproval: null });
       sessionChanges.dispose();
       projectChanges.dispose();
       providerChanges.dispose();

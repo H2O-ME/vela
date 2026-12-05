@@ -41,13 +41,13 @@ export async function prepareFileApproval(args: unknown, context: ToolContext): 
   const input = parseArgs(args);
   const path = await resolveWritablePath(context.rootPath, requireString(input, "file_path"));
   const target = await readTarget(path, context);
-  // The previous contents come from the host. Never use a model-supplied field as the preimage.
+  // 审批预览中的旧内容以 Host 读到的字节为准，以便执行时复核用户看到的版本。
   return { path, ...target, detail: { ...input, previousContent: target.before } };
 }
 
 const writing = new Set<string>();
 
-/** All built-in writes and rewinds in this Host share the same canonical path locks. */
+/** 内置写入与撤销共用规范路径锁，防止同一 Host 内的两个操作同时覆盖文件。 */
 export function acquireFileMutation(paths: readonly string[]): () => void {
   if (paths.some((path) => writing.has(path))) throw new Error("Another operation is changing this file. Try again when it finishes.");
   for (const path of paths) writing.add(path);
@@ -78,8 +78,7 @@ export async function persistFileChange(
     context.signal.throwIfAborted();
     if (target.before !== after) {
       const failed = context.prepareFileChange?.(change);
-      // New targets use exclusive creation. Existing targets are checked and written
-      // through the same descriptor so a replacement cannot redirect this overwrite.
+      // 新文件独占创建；已有文件通过同一个句柄检查并覆盖，避免路径替换后写到另一个文件。
       try {
         handle ??= await open(path, "wx");
       } catch (error) {

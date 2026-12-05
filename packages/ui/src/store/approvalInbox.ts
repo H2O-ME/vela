@@ -1,6 +1,5 @@
 import type { ApprovalInboxSnapshot, PendingApprovalRef } from "@vela/shared";
-import { t } from "../i18n/messages.js";
-import type { WorkbenchActions, WorkbenchState } from "./workbenchTypes.js";
+import type { WorkbenchState } from "./workbenchTypes.js";
 
 export function hasApproval(
   snapshot: ApprovalInboxSnapshot | null,
@@ -15,30 +14,6 @@ export function hasApproval(
   );
 }
 
-export async function selectApprovalAction(
-  get: () => WorkbenchState & WorkbenchActions,
-  set: (patch: Partial<WorkbenchState>) => void,
-  sessionId: string,
-  interactionId: string,
-): Promise<void> {
-  const target = { sessionId, interactionId };
-  const state = get();
-  set({ selectedApproval: target });
-  if (!hasApproval(state.approvalInbox, target)) {
-    set({ errorMessage: t("approval.ended") });
-    return;
-  }
-  if (!state.sessions.some((session) => session.id === sessionId)) {
-    set({ errorMessage: t("approval.sessionUnavailable") });
-    return;
-  }
-  await state.selectSession(sessionId);
-  if (get().selectedApproval !== target) return;
-  if (!hasApproval(get().approvalInbox, target)) {
-    set({ selectedApproval: null, errorMessage: t("approval.ended") });
-  }
-}
-
 export function approvalForCard(
   state: Pick<
     WorkbenchState,
@@ -49,11 +24,9 @@ export function approvalForCard(
   >,
 ) {
   const target = state.selectedApproval;
-  if (
-    target &&
-    target.sessionId === state.activeSessionId &&
-    hasApproval(state.approvalInbox, target)
-  ) {
+  if (target) {
+    // 用户明确点选了一条审批。目标消失时，回落到另一张卡可能让人批准错误的操作。
+    if (target.sessionId !== state.activeSessionId || !hasApproval(state.approvalInbox, target)) return undefined;
     return state.pendingInteractions.find(
       (item) => item.interactionId === target.interactionId,
     );

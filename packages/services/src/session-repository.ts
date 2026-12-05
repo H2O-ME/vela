@@ -410,6 +410,14 @@ export class SessionRepository {
     return this.readDisplayRows(sessionId).filter(isWireConversationRow);
   }
 
+  readTurnHeader(sessionId: string, turnId: string) {
+    const stored = readRow<StoredDisplayRow>(this.sqlite,
+      `SELECT ${displayRowColumns} FROM rows WHERE session_id = ? AND turn_id = ? AND kind = 'turnHeader' ORDER BY row_id LIMIT 1`,
+      sessionId, turnId);
+    const row = stored && decodeStoredRow(stored);
+    return row?.kind === "turnHeader" ? row : null;
+  }
+
   readDisplayRows(sessionId: string): ConversationRow[] {
     return readRows<StoredDisplayRow>(
       this.sqlite,

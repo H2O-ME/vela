@@ -100,7 +100,7 @@ export class SessionPermissionCoordinator {
         interactionId: request.requestId,
         kind: "permission",
         // 子代理的审批挂在父会话上，但工具行在 child 会话里（Vela 不把 child
-        // 的工具行镜像到父对话，见 AGENTS 第 23 条），父会话没有可锚定的行。
+          // 的工具行镜像到父对话），父会话没有可锚定的行。
         anchorRowId:
           origin === undefined
             ? (active?.projection.toolRowId(request.toolCallId) ?? null)
@@ -175,7 +175,7 @@ export class SessionPermissionCoordinator {
       update.behavior === "allow" ? update.rules : [],
     );
     if (decision === "allow" && allowRules.length > 0) {
-      // Only rules the Host actually offered may outlive this prompt.
+      // 只有 Host 为所选选项提供的规则才能在这次审批后继续生效。
       const options = optionId ? payload.options.filter((option) => option.optionId === optionId) : payload.options;
       const offered = options.flatMap((option) =>
         option.permissionUpdates?.flatMap((update) => update.rules) ?? []);
@@ -208,7 +208,7 @@ export class SessionPermissionCoordinator {
     }
   }
 
-  /** A finished parent turn must leave the requests of its still-running children available. */
+  /** 轮次结束只清理该任务发出的申请，还在执行的子任务继续在父会话等待审批。 */
   resolveTurn(sessionId: string): void {
     for (const entry of this.deps.state.pendingEntriesFor(sessionId)) {
       if (!entry.interaction.origin) entry.resolve("deny");

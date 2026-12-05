@@ -268,6 +268,7 @@ const coreMessages = {
   "chat.permission.allowForSession.description": "本会话内不再询问",
   "chat.permission.approve": "允许",
   "chat.permission.createFile": "新建文件",
+  "chat.permission.replaceMatches": "替换 {count} 处",
   "chat.permission.overwriteFile": "覆盖已有文件",
   "chat.permission.previousDiffPage": "上一页差异",
   "chat.permission.nextDiffPage": "下一页差异",

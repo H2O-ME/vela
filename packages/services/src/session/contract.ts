@@ -97,6 +97,7 @@ export interface ISessionService {
   rewindFiles(input: {
     sessionId: string;
     turnId: string;
+    resume?: boolean;
   }): Promise<TurnFileRewindPreview & { applied: boolean }>;
   /**
    * 会话列表变更（新建 / 重命名 / 阶段变化 / 归档 / 删除）。

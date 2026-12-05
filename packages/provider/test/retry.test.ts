@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { StreamEvent } from "@vela/agent-core";
+import type { StreamChatParams, StreamEvent } from "@vela/agent-core";
 import {
   classifyModelFailure,
   calculateRetryDelay,
@@ -29,7 +29,7 @@ const quickRetry = resolveRetryOptions(
   {},
 );
 
-test("SDK stream retains nonstandard finish reasons for empty retry and filtering", async (t) => {
+test("OpenAI 兼容响应保留原始结束原因，用于空响应重试、拒绝和超窗诊断", async (t) => {
   const finishes = ["unrecognized", "stop", "sensitive", "model_context_window_exceeded"];
   const calls: string[] = [];
   t.mock.method(globalThis, "fetch", async () => {
@@ -55,6 +55,73 @@ test("SDK stream retains nonstandard finish reasons for empty retry and filterin
   assert.deepEqual(calls, finishes);
   assert.throws(() => createModelProvider({ ...options, kind: "anthropic", apiKey: null }), /API Key/);
 });
+
+test("兼容网关透传的标准文本结束原因可正常收尾，未知标记不能确认工具调用", async (t) => {
+  const provider = createModelProvider({ providerId: "gateway", kind: "openai-compatible", modelId: "fixture",
+    apiKey: "fixture", baseUrl: "https://test.invalid/v1", retry: quickRetry });
+  let finish = "end_turn";
+  let withTool = false;
+  t.mock.method(globalThis, "fetch", async () => {
+    const delta = withTool
+      ? { tool_calls: [{ index: 0, id: "call_1", type: "function", function: { name: "Example", arguments: "{}" } }] }
+      : { content: "文本" };
+    const chunk = { choices: [{ index: 0, delta, finish_reason: finish }] };
+    return new Response("data: " + JSON.stringify(chunk) + "\n\ndata: [DONE]\n\n", { headers: { "content-type": "text/event-stream" } });
+  });
+  const params = finishFixtureParams();
+  for (const [raw, expected] of [
+    ["end_turn", "stop"], ["stop_sequence", "stop"], ["max_tokens", "length"], ["unknown", "error"],
+  ] as const) {
+    finish = raw;
+    assert.deepEqual((await collect(provider.streamChat(params))).at(-1), { type: "finish", reason: expected }, raw);
+  }
+  withTool = true;
+  for (const [raw, expected] of [["tool_calls", "toolUse"], ["end_turn", "error"], ["unknown", "error"]] as const) {
+    finish = raw;
+    const events = await collect(provider.streamChat(params));
+    assert.ok(events.some(event => event.type === "toolCall.input"));
+    assert.deepEqual(events.at(-1), { type: "finish", reason: expected }, raw);
+  }
+});
+
+test("Anthropic 已完成的文本和工具遵循原生结束标志，未收全参数的工具不能使用", async (t) => {
+  const provider = createModelProvider({ providerId: "anthropic", kind: "anthropic", modelId: "claude-sonnet-4",
+    apiKey: "fixture", baseUrl: "https://test.invalid/v1", retry: quickRetry });
+  let finish = "end_turn";
+  let partialTool = false;
+  t.mock.method(globalThis, "fetch", async () => {
+    const tool = finish === "tool_use";
+    const events = [
+      { type: "message_start", message: { id: "fixture", role: "assistant", model: "claude-sonnet-4", usage: { input_tokens: 1 } } },
+      { type: "content_block_start", index: 0, content_block: tool ? { type: "tool_use", id: "call_1", name: "Example", input: {} } : { type: "text", text: "" } },
+      { type: "content_block_delta", index: 0, delta: tool ? { type: "input_json_delta", partial_json: partialTool ? '{"part":' : "{}" } : { type: "text_delta", text: "文本" } },
+      ...(!partialTool ? [{ type: "content_block_stop", index: 0 }] : []),
+      { type: "message_delta", delta: { stop_reason: finish }, usage: { output_tokens: 1 } },
+      { type: "message_stop" },
+    ];
+    return new Response(events.map(event => "data: " + JSON.stringify(event) + "\n\n").join(""), { headers: { "content-type": "text/event-stream" } });
+  });
+  const params = finishFixtureParams();
+  for (const [raw, expected] of [
+    ["end_turn", "stop"], ["stop_sequence", "stop"], ["max_tokens", "length"],
+    ["refusal", "content-filter"], ["tool_use", "toolUse"], ["unrecognized", "error"],
+  ] as const) {
+    finish = raw;
+    const events = await collect(provider.streamChat(params));
+    assert.deepEqual(events.at(-1), { type: "finish", reason: expected }, raw);
+    if (raw === "tool_use") assert.ok(events.some(event => event.type === "toolCall.input"));
+  }
+  partialTool = true;
+  finish = "tool_use";
+  await assert.rejects(collect(provider.streamChat(params)), /工具/);
+});
+
+function finishFixtureParams(): StreamChatParams {
+  return {
+    messages: [{ role: "user", content: "test" }], systemPrompt: "", signal: new AbortController().signal,
+    tools: [{ name: "Example", description: "用于核对工具参数", inputSchema: { type: "object", properties: {} } }],
+  };
+}
 
 async function collect(
   stream: AsyncIterable<StreamEvent>,

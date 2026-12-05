@@ -247,4 +247,15 @@ export const migrations: readonly SqliteMigration[] = [
       )`,
     ],
   },
+  {
+    id: "0011_file_rewind_progress",
+    appVersion: "0.1.0",
+    statements: [
+      `ALTER TABLE turn_file_checkpoints ADD COLUMN rewind_stage TEXT
+       CHECK (rewind_stage IN ('pending','applying','restored','needsReview'))`,
+      `ALTER TABLE turn_file_checkpoints ADD COLUMN rewind_identity TEXT`,
+      `CREATE INDEX idx_interrupted_rewinds ON turn_file_checkpoints(session_id, turn_id)
+       WHERE rewind_stage IS NOT NULL AND reverted_at IS NULL`,
+    ],
+  },
 ];

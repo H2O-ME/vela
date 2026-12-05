@@ -4,6 +4,7 @@ import {
   dialog,
   ipcMain,
   nativeTheme,
+  Notification,
   screen,
   shell,
 } from "electron";
@@ -188,7 +189,7 @@ if (!app.requestSingleInstanceLock()) {
       app.setToastActivatorCLSID(app.isPackaged ? "{44BB3CC6-8ACB-4F96-A539-A729A5BEE16C}" : "{D7A84549-80E1-47BF-BDDC-5379D831270A}");
     }
     registerPlatformHandlers();
-    const onApproval = registerApprovalNotifications(() => mainWindow, trustedSender, isTrustedPage);
+    const onApproval = registerApprovalNotifications({ app, ipcMain, Notification }, () => mainWindow, trustedSender, isTrustedPage);
     // 窗口状态在创建前读取：恢复必须发生在 new BrowserWindow 之前。
     const persistedWindowState = await readPersistedWindowState(
       app.getPath("userData"),

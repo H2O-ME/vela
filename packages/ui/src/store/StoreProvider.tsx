@@ -24,7 +24,7 @@ import { setServiceAccess, useWorkbench, type WorkbenchActions, type WorkbenchSt
  */
 export const StoreContext = createContext<typeof useWorkbench | null>(null);
 
-/** A request arriving in the background must never dismiss a prompt. Only a deliberate navigation does. */
+/** 精确的审批卡就绪并提交导航后，再收起挡住它的界面。过期点击保留输入框和草稿。 */
 export function useDismissOnApprovalNavigation(open: boolean, dismiss: () => void): void {
   const store = useContext(StoreContext);
   useEffect(() => {

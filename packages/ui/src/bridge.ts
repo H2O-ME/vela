@@ -7,7 +7,7 @@
  * 文件系统、Git、终端等能力一律经 RPC 走 Host——它们需要权限裁决，
  * 而 contextBridge 暴露的方法无法被权限系统拦截。
  */
-import type { PendingApprovalRef } from "@vela/shared";
+import type { ApprovalActivation } from "@vela/shared";
 
 export interface VelaWindowControls {
   minimize(): void;
@@ -32,8 +32,8 @@ export interface VelaBridge {
   approvalNotifications?: {
     getEnabled(): Promise<boolean>;
     setEnabled(enabled: boolean): Promise<void>;
-    onActivated(handler: (target: PendingApprovalRef) => void): () => void;
-    handled(target: PendingApprovalRef): void;
+    onActivated(handler: (target: ApprovalActivation) => void): () => void;
+    handled(target: ApprovalActivation): void;
   };
 }
 

@@ -237,10 +237,7 @@ export const editFileTool: AgentTool = {
     "Replace an exact string in a file. old_string must match exactly and uniquely unless replace_all is set.",
   sideEffect: "write",
   needsApproval: true,
-  prepareFileApproval: async (args, context) => {
-    const target = await prepareFileApproval(args, context);
-    return { ...target, detail: parseArgs(args) };
-  },
+  prepareFileApproval: prepareEditApproval,
   inputSchema: {
     type: "object",
     properties: {
@@ -257,80 +254,89 @@ export const editFileTool: AgentTool = {
     additionalProperties: false,
   },
   async invoke(args, context) {
-    const input = parseArgs(args);
-    const inputPath = requireString(input, "file_path");
-    const oldString = requireString(input, "old_string", true);
-    const newString = requireString(input, "new_string", true);
-    const replaceAll = input.replace_all === true;
-
-    // 修复依据：ZCode `edit.ts` 在任何 stat/读文件前判 `old_string === new_string`
-    // 并返回 `EditErrorCode.NO_CHANGE`。此前 Vela 仍写一遍文件（mtime 前进）、
-    // 更新 read-state 并记 checkpoint，轮尾文件变更卡出现"改了 1 行"的幽灵记录，
-    // 撤销还会"还原"成相同内容。短路在最前面，连审批都不该为无变更触发。
-    // 判定前先归一换行：CRLF 文件里 old="a\nb"、new="a\r\nb" 实际无变更。
-    if (normalizeLineEndings(oldString) === normalizeLineEndings(newString)) {
-      return errorResult(
-        "No changes to make: old_string and new_string are exactly the same.",
-      );
+    try {
+      const target = context.approvedFile?.edit ? context.approvedFile : await prepareEditApproval(args, context);
+      const edit = target.edit!;
+      const filePath = requireString(parseArgs(args), "file_path");
+      const display = await persistFileChange(context, filePath, target, edit.content);
+      return { text: JSON.stringify({ filePath: display, replacements: edit.replacements }) };
+    } catch (error) {
+      if (error instanceof InvalidEdit || error instanceof FileFreshnessError) return errorResult(error.message);
+      throw error;
     }
-
-    const target = await writeTarget(args, context);
-    if ("text" in target) return target;
-    const original = target.before;
-    if (original === null) return errorResult("The file to edit no longer exists.");
-    // 照 ZCode `edit-matchers.ts` 的 normalizeLineEndings + `detectLineEndings`：
-    // 匹配一律在 LF 空间做，写回时再还原原文件的换行风格。少了这一步，
-    // Windows 上 CRLF 文件里模型传 `\n` 组成的 old_string 永远匹配不到
-    // （occurrences === 0 → 误导性的 "not found"），而 old="a\nb"、
-    // new="a\r\nb" 这种"只改换行"的入参还会被误判成有变更。
-    const lineEnding = detectLineEndings(original);
-    const normalizedOriginal = normalizeLineEndings(original);
-    const normalizedOld = normalizeLineEndings(oldString);
-    const normalizedNew = normalizeLineEndings(newString);
-    const occurrences = countOccurrences(normalizedOriginal, normalizedOld);
-
-    if (occurrences === 0) {
-      // 明确区分"找不到"与"不唯一"：两种失败对模型的下一步动作完全不同。
-      return errorResult("old_string was not found in the file");
-    }
-    if (occurrences > 1 && !replaceAll) {
-      return errorResult(
-        "old_string matched multiple locations; provide a longer unique string or set replace_all",
-      );
-    }
-
-    // Match in LF space, but copy unchanged slices verbatim. Reformatting the
-    // whole file here used to rewrite unrelated lines in mixed-ending files.
-    const parts: string[] = [];
-    let normalizedOffset = 0;
-    let originalOffset = 0;
-    const takeOriginal = (length: number): string => {
-      const start = originalOffset;
-      for (let i = 0; i < length; i++) {
-        if (original.startsWith("\r\n", originalOffset)) originalOffset++;
-        originalOffset++;
-      }
-      normalizedOffset += length;
-      return original.slice(start, originalOffset);
-    };
-    for (let i = 0; i < (replaceAll ? occurrences : 1); i++) {
-      const next = normalizedOriginal.indexOf(normalizedOld, normalizedOffset);
-      parts.push(takeOriginal(next - normalizedOffset));
-      const matched = takeOriginal(normalizedOld.length);
-      const ending = matched.match(/\r?\n/)?.[0] ?? (lineEnding === "CRLF" ? "\r\n" : "\n");
-      parts.push(normalizedNew.replaceAll("\n", ending));
-    }
-    const updated = parts.join("") + original.slice(originalOffset);
-    const display = await persistFileChange(context, inputPath, target, updated);
-
-    return {
-      text: JSON.stringify({
-        filePath: display,
-        replacements: replaceAll ? occurrences : 1,
-      }),
-    };
   },
 };
+
+class InvalidEdit extends Error {}
+
+async function prepareEditApproval(args: unknown, context: ToolContext): Promise<FileApproval> {
+  const input = parseArgs(args);
+  const oldString = requireString(input, "old_string", true);
+  const newString = requireString(input, "new_string", true);
+  const replaceAll = input.replace_all === true;
+
+  // 修复依据：ZCode `edit.ts` 在任何 stat/读文件前判 `old_string === new_string`
+  // 并返回 `EditErrorCode.NO_CHANGE`。此前 Vela 仍写一遍文件（mtime 前进）、
+  // 更新 read-state 并记 checkpoint，轮尾文件变更卡出现"改了 1 行"的幽灵记录，
+  // 撤销还会"还原"成相同内容。短路在最前面，连审批都不该为无变更触发。
+  // 判定前先归一换行：CRLF 文件里 old="a\nb"、new="a\r\nb" 实际无变更。
+  if (normalizeLineEndings(oldString) === normalizeLineEndings(newString)) {
+    throw new InvalidEdit(
+      "No changes to make: old_string and new_string are exactly the same.",
+    );
+  }
+
+  const target = await prepareFileApproval(args, context);
+  const original = target.before;
+  if (original === null) throw new InvalidEdit("The file to edit no longer exists.");
+  // 照 ZCode `edit-matchers.ts` 的 normalizeLineEndings + `detectLineEndings`：
+  // 匹配一律在 LF 空间做，写回时再还原原文件的换行风格。少了这一步，
+  // Windows 上 CRLF 文件里模型传 `\n` 组成的 old_string 永远匹配不到
+  // （occurrences === 0 → 误导性的 "not found"），而 old="a\nb"、
+  // new="a\r\nb" 这种"只改换行"的入参还会被误判成有变更。
+  const lineEnding = detectLineEndings(original);
+  const normalizedOriginal = normalizeLineEndings(original);
+  const normalizedOld = normalizeLineEndings(oldString);
+  const normalizedNew = normalizeLineEndings(newString);
+  const occurrences = countOccurrences(normalizedOriginal, normalizedOld);
+
+  if (occurrences === 0) {
+    // 明确区分"找不到"与"不唯一"：两种失败对模型的下一步动作完全不同。
+    throw new InvalidEdit("old_string was not found in the file");
+  }
+  if (occurrences > 1 && !replaceAll) {
+    throw new InvalidEdit(
+      "old_string matched multiple locations; provide a longer unique string or set replace_all",
+    );
+  }
+
+  // 用 LF 匹配，但原样复制未修改的字节，避免批量替换改变其他行的换行风格。
+  const parts: string[] = [];
+  let normalizedOffset = 0;
+  let originalOffset = 0;
+  const takeOriginal = (length: number): string => {
+    const start = originalOffset;
+    for (let i = 0; i < length; i++) {
+      if (original.startsWith("\r\n", originalOffset)) originalOffset++;
+      originalOffset++;
+    }
+    normalizedOffset += length;
+    return original.slice(start, originalOffset);
+  };
+  for (let i = 0; i < (replaceAll ? occurrences : 1); i++) {
+    const next = normalizedOriginal.indexOf(normalizedOld, normalizedOffset);
+    parts.push(takeOriginal(next - normalizedOffset));
+    const matched = takeOriginal(normalizedOld.length);
+    const ending = matched.match(/\r?\n/)?.[0] ?? (lineEnding === "CRLF" ? "\r\n" : "\n");
+    parts.push(normalizedNew.replaceAll("\n", ending));
+  }
+  const updated = parts.join("") + original.slice(originalOffset);
+  return {
+    ...target,
+    detail: { ...target.detail, proposedContent: updated, replacements: occurrences },
+    edit: { content: updated, replacements: occurrences },
+  };
+}
 
 /**
  * 换行归一（照 ZCode `edit-matchers.ts` 的 `normalizeLineEndings`）。

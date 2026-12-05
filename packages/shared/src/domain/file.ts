@@ -203,6 +203,7 @@ export interface TurnFileCheckpoint {
 /** 文件变更明细行（不包含正文，避免把整文件内容传到 UI）。 */
 export interface TurnFileChangeItem {
   uncertain?: boolean;
+  rewindState?: "pending" | "restored" | "needsReview";
   relativePath: string;
   additions: number;
   deletions: number;
@@ -211,6 +212,7 @@ export interface TurnFileChangeItem {
 /** 撤销预检：safe 可还原，unsafe 带机器可判的原因。 */
 export interface TurnFileRewindPreview {
   items: TurnFileChangeItem[];
+  restored?: TurnFileChangeItem[];
   unsafe: {
     relativePath: string;
     reason: "externalModified" | "fileMissing" | "uncertainWrite";

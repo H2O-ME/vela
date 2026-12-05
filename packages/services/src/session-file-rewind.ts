@@ -20,6 +20,14 @@ import type {
 export interface StoredTurnFileCheckpoint extends TurnFileCheckpoint {
   revertedAt: number | null;
   uncertain?: boolean;
+  rewindStage?: RewindStage | null;
+  rewindIdentity?: string | null;
+}
+
+export type RewindStage = "pending" | "applying" | "restored" | "needsReview";
+export interface RewindProgress {
+  begin(identities: ReadonlyMap<string, string>): void;
+  update(path: string, stage: RewindStage, newIdentity?: string): void;
 }
 
 /** checkpoint 里的相对路径必须仍然落在项目根内；越界条目一律视为不安全。 */
@@ -36,8 +44,7 @@ export async function resolveCheckpointPath(
   }
   const absolute = await resolveWritablePath(rootPath, relativePath).catch(() => null);
   if (!absolute) return null;
-  // Checkpoints identify the real project-relative name at write time. A link
-  // added later must not redirect recovery, even to a second file in this project.
+  // 记录保存的是写入时的真实相对路径。后来添加的链接即使指回项目内，也不能改写撤销目标。
   const root = await realpath(rootPath).catch(() => null);
   return root !== null && absolute === resolve(root, relativePath) ? absolute : null;
 }
@@ -50,7 +57,7 @@ class RewindWriteInterrupted extends Error {
 }
 
 function identity(info: BigIntStats): string {
-  return String(info.dev) + ":" + String(info.ino);
+  return [info.dev, info.ino, info.birthtimeNs].join(":");
 }
 
 async function checkedContent(handle: FileHandle, expected: string | null): Promise<BigIntStats> {
@@ -72,6 +79,33 @@ async function verifyName(root: string, relative: string, path: string, info: Bi
 
 function missing(error: unknown): boolean {
   return (error as NodeJS.ErrnoException)?.code === "ENOENT";
+}
+
+/** 启动核对只读文件。仅已开始还原的项目可根据目标字节判为还原；
+ * 同名替换或方向不明的变化需用户核对，不能授权下一次自动写回。 */
+export async function inspectRewindProgress(root: string, entry: StoredTurnFileCheckpoint): Promise<Exclude<RewindStage, "applying">> {
+  if (entry.uncertain || entry.rewindStage === "needsReview" || !entry.rewindIdentity) return "needsReview";
+  const path = await resolveCheckpointPath(root, entry.relativePath);
+  if (!path) return "needsReview";
+  let handle: FileHandle | undefined;
+  try {
+    handle = await open(path, constants.O_RDONLY | constants.O_NONBLOCK);
+    const info = await handle.stat({ bigint: true });
+    if (!info.isFile() || info.nlink !== 1n || identity(info) !== entry.rewindIdentity) return "needsReview";
+    const before = entry.beforeContent === null ? null : Buffer.from(entry.beforeContent);
+    const after = entry.afterContent === null ? null : Buffer.from(entry.afterContent);
+    if (Number(info.size) !== before?.length && Number(info.size) !== after?.length) return "needsReview";
+    const bytes = await handle.readFile();
+    await verifyName(root, entry.relativePath, path, info);
+    if (entry.rewindStage !== "pending" && before?.equals(bytes)) return "restored";
+    if (entry.rewindStage !== "restored" && after?.equals(bytes)) return "pending";
+    return "needsReview";
+  } catch (error) {
+    if (!handle && missing(error) && entry.beforeContent === null && entry.rewindStage !== "pending") return "restored";
+    return "needsReview";
+  } finally {
+    await handle?.close();
+  }
 }
 
 export async function previewTurnFileRewind(
@@ -100,6 +134,7 @@ export async function previewTurnFileRewind(
     try {
       handle = await open(absolute, constants.O_RDONLY | constants.O_NONBLOCK);
       const info = await checkedContent(handle, entry.afterContent);
+      if (entry.rewindIdentity && identity(info) !== entry.rewindIdentity) throw new RewindTargetChanged();
       await verifyName(rootPath, entry.relativePath, absolute, info);
       identities?.set(entry.relativePath, identity(info));
     } catch (error) {
@@ -126,8 +161,7 @@ interface RewindJournalEntry {
   identity?: string;
 }
 
-/** Check bytes and write on the same open file. Recreating a deleted file is
- * exclusive so rollback cannot replace a file the user has since created. */
+/** 在同一个文件句柄上核对内容并写回。补偿时以独占方式重建已删除文件，保留用户后来创建的同名文件。 */
 async function replaceChecked(
   root: string, relative: string, expected: string | null, replacement: string | null, expectedId?: string,
 ): Promise<string | undefined> {
@@ -170,11 +204,14 @@ async function replaceChecked(
 async function restoreJournal(
   rootPath: string,
   journal: readonly RewindJournalEntry[],
+  progress?: RewindProgress,
 ): Promise<string[]> {
   const incomplete: string[] = [];
   for (const entry of [...journal].reverse()) {
     try {
-      await replaceChecked(rootPath, entry.relativePath, entry.reverted, entry.previous, entry.identity);
+      progress?.update(entry.relativePath, "applying");
+      const id = await replaceChecked(rootPath, entry.relativePath, entry.reverted, entry.previous, entry.identity);
+      progress?.update(entry.relativePath, "pending", id);
     } catch {
       incomplete.push(entry.relativePath);
     }
@@ -190,12 +227,13 @@ export async function applyTurnFileRewind(
   rootPath: string,
   entries: readonly StoredTurnFileCheckpoint[],
   persist?: (preview: TurnFileRewindPreview) => void,
+  progress?: RewindProgress,
 ): Promise<TurnFileRewindPreview & { applied: boolean }> {
   const paths = await Promise.all(entries.filter((entry) => entry.revertedAt === null)
     .map((entry) => resolveCheckpointPath(rootPath, entry.relativePath)));
   const release = acquireFileMutation(paths.filter((path): path is string => path !== null));
   try {
-    return await rewindLocked(rootPath, entries, persist);
+    return await rewindLocked(rootPath, entries, persist, progress);
   } finally {
     release();
   }
@@ -204,10 +242,12 @@ export async function applyTurnFileRewind(
 async function rewindLocked(
   rootPath: string, entries: readonly StoredTurnFileCheckpoint[],
   persist?: (preview: TurnFileRewindPreview) => void,
+  progress?: RewindProgress,
 ): Promise<TurnFileRewindPreview & { applied: boolean }> {
   const identities = new Map<string, string>();
   const preview = await previewTurnFileRewind(rootPath, entries, identities);
   if (!preview.canApply) return { ...preview, applied: false };
+  progress?.begin(identities);
 
   const ordered = entries
     .filter((entry) => entry.revertedAt === null)
@@ -219,14 +259,16 @@ async function rewindLocked(
     for (const entry of ordered) {
       changingPath = entry.relativePath;
       if (entry.afterContent === null) throw new RewindTargetChanged();
+      progress?.update(entry.relativePath, "applying");
       const id = await replaceChecked(rootPath, entry.relativePath, entry.afterContent, entry.beforeContent, identities.get(entry.relativePath));
       journal.push({ relativePath: entry.relativePath, previous: entry.afterContent, reverted: entry.beforeContent, identity: id });
+      progress?.update(entry.relativePath, "restored");
     }
     changingPath = undefined;
     persist?.(preview);
     return { ...preview, applied: true };
   } catch (error) {
-    const incomplete = await restoreJournal(rootPath, journal);
+    const incomplete = await restoreJournal(rootPath, journal, progress);
     if (error instanceof RewindWriteInterrupted) incomplete.push(error.relativePath);
     if (incomplete.length > 0) {
       const uncertain = new Set(incomplete);

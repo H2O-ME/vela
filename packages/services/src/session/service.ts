@@ -37,6 +37,7 @@ export interface SessionRuntimeControl {
   rewindFiles(
     sessionId: string,
     turnId: string,
+    resume?: boolean,
   ): Promise<TurnFileRewindPreview & { applied: boolean }>;
 }
 
@@ -197,13 +198,14 @@ export class SessionService implements ISessionService {
   async rewindFiles(input: {
     sessionId: string;
     turnId: string;
+    resume?: boolean;
   }): Promise<TurnFileRewindPreview & { applied: boolean }> {
     if (!this.runtime) throw new Error("fileChanges.unsupported");
     // 运行中拒绝：ZCode `availability.rewindFiles` 同样要求没有 active work，
     // 否则回写会与正在执行的 Write/Edit 互相覆盖。
-    if (this.runtime.isRunning(input.sessionId))
+    if (this.runtime.hasActiveWork(input.sessionId))
       throw new Error("session.busy");
-    return this.runtime.rewindFiles(input.sessionId, input.turnId);
+    return this.runtime.rewindFiles(input.sessionId, input.turnId, input.resume);
   }
 
   onDynamicSessionChanged(params: {

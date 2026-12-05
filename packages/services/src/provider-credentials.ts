@@ -58,7 +58,7 @@ export interface ProviderSecrets {
 
 const RECOVERY_KEY = /^recovery:([a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}):(.+)$/;
 
-/** Keep legacy credentials restorable even when new keys are entered before an old backup is found. */
+/** 用户重新输入密钥时保留旧密文，之后找回原密钥文件仍能恢复旧凭据。 */
 export class FileProviderSecrets implements ProviderSecrets {
   private legacy: SecretBox | undefined;
   private readonly canCreateLegacy: boolean;
@@ -71,9 +71,9 @@ export class FileProviderSecrets implements ProviderSecrets {
     try {
       this.legacy = new SecretBox(readSecretFile(paths.secretFile));
     } catch {
-      // The database and non-model services remain available without the credential file.
+      // 密钥文件缺失或损坏时，用户仍可打开历史并重新配置模型。
     }
-    // A full-length file from a different installation must not become the key for replacement credentials.
+    // 来自其他安装的密钥文件长度也可能正确，须用现有密文确认它属于本机。
     const legacy = this.legacy;
     this.writableLegacy = !!legacy && (this.canCreateLegacy || legacyCiphers.some(payload => {
       try {
@@ -102,7 +102,7 @@ export class FileProviderSecrets implements ProviderSecrets {
       }
       if (this.legacy) return this.legacy.decrypt(payload);
     } catch {
-      // Return a stable diagnostic; no key material, ciphertext or OS paths cross RPC.
+      // RPC 只返回可用于指导恢复的错误码，避免暴露密钥、密文或文件路径。
     }
     throw new Error("provider.credential-unavailable");
   }
@@ -113,7 +113,7 @@ export class FileProviderSecrets implements ProviderSecrets {
         this.legacy = new SecretBox(loadOrCreateSecret(this.paths));
         this.writableLegacy = true;
       } catch {
-        // An existing damaged or inaccessible file is left in place.
+        // 原文件有可能通过备份恢复，给新凭据另建密钥。
       }
     }
     if (this.legacy && this.writableLegacy) return this.legacy.encrypt(plaintext);

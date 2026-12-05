@@ -48,17 +48,31 @@ test("覆盖审批显示磁盘原文，批准期间被修改或替换的文件�
   assert.equal(readFileSync(path, "utf8"), "version B");
 });
 
-test("Edit preserves mixed line endings outside the requested ranges", async () => {
+test("批量 Edit 审批使用实际写入的所有匹配位置并保留混合换行", async () => {
   const root = workspace("mixed-endings");
   const path = join(root, "mixed.txt");
-  writeFileSync(path, "first\nold\r\nvalue\r\nlast\n");
+  const before = "first\nold\r\nvalue\r\nmiddle\nold\nvalue\nlast\n";
+  const after = "first\nnew\r\nline\r\nmiddle\nnew\nline\nlast\n";
+  writeFileSync(path, before);
   const ctx = context(root);
   await tool("Read").invoke({ file_path: "mixed.txt" }, ctx);
-  const result = await tool("Edit").invoke({
-    file_path: "mixed.txt", old_string: "old\nvalue", new_string: "new\nline",
-  }, ctx);
-  assert.ok(!result.isError);
-  assert.equal(readFileSync(path, "utf8"), "first\nnew\r\nline\r\nlast\n");
+  const outcome = await dispatchToolCall({
+    call: { type: "toolCall", toolName: "Edit", toolCallId: "call", inputText: JSON.stringify({
+      file_path: "mixed.txt", old_string: "old\nvalue", new_string: "new\nline", replace_all: true,
+    }) },
+    sessionId: ctx.sessionId, turnId: "turn", rootPath: root, readFileState: ctx.readFileState,
+    signal: ctx.signal, tools: new ToolRegistry(builtinTools),
+    permissions: { async request(request) {
+      const detail = request.input as Record<string, unknown>;
+      assert.equal(detail.previousContent, before);
+      assert.equal(detail.proposedContent, after);
+      assert.equal(detail.replacements, 2);
+      assert.equal(readFileSync(path, "utf8"), before);
+      return "allow";
+    } },
+  });
+  assert.equal(outcome.ok, true);
+  assert.equal(readFileSync(path, "utf8"), after);
 });
 
 function context(rootPath: string): ToolContext {

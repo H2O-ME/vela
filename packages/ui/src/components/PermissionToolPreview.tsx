@@ -167,7 +167,7 @@ function ExecutePreview({ input }: { input: Record<string, unknown> | null }) {
 
 /**
  * 写文件预览（ZCode `EditToolCallBlock` + `EditInlineDiffContent`）：
- * Write uses the host-captured previous contents. Edit shows the matching fragment.
+ * Host 提供实际准备写入的内容，批量替换时每处修改都能在审批卡中查到。
  */
 function EditPreview({
   toolName,
@@ -178,8 +178,9 @@ function EditPreview({
 }) {
   const filePath =
     readString(input, "file_path") ?? readString(input, "path") ?? "";
-  const previous = input?.[toolName === "Write" ? "previousContent" : "old_string"];
-  const next = input?.[toolName === "Write" ? "content" : "new_string"];
+  const preparedEdit = toolName === "Edit" && typeof input?.proposedContent === "string" && typeof input.previousContent === "string";
+  const previous = input?.[toolName === "Write" || preparedEdit ? "previousContent" : "old_string"];
+  const next = toolName === "Write" ? input?.content : preparedEdit ? input?.proposedContent : input?.new_string;
   const before = typeof previous === "string" ? previous : "";
   const after = typeof next === "string" ? next : "";
   // contextLines: 6 —— 审批卡只展示改动附近，和 ZCode `getPlainTextPatchPreviewLines`
@@ -187,7 +188,8 @@ function EditPreview({
   const [page, setPage] = useState(0);
   const bodyLines = useMemo(() => buildUnifiedDiff(before, after, filePath || "file", {
     contextLines: 6,
-    ...(toolName === "Write" ? { beforeExists: typeof previous === "string", afterExists: true } : {}),
+    beforeExists: toolName === "Edit" || typeof previous === "string",
+    afterExists: true,
   }).split("\n").slice(1), [before, after, filePath, toolName, previous]);
   const linesPerPage = 120;
   const pages = Math.ceil(bodyLines.length / linesPerPage);
@@ -195,6 +197,9 @@ function EditPreview({
   return (
     <div className="min-w-0 space-y-2">
       <div className="min-w-0 truncate px-1 text-ui-sm">
+        {preparedEdit && typeof input.replacements === "number" && input.replacements > 1 ? (
+          <span className="mr-2">{t("chat.permission.replaceMatches", { count: input.replacements })}</span>
+        ) : null}
         {toolName === "Write" && previous !== undefined ? (
           <span className="mr-2">{t(previous === null ? "chat.permission.createFile" : "chat.permission.overwriteFile")}</span>
         ) : null}

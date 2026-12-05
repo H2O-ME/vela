@@ -231,7 +231,7 @@ export class SessionRuntime {
   }
 
   isRunning(sessionId: string): boolean {
-    return this.activeTurns.has(sessionId) || this.manualCompactions.has(sessionId);
+    return this.activeTurns.has(sessionId) || this.manualCompactions.has(sessionId) || this.fileChangeService.isRewinding(sessionId);
   }
 
   hasActiveWork(sessionId: string): boolean {
@@ -255,6 +255,7 @@ export class SessionRuntime {
     turn?: StartTurnOptions,
   ): Promise<void> {
     if (this.closing) return Promise.reject(new Error("session.host-closing"));
+    if (this.fileChangeService.isRewinding(sessionId)) return Promise.reject(new Error("session.busy"));
     return this.trackWork(this.executeTurn(sessionId, text, attachments, turn));
   }
 
@@ -664,6 +665,7 @@ export class SessionRuntime {
       this.queue.enqueue(sessionId, text, attachments);
       return "enqueue";
     }
+    if (this.fileChangeService.isRewinding(sessionId)) throw new Error("session.busy");
     if (!running) assertCanSend(this.deps, this.activeTurns, sessionId);
     // Persist the handoff before acknowledging the submission, even on the idle path.
     this.queue.preemptWith(sessionId, text, attachments);
@@ -718,10 +720,12 @@ export class SessionRuntime {
   previewFileRewind(sessionId: string, turnId: string) {
     return this.fileChangeService.previewFileRewind(sessionId, turnId);
   }
-  rewindFiles(sessionId: string, turnId: string) {
-    if (this.activeTurns.has(sessionId)) throw new Error("session.busy");
-    return this.fileChangeService.rewindFiles(sessionId, turnId);
+  rewindFiles(sessionId: string, turnId: string, resume?: boolean) {
+    if (this.closing) throw new Error("session.host-closing");
+    if (this.hasActiveWork(sessionId)) throw new Error("session.busy");
+    return this.trackWork(this.fileChangeService.rewindFiles(sessionId, turnId, resume));
   }
+  recoverInterruptedRewinds(): Promise<void> { return this.fileChangeService.recoverInterruptedRewinds(); }
   cancel(sessionId: string): void {
     this.manualCompactions.get(sessionId)?.abort();
     this.queue.cancelPromotions(sessionId);

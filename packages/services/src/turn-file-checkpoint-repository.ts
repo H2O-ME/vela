@@ -3,7 +3,7 @@ import { readFile, stat } from "node:fs/promises";
 import type { TurnFileChangeSummary } from "@vela/shared";
 import { readRow, readRows, transaction } from "./sqlite-util.js";
 import { nextCheckpoint, type FileWriteChange } from "./session-file-changes.js";
-import { resolveCheckpointPath, type StoredTurnFileCheckpoint } from "./session-file-rewind.js";
+import { resolveCheckpointPath, type RewindStage, type StoredTurnFileCheckpoint } from "./session-file-rewind.js";
 
 interface WriteIntent extends FileWriteChange {
   after: string;
@@ -83,8 +83,36 @@ export class TurnFileCheckpointRepository {
   read(sessionId: string, turnId: string): StoredTurnFileCheckpoint[] {
     return readRows<StoredTurnFileCheckpoint>(this.sqlite,
       `SELECT relative_path AS relativePath, before_content AS beforeContent, after_content AS afterContent,
-              additions, deletions, sequence, reverted_at AS revertedAt, uncertain
+              additions, deletions, sequence, reverted_at AS revertedAt, uncertain,
+              rewind_stage AS rewindStage, rewind_identity AS rewindIdentity
        FROM turn_file_checkpoints WHERE session_id = ? AND turn_id = ? ORDER BY sequence`, sessionId, turnId);
+  }
+
+  interruptedRewinds(): Array<{ sessionId: string; turnId: string }> {
+    return readRows(this.sqlite, `SELECT DISTINCT session_id AS sessionId, turn_id AS turnId FROM turn_file_checkpoints
+      WHERE rewind_stage IS NOT NULL AND reverted_at IS NULL`);
+  }
+
+  beginRewind(sessionId: string, turnId: string, identities: ReadonlyMap<string, string>): void {
+    const put = this.sqlite.prepare(`UPDATE turn_file_checkpoints SET rewind_stage='pending', rewind_identity=?
+      WHERE session_id=? AND turn_id=? AND relative_path=? AND rewind_stage IS NULL AND reverted_at IS NULL`);
+    transaction(this.sqlite, () => {
+      for (const [path, id] of identities) {
+        if (put.run(id, sessionId, turnId, path).changes !== 1) throw new Error("file-rewind.state-changed");
+      }
+    });
+  }
+
+  setRewindStage(sessionId: string, turnId: string, path: string, stage: RewindStage, identity?: string): void {
+    const updated = this.sqlite.prepare(`UPDATE turn_file_checkpoints SET rewind_stage=?, rewind_identity=COALESCE(?, rewind_identity)
+      WHERE session_id=? AND turn_id=? AND relative_path=? AND rewind_stage IS NOT NULL AND reverted_at IS NULL`)
+      .run(stage, identity ?? null, sessionId, turnId, path);
+    if (updated.changes !== 1) throw new Error("file-rewind.state-changed");
+  }
+
+  discardRewind(sessionId: string, turnId: string): void {
+    this.sqlite.prepare(`UPDATE turn_file_checkpoints SET rewind_stage=NULL, rewind_identity=NULL
+      WHERE session_id=? AND turn_id=? AND reverted_at IS NULL`).run(sessionId, turnId);
   }
 
   markReverted(sessionId: string, turnId: string, revertedAt: number): void {

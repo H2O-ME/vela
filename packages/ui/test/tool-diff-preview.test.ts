@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { PermissionToolPreview } from "../src/components/PermissionToolPreview.js";
 import {
   buildUnifiedDiff,
   countDiffLineStat,
@@ -35,6 +38,17 @@ test("buildUnifiedDiff：删除文件同样走 /dev/null", () => {
   const patch = buildUnifiedDiff("one\ntwo", "", "gone.ts");
   assert.ok(patch.includes("+++ /dev/null"));
   assert.equal(countDiffLineStat(patch).removed, 2);
+});
+
+test("审批卡将 Edit 清空文件显示为保留文件并删除其内容", () => {
+  const html = renderToStaticMarkup(createElement(PermissionToolPreview, {
+    toolName: "Edit",
+    input: { file_path: "notes.md", old_string: "最后一行", new_string: "",
+      previousContent: "最后一行", proposedContent: "", replacements: 1 },
+  }));
+  assert.ok(html.includes("+++ b/notes.md"));
+  assert.ok(html.includes("-最后一行"));
+  assert.ok(!html.includes("/dev/null"));
 });
 
 test("buildUnifiedDiff：contextLines 只保留变更附近的行窗口", () => {

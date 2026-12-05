@@ -34,6 +34,7 @@ export const schemas = {
   sessionFilter: z.object({ projectId: id.optional() }).strict(),
   sessionSubscription: z.object({ sessionId: id, fromSeq: z.number().int().nonnegative().optional() }).strict(),
   sessionTurn: z.object({ sessionId: id, turnId: id }).strict(),
+  sessionRewind: z.object({ sessionId: id, turnId: id, resume: z.boolean().optional() }).strict(),
   sessionDeletion: z.object({ sessionId: id, revision: id, operationId: id }).strict(),
   fileImage: z.object({ rootPath: id, relativePath: id }).strict(),
   fileMedia: z.object({ rootPath: id, relativePath: id, maxBytes: z.number().int().positive().optional() }).strict(),

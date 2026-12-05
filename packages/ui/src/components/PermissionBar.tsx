@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Info } from "lucide-react";
 import type { PermissionOption } from "@vela/shared";
 import { useVelaStore } from "../store/StoreProvider.js";
+import { reportApprovalCardShown } from "../store/approvalNotifications.js";
 import { approvalForCard } from "../store/approvalInbox.js";
 import { Button } from "./ui/button.js";
 import { ComposerPermissionMenu } from "./ComposerPermissionMenu.js";
@@ -42,9 +43,10 @@ export function PermissionBar() {
     setSelectedIndex(0);
   }, [interactionId]);
   useEffect(() => {
-    if (selectedApproval && interactionId === selectedApproval.interactionId) {
+    if (rootRef.current && selectedApproval && interactionId === selectedApproval.interactionId) {
       rootRef.current?.scrollIntoView({ block: "nearest" });
-      rootRef.current?.focus({ preventScroll: true });
+      rootRef.current.focus({ preventScroll: true });
+      reportApprovalCardShown(selectedApproval);
     }
   }, [selectedApproval, interactionId]);
 

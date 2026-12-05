@@ -291,6 +291,7 @@ export async function createHost(
     // 代次校验在 runner 内部：过期请求返回原快照，不会停掉恢复后的新执行。
     stopSubagent: createSubagentStopWiring(subagentService).stopSubagent,
   });
+  await runtime.recoverInterruptedRewinds();
   // 启动恢复（回填子代理投影）在 SessionRuntime 构造器内完成：投影构造后
   // 立即 hydrate（Host 构造期没有订阅者，静默回填），此处不重复调用。
   subagentService.bindRuntime(runtime);
@@ -350,7 +351,7 @@ export async function createHost(
       permanentlyDelete: { params: schemas.sessionDeletion, result: okResult },
       fileChanges: { params: schemas.sessionTurn },
       previewFileRewind: { params: schemas.sessionTurn },
-      rewindFiles: { params: schemas.sessionTurn },
+      rewindFiles: { params: schemas.sessionRewind },
       list: { params: schemas.sessionList, result: z.array(sessionSchema) },
       create: { params: schemas.sessionCreate, result: sessionSchema },
       patch: { params: schemas.sessionPatch, result: sessionSchema },

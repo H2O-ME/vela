@@ -3,14 +3,15 @@ import { ShieldCheck } from "lucide-react";
 import { useVelaStore } from "../../store/StoreProvider.js";
 import { t } from "../../i18n/messages.js";
 
-/** Each row is the session that can answer the request, including delegated child requests. */
+/** 子任务委托的审批归到有权响应的父会话，每个会话占一行。 */
 export function ApprovalInbox() {
   const [open, setOpen] = useState(false);
   const listId = useId();
   const snapshot = useVelaStore((state) => state.approvalInbox);
   const sessions = useVelaStore((state) => state.sessions);
   const projects = useVelaStore((state) => state.projects);
-  const loaded = useVelaStore((state) => state.sessionsLoaded);
+  const directoryStatus = useVelaStore((state) => state.directoryStatus);
+  const loadProjects = useVelaStore((state) => state.loadProjects);
   const selectApproval = useVelaStore((state) => state.selectApproval);
   const tasks = useMemo(() => {
     const grouped = new Map<string, { firstId: string; count: number }>();
@@ -48,7 +49,11 @@ export function ApprovalInbox() {
           id={listId}
           className="mt-1 max-h-[min(35vh,18rem)] overflow-y-auto"
         >
-          {!snapshot || !loaded || tasks.length === 0 ? (
+          {directoryStatus === "error" ? (
+            <button type="button" className="px-3 py-2 text-ui-sm" onClick={() => void loadProjects().catch(() => {})}>
+              {t("approval.directoryRetry")}
+            </button>
+          ) : !snapshot || directoryStatus !== "ready" || tasks.length === 0 ? (
             <p
               role="status"
               className="px-3 py-2 text-ui-sm text-[var(--color-foreground-subtle)]"
@@ -56,7 +61,7 @@ export function ApprovalInbox() {
               {t(
                 !snapshot
                   ? "approval.unavailable"
-                  : !loaded
+                  : directoryStatus !== "ready"
                     ? "common.loading"
                     : "approval.empty",
               )}

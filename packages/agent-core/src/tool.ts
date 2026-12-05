@@ -27,6 +27,8 @@ export interface FileApproval {
   before: string | null;
   identity: string | null;
   detail: Record<string, unknown>;
+  /** Edit 只计算一次替换结果，让实际写入与用户看到的预览使用同一份内容。 */
+  edit?: { content: string; replacements: number };
 }
 
 export interface ToolContext {

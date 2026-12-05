@@ -81,7 +81,8 @@ export const turnFileChangeSummarySchema = z.object({
   deletions: z.number().int().nonnegative(),
   files: z.number().int().nonnegative(),
   /** `reverted` 后卡片保留并显示「已撤销」，撤销按钮消失（ZCode 同款）。 */
-  state: z.enum(["active", "reverted"]).optional(),
+  state: z.enum(["active", "interrupted", "reverted"]).optional(),
+  rewindRevision: z.number().int().nonnegative().optional(),
 });
 
 export type TurnFileChangeSummary = z.infer<typeof turnFileChangeSummarySchema>;
