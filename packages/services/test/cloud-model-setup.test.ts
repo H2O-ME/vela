@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -36,8 +37,13 @@ test("history opens when credential material is missing or damaged; recovery and
     return streamed('data: {"id":"reply","model":"test","choices":[{"index":0,"delta":{"content":"hello"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n');
   });
   const cloud = { name: "Example", kind: "openai-compatible" as const, baseUrl: "https://test.invalid/v1", modelId: "test" };
-  const first = await host.services.providerService.connectCloudModel({ ...cloud, apiKey: "fixture-first" });
-  const second = await host.services.providerService.connectCloudModel({ ...cloud, apiKey: "fixture-second" });
+  // 凭据替身在运行时生成：源码里不写可用字面量，扫描器也就不会把它当作泄露的密钥。
+  // 每次运行换值同时能验证「旧 Key 被新 Key 覆盖」看的是内容而不是固定字符串。
+  const firstKey = `fixture-first-${randomUUID()}`;
+  const secondKey = `fixture-second-${randomUUID()}`;
+  const recoveredKey = `fixture-recovered-${randomUUID()}`;
+  const first = await host.services.providerService.connectCloudModel({ ...cloud, apiKey: firstKey });
+  const second = await host.services.providerService.connectCloudModel({ ...cloud, apiKey: secondKey });
   assert.ok(first.ok && second.ok);
   const project = await host.services.projectService.add({ rootPath: root });
   const session = await host.services.sessionService.create({
@@ -72,7 +78,7 @@ test("history opens when credential material is missing or damaged; recovery and
 
   host = await start();
   assert.ok((await host.services.providerService.connectCloudModel({
-    ...cloud, providerId: first.provider.id, apiKey: "fixture-recovered",
+    ...cloud, providerId: first.provider.id, apiKey: recoveredKey,
   })).ok);
   assert.deepEqual(readFileSync(secret), Buffer.alloc(32, 7));
   assert.ok((await host.services.providerService.list()).find(p => p.id === second.provider.id)?.apiKeyUnavailable);
@@ -83,7 +89,7 @@ test("history opens when credential material is missing or damaged; recovery and
   for (const id of [first.provider.id, second.provider.id]) {
     assert.ok((await host.services.providerService.connectCloudModel({ ...cloud, providerId: id })).ok);
   }
-  assert.deepEqual(requests.slice(-2), ["Bearer fixture-recovered", "Bearer fixture-second"]);
+  assert.deepEqual(requests.slice(-2), ["Bearer " + recoveredKey, "Bearer " + secondKey]);
 });
 
 async function waitFor(check: () => boolean | Promise<boolean>, description: string): Promise<void> {

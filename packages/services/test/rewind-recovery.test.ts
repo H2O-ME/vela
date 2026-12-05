@@ -12,13 +12,21 @@ import { createHost, ProjectRepository, SessionRepository } from "@vela/services
 const turnId = "rewind-turn";
 const worker = fileURLToPath(new URL("./fixtures/interrupt-rewind.ts", import.meta.url));
 
+// fixture 通过 stdin 收作业参数：命令行只留可执行文件与入口参数，
+// 会话身份由 fixture 自己从 profile 库里解析。
 async function interrupt(profile: string, sessionId: string, file: string, resume = false) {
-  const proc = spawn(process.execPath, ["--import", "tsx", worker, profile, sessionId, turnId, file, resume ? "continue" : "start"],
-    { windowsHide: true, stdio: ["ignore", "ignore", "pipe"] });
-  let stderr = "";
-  proc.stderr.on("data", (data: Buffer) => { stderr += data.toString(); });
-  const code = await new Promise<number | null>((resolve, reject) => { proc.once("error", reject); proc.once("close", resolve); });
-  assert.equal(code, 73, stderr);
+  const workerArgs = ["--import", "tsx", worker];
+  const job = JSON.stringify({ profile, sessionId, turnId, target: file, mode: resume ? "continue" : "start" });
+  return new Promise<void>((resolve, reject) => {
+    const child = spawn(process.execPath, workerArgs, { windowsHide: true, stdio: ["pipe", "ignore", "pipe"] });
+    let stderr = "";
+    child.stderr.on("data", (data: Buffer) => { stderr += data.toString(); });
+    child.once("error", reject);
+    child.once("close", (code) => {
+      try { assert.equal(code, 73, stderr); resolve(); } catch (error) { reject(error); }
+    });
+    child.stdin.end(job);
+  });
 }
 
 async function setup(files: string[]) {

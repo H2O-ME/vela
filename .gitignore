@@ -15,12 +15,11 @@ coverage/
 .cache/
 .tmp-probe/
 
-# 根目录的开发约定随源码共享，接手笔记、设计草稿和其他开发期文档留在本地。
+# 根目录的协作约定、设计系统和 ZCode 对齐清单随源码共享；
+# 接手笔记（CONTEXT.md）和其他临时草稿留在本地。
 AGENTS.md
 !/AGENTS.md
-DESIGN.md
 CONTEXT.md
-docs/
 
 # 注意：architecture-policy.yaml 不在此列。
 # 它不是文档而是 scripts/check-architecture.mjs 的输入配置，

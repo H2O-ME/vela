@@ -1,0 +1,106 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="380" viewBox="0 0 1200 380"
+     role="img" aria-labelledby="heroTitle heroDesc"
+     font-family="'Segoe UI', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif">
+  <title id="heroTitle">Vela — 本地桌面 Agent 工作台</title>
+  <desc id="heroDesc">左侧是 Vela 的名称与一句话说明；右侧是同一个窗口的示意：项目会话、一条等待审批的写入卡，以及下方的终端。</desc>
+
+  <defs>
+    <linearGradient id="sailA" x1="0" y1="1" x2="0.35" y2="0">
+      <stop offset="0" stop-color="#0A63C9"/>
+      <stop offset="1" stop-color="#4CB2FF"/>
+    </linearGradient>
+    <linearGradient id="sailB" x1="1" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#0A5FC4"/>
+      <stop offset="1" stop-color="#1C84FC"/>
+    </linearGradient>
+    <clipPath id="frameClip">
+      <rect width="516" height="296" rx="14"/>
+    </clipPath>
+  </defs>
+
+  <rect width="1200" height="380" fill="#080B11"/>
+
+  <!-- 品牌标记：由 Logo 的两片三角帆与船体简化而来 -->
+  <g transform="translate(64 74)">
+    <path d="M15.5 2 L27 26 L15.5 26 Z" fill="url(#sailA)"/>
+    <path d="M13 7 L13 26 L3 26 Z" fill="url(#sailB)"/>
+    <path d="M2 28 L28.5 27 L25 31 L5.5 31 Z" fill="#1C84FC" opacity="0.72"/>
+    <path d="M14.4 3 L14.4 27" stroke="#BFE3FF" stroke-width="1.2" opacity="0.6"/>
+  </g>
+
+  <text x="104" y="101" font-size="18" letter-spacing="2.6" fill="#7F8FA6"
+        font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">LOCAL DESKTOP AGENT WORKSPACE</text>
+
+  <text x="62" y="198" font-size="86" font-weight="600" letter-spacing="-1" fill="#F2F6FC">Vela</text>
+
+  <text x="64" y="250" font-size="32" fill="#D6E1F0">本地桌面 Agent 工作台</text>
+
+  <text x="64" y="292" font-size="22" fill="#93A3B8">选一个项目文件夹，接入自己的模型，</text>
+  <text x="64" y="322" font-size="22" fill="#93A3B8">对话、审批、回滚和终端都在同一个窗口。</text>
+
+  <text x="64" y="357" font-size="18" fill="#6F7F94"
+        font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">WINDOWS x64   ·   ELECTRON 45   ·   REACT 19   ·   SQLITE</text>
+
+  <!-- 工作台示意：标题栏 + 侧栏（含待审批）+ 会话（一条已读取、一条待审批）+ 终端 -->
+  <g transform="translate(620 44)">
+    <rect x="-1" y="-1" width="518" height="298" rx="15" fill="none" stroke="#1C84FC" stroke-opacity="0.20"/>
+    <rect width="516" height="296" rx="14" fill="#0C1119" stroke="#1D2735"/>
+
+    <g clip-path="url(#frameClip)">
+      <rect x="0" y="34" width="146" height="262" fill="#0A0F16"/>
+      <rect x="0" y="0" width="516" height="34" fill="#101823"/>
+      <rect x="0" y="240" width="516" height="56" fill="#070B10"/>
+      <path d="M0 34 H516" stroke="#1D2735"/>
+      <path d="M146 34 V296" stroke="#1D2735"/>
+      <path d="M146 240 H516" stroke="#1D2735"/>
+
+      <circle cx="18" cy="17" r="3.2" fill="#22303F"/>
+      <circle cx="30" cy="17" r="3.2" fill="#22303F"/>
+      <circle cx="42" cy="17" r="3.2" fill="#22303F"/>
+      <text x="58" y="23" font-size="17" fill="#6F7F94">Vela — 笔记项目</text>
+
+      <rect x="10" y="48" width="126" height="30" rx="6" fill="#121C29"/>
+      <text x="20" y="68" font-size="18" fill="#E3EBF6">笔记项目</text>
+
+      <text x="20" y="110" font-size="18" fill="#F0B429">待审批</text>
+      <rect x="88" y="95" width="24" height="20" rx="10" fill="#F0B429" fill-opacity="0.16"
+            stroke="#F0B429" stroke-opacity="0.45"/>
+      <text x="100" y="110" font-size="16" text-anchor="middle" fill="#F0B429">2</text>
+
+      <text x="20" y="146" font-size="18" fill="#93A3B8">README 梳理</text>
+      <text x="20" y="174" font-size="18" fill="#93A3B8">界面文案整理</text>
+      <text x="20" y="278" font-size="18" fill="#6F7F94">设置</text>
+
+      <rect x="164" y="48" width="312" height="32" rx="8" fill="#16202D"/>
+      <text x="178" y="70" font-size="18" fill="#DCE6F3">读一下 README，讲三句话</text>
+
+      <circle cx="172" cy="103" r="4" fill="#3DD68C"/>
+      <text x="184" y="109" font-size="18" fill="#A8B6C8">已读取 README.md</text>
+
+      <rect x="164" y="122" width="266" height="30" rx="6" fill="#0F1620" stroke="#1D2735"/>
+      <text x="176" y="143" font-size="18" fill="#58B4FF"
+            font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">Read</text>
+      <text x="226" y="143" font-size="18" fill="#8C9BAF"
+            font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">README.md</text>
+
+      <rect x="164" y="158" width="330" height="74" rx="10" fill="#121A26" stroke="#F0B429" stroke-opacity="0.28"/>
+      <circle cx="178" cy="176" r="3.5" fill="#F0B429"/>
+      <text x="188" y="182" font-size="17" fill="#F0B429"
+            font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">等待审批 · Write</text>
+      <text x="178" y="206" font-size="19" fill="#EDF2F9">允许写入 notes/概要.md？</text>
+
+      <rect x="178" y="214" width="96" height="27" rx="7" fill="#1C84FC"/>
+      <text x="226" y="232" font-size="16" text-anchor="middle" fill="#FFFFFF">允许一次</text>
+      <rect x="282" y="214" width="106" height="27" rx="7" fill="#1B2735" stroke="#2A3A4C"/>
+      <text x="335" y="232" font-size="16" text-anchor="middle" fill="#CFDCEB">本会话允许</text>
+      <rect x="396" y="214" width="62" height="27" rx="7" fill="none" stroke="#2A3A4C"/>
+      <text x="427" y="232" font-size="16" text-anchor="middle" fill="#93A3B8">拒绝</text>
+
+      <text x="162" y="276" font-size="17" fill="#5E6E82"
+            font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">PS D:\notes&gt;</text>
+      <text x="292" y="276" font-size="17" fill="#DCE6F3"
+            font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">pnpm dev</text>
+      <rect x="378" y="262" width="7" height="16" fill="#1C84FC" opacity="0.8"/>
+    </g>
+  </g>
+</svg>

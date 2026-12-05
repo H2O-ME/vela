@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="300" viewBox="0 0 1200 300"
+     role="img" aria-labelledby="flowTitle flowDesc"
+     font-family="'Segoe UI', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif">
+  <title id="flowTitle">一次会话的四个阶段</title>
+  <desc id="flowDesc">发起请求后模型请求工具调用，Vela 在本地裁决并执行，结果回到对话，界面同时给出审批卡与文件改动。</desc>
+
+  <rect width="1200" height="300" fill="#080B11"/>
+
+  <!-- 阶段 1 -->
+  <g>
+    <rect x="40" y="56" width="252" height="188" rx="12" fill="#0C1119" stroke="#1D2735"/>
+    <text x="64" y="92" font-size="18" letter-spacing="2" fill="#5E6E82"
+          font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">01</text>
+    <text x="64" y="130" font-size="24" fill="#F2F6FC">发起请求</text>
+    <text x="64" y="164" font-size="19" fill="#93A3B8">选项目、选模型，</text>
+    <text x="64" y="192" font-size="19" fill="#93A3B8">在输入框里描述任务。</text>
+  </g>
+
+  <!-- 阶段 2 -->
+  <g>
+    <rect x="316" y="56" width="252" height="188" rx="12" fill="#0C1119" stroke="#1D2735"/>
+    <text x="340" y="92" font-size="18" letter-spacing="2" fill="#5E6E82"
+          font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">02</text>
+    <text x="340" y="130" font-size="24" fill="#F2F6FC">模型请求工具</text>
+    <text x="340" y="164" font-size="19" fill="#93A3B8">流式返回文本与</text>
+    <text x="340" y="192" font-size="19" fill="#93A3B8">工具调用意图。</text>
+  </g>
+
+  <!-- 阶段 3 -->
+  <g>
+    <rect x="592" y="56" width="252" height="188" rx="12" fill="#0E1621" stroke="#F0B429" stroke-opacity="0.34"/>
+    <text x="616" y="92" font-size="18" letter-spacing="2" fill="#A9812A"
+          font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">03</text>
+    <text x="616" y="130" font-size="24" fill="#F2F6FC">本地裁决与执行</text>
+    <text x="616" y="164" font-size="19" fill="#93A3B8">需要授权时停在审批卡，</text>
+    <text x="616" y="192" font-size="19" fill="#93A3B8">由你决定后 Host 执行。</text>
+  </g>
+
+  <!-- 阶段 4 -->
+  <g>
+    <rect x="868" y="56" width="252" height="188" rx="12" fill="#0C1119" stroke="#1D2735"/>
+    <text x="892" y="92" font-size="18" letter-spacing="2" fill="#5E6E82"
+          font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">04</text>
+    <text x="892" y="130" font-size="24" fill="#F2F6FC">结果回到对话</text>
+    <text x="892" y="164" font-size="19" fill="#93A3B8">输出、diff 与检查点</text>
+    <text x="892" y="192" font-size="19" fill="#93A3B8">都留在本机，可回滚。</text>
+  </g>
+
+  <!-- 连接 -->
+  <g stroke="#33455A" stroke-width="1.6" fill="none">
+    <path d="M292 150 H312"/>
+    <path d="M568 150 H588"/>
+    <path d="M844 150 H864"/>
+  </g>
+  <g fill="#33455A">
+    <path d="M316 150 L306 145 V155 Z"/>
+    <path d="M592 150 L582 145 V155 Z"/>
+    <path d="M868 150 L858 145 V155 Z"/>
+  </g>
+
+  <text x="40" y="272" font-size="18" fill="#5E6E82"
+        font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">每一步都在同一窗口可见；第 03 步是 Vela 与纯云端对话产品的分界。</text>
+</svg>

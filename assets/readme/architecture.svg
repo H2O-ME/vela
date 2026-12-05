@@ -1,0 +1,87 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="648" viewBox="0 0 1200 648"
+     role="img" aria-labelledby="archTitle archDesc"
+     font-family="'Segoe UI', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif">
+  <title id="archTitle">Vela 进程架构</title>
+  <desc id="archDesc">Renderer 经 preload 与 Electron 主进程通信；主进程用 utilityProcess 启动 Host，渲染进程与 Host 之间通过 MessagePort 直接走 RPC。Host 内部由 agent-core、provider、db 与 MCP/终端/Git 组成。</desc>
+
+  <rect width="1200" height="648" fill="#080B11"/>
+
+  <!-- Renderer -->
+  <g>
+    <rect x="60" y="36" width="1080" height="84" rx="12" fill="#0C1119" stroke="#1D2735"/>
+    <text x="84" y="66" font-size="19" letter-spacing="2.2" fill="#58B4FF"
+          font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">RENDERER</text>
+    <text x="84" y="98" font-size="25" fill="#F2F6FC">界面与状态</text>
+    <text x="1116" y="98" font-size="20" text-anchor="end" fill="#93A3B8">React 19 · Zustand · Tailwind</text>
+  </g>
+
+  <!-- preload -->
+  <g>
+    <rect x="60" y="168" width="1080" height="84" rx="12" fill="#0C1119" stroke="#1D2735"/>
+    <text x="84" y="198" font-size="19" letter-spacing="2.2" fill="#58B4FF"
+          font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">PRELOAD</text>
+    <text x="84" y="230" font-size="25" fill="#F2F6FC">桥接</text>
+    <text x="1116" y="230" font-size="20" text-anchor="end" fill="#93A3B8">contextBridge · 转交 MessagePort</text>
+  </g>
+
+  <!-- main -->
+  <g>
+    <rect x="60" y="300" width="1080" height="84" rx="12" fill="#0C1119" stroke="#1D2735"/>
+    <text x="84" y="330" font-size="19" letter-spacing="2.2" fill="#58B4FF"
+          font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">ELECTRON MAIN</text>
+    <text x="84" y="362" font-size="25" fill="#F2F6FC">窗口与系统集成</text>
+    <text x="1116" y="362" font-size="20" text-anchor="end" fill="#93A3B8">窗口状态 · 通知 · 单实例</text>
+  </g>
+
+  <!-- host -->
+  <g>
+    <rect x="60" y="432" width="1080" height="180" rx="12" fill="#0E1621" stroke="#1C84FC" stroke-opacity="0.45"/>
+    <text x="84" y="462" font-size="19" letter-spacing="2.2" fill="#58B4FF"
+          font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">HOST · utilityProcess</text>
+    <text x="84" y="494" font-size="25" fill="#F2F6FC">服务与工具执行</text>
+    <text x="1116" y="494" font-size="20" text-anchor="end" fill="#93A3B8">@vela/services</text>
+
+    <rect x="84" y="516" width="244" height="72" rx="8" fill="#121C29" stroke="#22303F"/>
+    <text x="98" y="546" font-size="20" fill="#EDF2F9">agent-core</text>
+    <text x="98" y="572" font-size="18" fill="#93A3B8">轮次 · 工具 · 权限</text>
+
+    <rect x="344" y="516" width="244" height="72" rx="8" fill="#121C29" stroke="#22303F"/>
+    <text x="358" y="546" font-size="20" fill="#EDF2F9">provider</text>
+    <text x="358" y="572" font-size="18" fill="#93A3B8">OpenAI / Anthropic</text>
+
+    <rect x="604" y="516" width="244" height="72" rx="8" fill="#121C29" stroke="#22303F"/>
+    <text x="618" y="546" font-size="20" fill="#EDF2F9">db</text>
+    <text x="618" y="572" font-size="18" fill="#93A3B8">node:sqlite · 迁移</text>
+
+    <rect x="864" y="516" width="252" height="72" rx="8" fill="#121C29" stroke="#22303F"/>
+    <text x="878" y="546" font-size="20" fill="#EDF2F9">mcp · pty · git</text>
+    <text x="878" y="572" font-size="18" fill="#93A3B8">外部能力与终端</text>
+  </g>
+
+  <!-- 连接 -->
+  <g stroke="#3A4C61" stroke-width="1.6" fill="none">
+    <path d="M600 120 V166"/>
+    <path d="M600 252 V298"/>
+    <path d="M600 384 V430"/>
+    <path d="M788 392 V414 H1036 V430"/>
+  </g>
+  <g fill="#3A4C61">
+    <path d="M600 174 L594 164 H606 Z"/>
+    <path d="M600 306 L594 296 H606 Z"/>
+    <path d="M600 438 L594 428 H606 Z"/>
+    <path d="M1036 438 L1030 428 H1042 Z"/>
+  </g>
+  <text x="614" y="148" font-size="18" fill="#7F8FA6"
+        font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">ipcRenderer</text>
+  <text x="614" y="280" font-size="18" fill="#7F8FA6"
+        font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">IPC · 交付端口</text>
+  <text x="614" y="412" font-size="18" fill="#7F8FA6"
+        font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">utilityProcess.fork</text>
+
+  <!-- 右侧说明：渲染进程与 Host 的直接通道 -->
+  <g>
+    <rect x="60" y="628" width="1080" height="1" fill="#1D2735"/>
+    <text x="60" y="648" font-size="18" fill="#7F8FA6"
+          font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">明文业务数据不经过主进程：服务调用走 Renderer ↔ Host 的 MessagePort RPC。</text>
+  </g>
+</svg>
