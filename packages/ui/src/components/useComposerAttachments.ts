@@ -8,6 +8,7 @@ import {
 } from "@vela/shared";
 import { useVelaServices } from "../store/StoreProvider.js";
 import { t } from "../i18n/messages.js";
+import { toast } from "./ui/toast.js";
 
 /**
  * composer 附件采集与上传（照 ZCode `useComposerAttachments` 的职责裁剪）。
@@ -115,7 +116,33 @@ export function useComposerAttachments({ disabled }: { disabled: boolean }): Com
 
     const current = itemsRef.current;
     const remainingSlots = CHAT_ATTACHMENT_LIMITS.maxCount - current.length;
-    if (remainingSlots <= 0) return;
+    if (remainingSlots <= 0) {
+      // 超限不再静默丢弃：照 ZCode `showAttachmentLimitWarning` 给一条
+      // 非阻塞警告（dedupeKey 防连选堆叠）。
+      toast(
+        t("chat.attachments.limitExceeded", {
+          max: String(CHAT_ATTACHMENT_LIMITS.maxCount),
+        }),
+        {
+          variant: "warning",
+          dedupeKey: "chat-attachments-limit",
+          dismissLabel: t("chat.attachments.dismiss"),
+        },
+      );
+      return;
+    }
+    if (files.length > remainingSlots) {
+      toast(
+        t("chat.attachments.limitExceeded", {
+          max: String(CHAT_ATTACHMENT_LIMITS.maxCount),
+        }),
+        {
+          variant: "warning",
+          dedupeKey: "chat-attachments-limit",
+          dismissLabel: t("chat.attachments.dismiss"),
+        },
+      );
+    }
 
     const accepted: Array<{ item: StagedAttachment; file: File }> = [];
     for (const file of files.slice(0, remainingSlots)) {

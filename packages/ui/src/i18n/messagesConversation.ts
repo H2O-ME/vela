@@ -54,6 +54,8 @@ export const conversationMessages = {
   "chat.attachments.uploadFailed": "附件上传失败，请重试",
   "chat.attachments.unsupportedType": "不支持的文件类型（仅图片与文本文件）",
   "chat.attachments.tooLarge": "附件过大",
+  "chat.attachments.limitExceeded": "一次最多添加 {max} 个附件",
+  "chat.attachments.dismiss": "关闭提示",
   "chat.attachments.image": "图片附件",
   // 用户消息附件预览（chat.attachments.preview.* 照 ZCode；文本预览文案本仓补充）。
   "chat.attachments.preview.open": "打开图片预览",
