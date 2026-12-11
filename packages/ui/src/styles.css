@@ -102,6 +102,27 @@
   /* ZCode `--color-icon-blue` = terminal-bright-blue，zai-light 为 #0066dd。 */
   --color-icon-blue: #0066dd;
 
+  /* Mention 芯片语义色（照 ZCode styles.css 同名同值）：文件/技能/命令/
+     子智能体/会话/插件各一色，芯片文字色用 -foreground 变体。 */
+  --color-file-node: color-mix(in oklab, var(--color-sky-600) 14%, transparent);
+  --color-file-node-hover: color-mix(in oklab, var(--color-sky-600) 20%, transparent);
+  --color-file-node-foreground: var(--color-sky-600);
+  --color-skill-node: color-mix(in oklab, var(--color-violet-600) 14%, transparent);
+  --color-skill-node-hover: color-mix(in oklab, var(--color-violet-600) 20%, transparent);
+  --color-skill-node-foreground: var(--color-violet-600);
+  --color-command-node: color-mix(in oklab, var(--color-slate-500) 14%, transparent);
+  --color-command-node-hover: color-mix(in oklab, var(--color-slate-500) 20%, transparent);
+  --color-command-node-foreground: var(--color-slate-600);
+  --color-subagent-node: color-mix(in oklab, #8a8f3f 14%, transparent);
+  --color-subagent-node-hover: color-mix(in oklab, #8a8f3f 20%, transparent);
+  --color-subagent-node-foreground: #6b702a;
+  --color-session-node: color-mix(in oklab, var(--color-teal-600) 14%, transparent);
+  --color-session-node-hover: color-mix(in oklab, var(--color-teal-600) 20%, transparent);
+  --color-session-node-foreground: var(--color-teal-600);
+  --color-plugin-node: color-mix(in oklab, var(--color-amber-600) 14%, transparent);
+  --color-plugin-node-hover: color-mix(in oklab, var(--color-amber-600) 20%, transparent);
+  --color-plugin-node-foreground: var(--color-amber-600);
+
   /* 兼容别名：旧组件逐步迁移，不再新增引用。 */
   --color-surface-active: var(--color-selected);
   --color-border-strong: var(--color-border-hover);
@@ -177,6 +198,26 @@
   --color-resize-handle: #38bdf8;
   /* ZCode `--color-icon-blue` = terminal-bright-blue，zai-dark 为 #80beff。 */
   --color-icon-blue: #80beff;
+
+  /* Mention 芯片语义色（暗色，照 ZCode 同名同值）。 */
+  --color-file-node: color-mix(in oklab, var(--color-sky-400) 18%, transparent);
+  --color-file-node-hover: color-mix(in oklab, var(--color-sky-400) 24%, transparent);
+  --color-file-node-foreground: var(--color-sky-300);
+  --color-skill-node: color-mix(in oklab, var(--color-violet-400) 18%, transparent);
+  --color-skill-node-hover: color-mix(in oklab, var(--color-violet-400) 24%, transparent);
+  --color-skill-node-foreground: var(--color-violet-300);
+  --color-command-node: color-mix(in oklab, var(--color-slate-300) 16%, transparent);
+  --color-command-node-hover: color-mix(in oklab, var(--color-slate-300) 22%, transparent);
+  --color-command-node-foreground: var(--color-slate-300);
+  --color-subagent-node: color-mix(in oklab, #b7bd75 18%, transparent);
+  --color-subagent-node-hover: color-mix(in oklab, #b7bd75 24%, transparent);
+  --color-subagent-node-foreground: #b7bd75;
+  --color-session-node: color-mix(in oklab, var(--color-teal-400) 18%, transparent);
+  --color-session-node-hover: color-mix(in oklab, var(--color-teal-400) 24%, transparent);
+  --color-session-node-foreground: var(--color-teal-300);
+  --color-plugin-node: color-mix(in oklab, var(--color-amber-400) 18%, transparent);
+  --color-plugin-node-hover: color-mix(in oklab, var(--color-amber-400) 24%, transparent);
+  --color-plugin-node-foreground: var(--color-amber-300);
   --color-accent: #38bdf8;
   --color-accent-surface: rgba(64, 153, 255, 0.16);
   --color-success: #46bf72;

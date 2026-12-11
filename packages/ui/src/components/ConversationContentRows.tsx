@@ -10,6 +10,10 @@ import type { ConversationRowOf } from "@vela/shared";
 import { cn } from "../lib/cn.js";
 import { formatMessageTimeLabel } from "../lib/messageTimeLabel.js";
 import { useSecondClock } from "../lib/secondClock.js";
+import {
+  mentionTextParts,
+  type MentionTextPart,
+} from "../lib/mentionMarkdown.js";
 import { t } from "../i18n/messages.js";
 import { CollapsiblePanel } from "./ui/collapsible.js";
 import { MarkdownMessage } from "./MarkdownMessage.js";
@@ -35,11 +39,69 @@ export function UserMessage({ row }: { row: ConversationRowOf<"userInput"> }) {
         ) : null}
         {row.text.length > 0 ? (
           <div className="flex max-w-full flex-col gap-2 rounded-xl rounded-tr-xs border border-[var(--color-border)] bg-[var(--color-surface)] px-4 py-3 text-ui-base leading-relaxed whitespace-pre-wrap break-words text-[var(--color-foreground)] select-text @min-[624px]/conversation:max-w-xl">
-            {row.text}
+            <UserMessageText text={row.text} />
           </div>
         ) : null}
       </div>
     </div>
+  );
+}
+
+/**
+ * 用户正文的 mention 芯片渲染（照 ZCode `mentionChip` + `parseMentionMarkdown`）。
+ *
+ * 气泡文本按链接型/内联 token 解析为 part：文件/目录/技能/命令各用语义色
+ * 芯片，其余原文。无结构时退回整段纯文本（`mentionTextParts` 单 part）。
+ * 芯片基类照 ZCode `PROMPT_MENTION_BASE_CLASS_NAME`（inline-flex、align-top
+ * 与行盒顶部对齐、font-medium），前景色按类别取 `-foreground` token 变体。
+ */
+const MENTION_CHIP_CLASS =
+  "mx-0.5 inline-flex items-center gap-1 rounded-md px-1 align-top text-ui-base leading-5 font-medium";
+
+function mentionChipClassName(part: MentionTextPart): string {
+  switch (part.type) {
+    case "skill":
+      return "bg-[var(--color-skill-node)] text-[var(--color-skill-node-foreground)]";
+    case "command":
+      return "bg-[var(--color-command-node)] text-[var(--color-command-node-foreground)] capitalize";
+    case "file":
+    case "directory":
+      return "bg-[var(--color-file-node)] text-[var(--color-file-node-foreground)]";
+    case "mention":
+      return "bg-[var(--color-subagent-node)] text-[var(--color-subagent-node-foreground)]";
+    default:
+      return "";
+  }
+}
+
+function UserMessageText({ text }: { text: string }) {
+  const parts = mentionTextParts(text);
+  if (parts.length === 1 && parts[0]?.type === "text") return <>{text}</>;
+  return (
+    <>
+      {parts.map((part, index) => {
+        if (part.type === "text") {
+          return <span key={index}>{part.text}</span>;
+        }
+        const label =
+          part.type === "skill"
+            ? `$${part.label}`
+            : part.type === "command"
+              ? `/${part.label}`
+              : part.type === "mention"
+                ? `@${part.label}`
+                : part.label;
+        return (
+          <span
+            key={index}
+            data-mention-chip={part.type}
+            className={cn(MENTION_CHIP_CLASS, mentionChipClassName(part))}
+          >
+            {label}
+          </span>
+        );
+      })}
+    </>
   );
 }
 

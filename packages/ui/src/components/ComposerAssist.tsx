@@ -6,6 +6,7 @@ import {
   type ReactNode,
 } from "react";
 import { Info, Paperclip } from "lucide-react";
+import { useVelaServices } from "../store/StoreProvider.js";
 import { t } from "../i18n/messages.js";
 import {
   buildAppSlashCommandSuggestions,
@@ -21,6 +22,14 @@ import {
   type PromptInputSuggestionItem,
 } from "../lib/promptInputTriggers.js";
 import { useWorkspaceFileSearch } from "../lib/useWorkspaceFileSearch.js";
+import {
+  useSkillsMentionProvider,
+  type SkillMentionItem,
+} from "../lib/skillsMentionProvider.js";
+import {
+  buildFileMentionMarkdown,
+  buildSkillMentionMarkdown,
+} from "../lib/mentionMarkdown.js";
 import {
   ComposerSuggestionPanel,
   type ComposerSuggestionOption,
@@ -52,6 +61,8 @@ interface PanelOption {
   content?: ReactNode;
   action: "attach" | "suggestion";
   suggestion?: PromptInputSuggestionItem;
+  /** 技能候选（mention 面板技能分组）：选中插入 `$name`，不走文件路径。 */
+  skill?: SkillMentionItem;
 }
 
 export interface ComposerAssist {
@@ -78,6 +89,7 @@ export function useComposerAssist({
   attachmentAction?: { label: string; onSelect(): void };
   disabled: boolean;
 }): ComposerAssist {
+  const { skillsService } = useVelaServices();
   const [mode, setMode] = useState<ComposerAssistMode | null>(null);
   const [query, setQuery] = useState("");
   const [selectedIndex, setSelectedIndex] = useState(0);
@@ -85,6 +97,13 @@ export function useComposerAssist({
   // 只有面板开着时才搜索（ZCode provider 的 `enabled` 同语义）。
   const active = mode !== null && !disabled;
   const fileSearch = useWorkspaceFileSearch(rootPath, query, active);
+  // 技能 provider（ZCode `useSkillsMentionProvider`）：仅 @ 面板打开时拉取。
+  const skillSearch = useSkillsMentionProvider({
+    workspacePath: rootPath,
+    query,
+    enabled: active && mode === "mention",
+    skillsService,
+  });
 
   const commandSuggestions = useMemo(
     () => buildAppSlashCommandSuggestions(slashCommands),
@@ -163,8 +182,31 @@ export function useComposerAssist({
         suggestion,
       });
     }
+    // 技能分组（ZCode `useSkillsMentionProvider`）：仅 @ 面板，
+    // 排在文件候选之后；行内 `$name` + 描述（照 ContextMentionOptionContent）。
+    if (mode === "mention") {
+      for (const skill of skillSearch.items) {
+        list.push({
+          id: skill.id,
+          label: skill.name,
+          description: skill.description,
+          content: (
+            <span className="flex min-w-0 flex-1 items-center gap-2">
+              <span className="shrink-0 font-medium text-[var(--color-foreground)]">
+                {"$" + skill.name}
+              </span>
+              <span className="min-w-0 flex-1 truncate text-ui-base text-[var(--color-foreground-subtlest)]">
+                {skill.description}
+              </span>
+            </span>
+          ),
+          action: "suggestion",
+          skill,
+        });
+      }
+    }
     return list;
-  }, [attachmentAction, mode, visibleSuggestions]);
+  }, [attachmentAction, mode, visibleSuggestions, skillSearch.items]);
 
   // 查询/来源变化时把选中项定到最佳匹配（ZCode `getBestPromptInputSuggestionIndex` 同款）。
   useEffect(() => {
@@ -221,16 +263,45 @@ export function useComposerAssist({
     const before = value.slice(0, start);
     const after = value.slice(end);
     // 光标在一个活动 `@token` 里时替换 token；否则在光标处插入。
+    // 插入形态是链接型 markdown（与 ZCode buildFileMentionMarkdown 同构）：
+    // 已发送消息按 parseMentionMarkdown 还原为文件芯片，模型侧同样可见路径。
+    const fileLabel = relativePath.slice(relativePath.lastIndexOf("/") + 1);
+    const markdown = buildFileMentionMarkdown(relativePath, fileLabel);
     const replacement = replaceActivePromptInputToken(before, after, {
       trigger: "@",
-      value: relativePath,
+      value: markdown,
     });
     if (replacement) {
       setText(replacement.text);
       restoreCursor(replacement.cursorOffset);
       return;
     }
-    const insert = `@${relativePath} `;
+    const insert = `${markdown} `;
+    setText(`${before}${insert}${after}`);
+    restoreCursor(before.length + insert.length);
+  }
+
+  function insertSkillMention(skill: SkillMentionItem): void {
+    const element = textareaRef.current;
+    if (!element) return;
+    const value = element.value;
+    const start = element.selectionStart;
+    const end = element.selectionEnd;
+    const before = value.slice(0, start);
+    const after = value.slice(end);
+    // 链接型 `[ $name ](path)`（ZCode buildSkillMentionMarkdown 同构）：
+    // 消息侧靠 label 还原技能芯片，链接目标保留真实路径供后续打开。
+    const markdown = buildSkillMentionMarkdown(skill.name, skill.path);
+    const replacement = replaceActivePromptInputToken(before, after, {
+      trigger: "@",
+      value: markdown,
+    });
+    if (replacement) {
+      setText(replacement.text);
+      restoreCursor(replacement.cursorOffset);
+      return;
+    }
+    const insert = `${markdown} `;
     setText(`${before}${insert}${after}`);
     restoreCursor(before.length + insert.length);
   }
@@ -266,6 +337,11 @@ export function useComposerAssist({
       return;
     }
     const suggestion = option.suggestion;
+    if (option.skill) {
+      close();
+      insertSkillMention(option.skill);
+      return;
+    }
     if (!suggestion) return;
     if (mode === "slash") {
       const command = slashCommands.find(
@@ -358,7 +434,10 @@ export function useComposerAssist({
           .map(toSectionOption)
       : [];
   const suggestionOptions = panelOptions
-    .filter((option) => option.action === "suggestion")
+    .filter((option) => option.action === "suggestion" && !option.skill)
+    .map(toSectionOption);
+  const skillOptions = panelOptions
+    .filter((option) => option.skill)
     .map(toSectionOption);
 
   const sections: ComposerSuggestionSection[] =
@@ -405,6 +484,20 @@ export function useComposerAssist({
               emptyText: t("chat.mention.files.empty"),
               showHeader: false,
             },
+            // 技能分组（ZCode MentionPlugin 的 category 分组）：无候选时隐藏，
+            // 有候选时展示组标题。技能与文件共用同一选中序号池。
+            ...(skillOptions.length > 0
+              ? [
+                  {
+                    id: "skills",
+                    title: t("chat.mention.skills.title"),
+                    options: skillOptions,
+                    loading: skillSearch.loading,
+                    errorText: skillSearch.error ?? undefined,
+                    showHeader: true,
+                  },
+                ]
+              : []),
           ];
 
   const panel =

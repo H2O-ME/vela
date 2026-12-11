@@ -35,6 +35,7 @@ export const conversationMessages = {
   "chat.mention.searchHint": "输入内容以搜索文件",
   "chat.mention.emptyResults": "没有匹配的提及结果",
   "chat.mention.files.title": "文件",
+  "chat.mention.skills.title": "技能",
   "chat.mention.files.empty": "没有匹配的文件",
   "chat.mention.category.loading": "搜索中...",
   "chat.slash.title": "命令与能力",
