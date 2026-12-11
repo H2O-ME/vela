@@ -11,6 +11,7 @@ import {
   sessionCreateInputSchema,
   sessionListQuerySchema,
   sessionPatchInputSchema,
+  goalParamsSchema,
 } from "@vela/shared";
 
 /**
@@ -101,6 +102,9 @@ export const schemas = {
       sessionPermissionUpdates: z.array(permissionUpdateSchema).optional(),
     })
     .strict(),
+  // 目标管理直接复用 shared 协议 schema（与 sessionList 同纪律：不得在 Host
+  // 再写一份，漏字段会表现为 UI 调用被 Unknown key 拒绝）。
+  agentGoal: goalParamsSchema,
 
   providerUpsert: providerUpsertInputSchema,
   providerId: z.object({ providerId: id }).strict(),
@@ -168,4 +172,7 @@ export const schemas = {
   // 模型能力目录（models.dev 快照）：无参查询。
   modelsCatalogList: z.object({}).strict(),
   modelsCatalogRefresh: z.object({}).strict(),
+
+  // 插件市场总览：workspacePath 必填（与 skills/subagents 同纪律）。
+  pluginsOverview: z.object({ workspacePath: id }).strict(),
 } as const;

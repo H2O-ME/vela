@@ -37,3 +37,4 @@ export { IMcpService } from "#src/mcp/service.js";
 export { ISkillsService } from "#src/skills/contract.js";
 export { ISubagentsService } from "#src/subagent/contract.js";
 export { IModelsCatalogService } from "#src/models-catalog/contract.js";
+export { IPluginsService } from "#src/plugins/contract.js";

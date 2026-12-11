@@ -11,6 +11,7 @@ import {
   cloudModelSetupInputSchema,
   cloudModelSetupResultSchema,
   displayConversationRowSchema,
+  goalResultSchema,
   mcpServerConfigSchema,
   modelSelectionSchema,
   permissionDecisionSchema,
@@ -27,6 +28,8 @@ import {
   sessionSchema,
   skillsListResultSchema,
   modelsCatalogStateSchema,
+  workspacePresentationSchema,
+  pluginsOverviewResultSchema,
   ServiceChannels,
 } from "@vela/shared";
 import { z } from "zod";
@@ -63,6 +66,8 @@ import { ISubagentsService } from "#src/subagent/contract.js";
 import { createSubagentWiring } from "#src/subagent/wiring.js";
 import { SubagentService } from "#src/subagent/service.js";
 import { createSubagentStopWiring } from "#src/subagent/stop-wiring.js";
+import { IPluginsService } from "#src/plugins/contract.js";
+import { createPluginsService } from "#src/plugins/service.js";
 import { ITerminalService } from "#src/terminal/contract.js";
 import { TerminalServiceImpl } from "#src/terminal/service.js";
 import { ServiceCollection } from "#src/collection.js";
@@ -147,6 +152,9 @@ export async function createHost(
   // 不在这里收口，UI 会显示一个永远不会结束的会话。
   await sessionsRepo.fileCheckpoints.recoverInterruptedWrites();
   sessionsRepo.resetInterruptedStatuses();
+  // goal 跑动收口：上个进程死掉时残留的 activeRunStartedAt 只证明「曾经在跑」，
+  // 按 paused 收口——显式 `/goal resume` 才能再续（ZCode 冷恢复同规则）。
+  sessionsRepo.goals.recoverInterruptedRuns();
 
   const hostLogger = createServiceLogger("vela-host");
 
@@ -290,6 +298,7 @@ export async function createHost(
     // 用户从状态面板停止子代理（ZCode `stopSubagent` 命令）。
     // 代次校验在 runner 内部：过期请求返回原快照，不会停掉恢复后的新执行。
     stopSubagent: createSubagentStopWiring(subagentService).stopSubagent,
+    homeDirectory: userHomeDirectory,
   });
   await runtime.recoverInterruptedRewinds();
   // 启动恢复（回填子代理投影）在 SessionRuntime 构造器内完成：投影构造后
@@ -337,13 +346,14 @@ export async function createHost(
     })
     .register(IProjectService, new ProjectService(projectsRepo, (projectId) =>
       sessionsRepo.list({ projectId, includeArchived: true }).some((session) => runtime.hasActiveWork(session.id)),
-    ), {
+    { homeDirectory: userHomeDirectory }), {
       list: { result: z.array(projectSchema) },
       add: { params: schemas.projectAdd, result: projectSchema },
       onDynamicProjectChanged: { params: schemas.empty },
       update: { params: schemas.projectUpdate, result: projectSchema },
       remove: { params: schemas.projectId, result: okResult },
       open: { params: schemas.projectId, result: projectSchema },
+      readPresentation: { params: schemas.projectId, result: workspacePresentationSchema },
     })
     .register(ISessionService, new SessionService(sessionsRepo, runtime), {
       onDynamicSessionChanged: { params: schemas.sessionFilter },
@@ -374,6 +384,7 @@ export async function createHost(
         params: schemas.sessionId,
         result: z.object({ compacted: z.boolean() }).strict(),
       },
+      goal: { params: schemas.agentGoal, result: goalResultSchema },
       removeQueued: { params: schemas.agentQueueItem, result: okResult },
       editQueued: { params: schemas.agentEditQueued, result: okResult },
       reorderQueued: { params: schemas.agentReorderQueued, result: okResult },
@@ -448,7 +459,13 @@ export async function createHost(
       IAppService,
       new AppServiceImpl(options.version, options.platform, paths.userDataDir),
       { info: { params: schemas.empty } },
-    );
+    )
+    .register(IPluginsService, createPluginsService(), {
+      getOverview: {
+        params: schemas.pluginsOverview,
+        result: pluginsOverviewResultSchema,
+      },
+    });
 
   const initial = attachTransport(transport, terminal);
   const { peer, channelServer } = initial;
@@ -471,6 +488,7 @@ export async function createHost(
     skillsService: collection.get(ISkillsService),
     subagentsService: collection.get(ISubagentsService),
     modelsCatalogService: collection.get(IModelsCatalogService),
+    pluginsService: collection.get(IPluginsService),
   };
 
   // 频道集合与 accessor 必须一一对应：漏接一个服务会在启动时就暴露，

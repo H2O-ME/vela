@@ -153,6 +153,7 @@ function SidePaneTabContent({
       rootPath={rootPath}
       workspaceName={workspaceName}
       previewRelativePath={(tab as FilesSidePaneTab).previewRelativePath}
+      previewPatch={(tab as FilesSidePaneTab).previewPatch ?? null}
       onOpenPreview={onOpenPreview}
       onClosePreview={onClosePreview}
     />

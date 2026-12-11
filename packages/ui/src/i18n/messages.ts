@@ -9,6 +9,7 @@
  */
 
 import { conversationMessages } from "./messagesConversation.js";
+import { sidebarMessages } from "./messagesSidebar.js";
 import { subagentsMessages } from "./messagesSubagents.js";
 import { commandCenterMessages } from "./messagesCommandCenter.js";
 import { errorMessages } from "./messagesErrors.js";
@@ -579,6 +580,7 @@ export const messages = {
   ...subagentsMessages,
   ...commandCenterMessages,
   ...approvalMessages,
+  ...sidebarMessages,
 } as const;
 
 export type MessageId = keyof typeof messages;

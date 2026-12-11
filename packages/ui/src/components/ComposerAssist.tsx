@@ -1,26 +1,31 @@
 import {
   useEffect,
   useMemo,
+  useRef,
   useState,
   type KeyboardEvent,
   type ReactNode,
 } from "react";
-import { Info, Paperclip } from "lucide-react";
+import { Info } from "lucide-react";
 import { useVelaServices } from "../store/StoreProvider.js";
 import { t } from "../i18n/messages.js";
 import {
-  buildAppSlashCommandSuggestions,
+  isAppSlashCommandSuggestion,
   normalizeSlashCommandValue,
   type AppSlashCommand,
 } from "../lib/composerSlashCommands.js";
-import { FileDisplayInline } from "../lib/fileDisplay.js";
+import {
+  buildSlashCommandSuggestions,
+  useWorkspaceSlashCatalog,
+} from "../lib/slashCatalog.js";
 import {
   extractActivePromptInputTrigger,
   filterPromptInputSuggestions,
   getBestPromptInputSuggestionIndex,
-  replaceActivePromptInputToken,
   type PromptInputSuggestionItem,
 } from "../lib/promptInputTriggers.js";
+import { applyInsert, cutSlashToken } from "./composerInsert.js";
+import { buildPanelOptions } from "./composerPanelOptions.js";
 import { useWorkspaceFileSearch } from "../lib/useWorkspaceFileSearch.js";
 import {
   useSkillsMentionProvider,
@@ -32,9 +37,13 @@ import {
 } from "../lib/mentionMarkdown.js";
 import {
   ComposerSuggestionPanel,
-  type ComposerSuggestionOption,
   type ComposerSuggestionSection,
 } from "./ComposerSuggestionPanel.js";
+import {
+  buildAssistSections,
+  type ComposerAssistMode,
+  type PanelOption,
+} from "./composerAssistSections.js";
 
 /**
  * composer 的「添加上下文 / 文件引用 / 斜杠命令」助手。
@@ -51,20 +60,6 @@ import {
  * 根本不在候选里。
  */
 
-type ComposerAssistMode = "action" | "mention" | "slash";
-
-interface PanelOption {
-  id: string;
-  label: string;
-  description: string;
-  /** 自定义整行内容（文件候选走 `FileDisplayInline`，ZCode 同款）。 */
-  content?: ReactNode;
-  action: "attach" | "suggestion";
-  suggestion?: PromptInputSuggestionItem;
-  /** 技能候选（mention 面板技能分组）：选中插入 `$name`，不走文件路径。 */
-  skill?: SkillMentionItem;
-}
-
 export interface ComposerAssist {
   panel: ReactNode;
   openActionMenu(): void;
@@ -77,6 +72,7 @@ export function useComposerAssist({
   setText,
   textareaRef,
   rootPath,
+  projectId,
   slashCommands,
   attachmentAction,
   disabled,
@@ -84,12 +80,14 @@ export function useComposerAssist({
   setText(value: string): void;
   textareaRef: React.RefObject<HTMLTextAreaElement | null>;
   rootPath: string | null;
+  /** 当前项目 id（命令目录按 project 拉 presentation）；草稿无项目时为 null。 */
+  projectId: string | null;
   slashCommands: readonly AppSlashCommand[];
   /** `+` 菜单「添加」分区里的附件动作（ZCode `attachmentAction` 同构）。 */
   attachmentAction?: { label: string; onSelect(): void };
   disabled: boolean;
 }): ComposerAssist {
-  const { skillsService } = useVelaServices();
+  const { skillsService, subagentsService, projectService } = useVelaServices();
   const [mode, setMode] = useState<ComposerAssistMode | null>(null);
   const [query, setQuery] = useState("");
   const [selectedIndex, setSelectedIndex] = useState(0);
@@ -97,17 +95,55 @@ export function useComposerAssist({
   // 只有面板开着时才搜索（ZCode provider 的 `enabled` 同语义）。
   const active = mode !== null && !disabled;
   const fileSearch = useWorkspaceFileSearch(rootPath, query, active);
-  // 技能 provider（ZCode `useSkillsMentionProvider`）：仅 @ 面板打开时拉取。
+  // 技能 provider（ZCode `useSkillsMentionProvider`）：@ 与 / 面板打开时拉取。
   const skillSearch = useSkillsMentionProvider({
     workspacePath: rootPath,
     query,
-    enabled: active && mode === "mention",
+    enabled: active && (mode === "mention" || mode === "slash"),
     skillsService,
   });
+  // 命令目录（Host workspace presentation）：只在 / 面板打开时拉。
+  const catalog = useWorkspaceSlashCatalog({
+    projectId,
+    enabled: active && mode === "slash",
+    projectService,
+  });
+  // 子代理清单（/ 面板第三组）：与技能同开同关。
+  const [subagentItems, setSubagentItems] = useState<
+    { name: string; description: string }[]
+  >([]);
+  useEffect(() => {
+    if (!active || mode !== "slash" || !rootPath) {
+      setSubagentItems([]);
+      return;
+    }
+    let cancelled = false;
+    void subagentsService
+      .list({ workspacePath: rootPath })
+      .then((result) => {
+        if (cancelled) return;
+        setSubagentItems(
+          result.agents
+            .filter((agent) => agent.enabled)
+            .map((agent) => ({ name: agent.name, description: agent.description })),
+        );
+      })
+      .catch(() => {
+        if (!cancelled) setSubagentItems([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [active, mode, rootPath, subagentsService]);
 
+  // 命令目录在 Host（catalog 优先），App 命令追加其后且同名不遮蔽。
   const commandSuggestions = useMemo(
-    () => buildAppSlashCommandSuggestions(slashCommands),
-    [slashCommands],
+    () =>
+      buildSlashCommandSuggestions({
+        catalog: catalog.commands,
+        appCommands: slashCommands,
+      }),
+    [catalog.commands, slashCommands],
   );
 
   // `+` 菜单不发送 query（ZCode 传空串），展示预览条数。
@@ -130,91 +166,82 @@ export function useComposerAssist({
     return fileSuggestions;
   }, [commandSuggestions, fileSuggestions, mode, query]);
 
+  // Slash 三组各自过滤（ZCode `filtered*Suggestions` 同分工）：展示顺序固定，
+  // 但键盘默认选中按全局最佳算（见下方 effect），不被分组顺序绑架。
+  const filteredSkillSuggestions = useMemo<PromptInputSuggestionItem[]>(() => {
+    if (mode !== "slash") return [];
+    return skillSearch.items.map((skill) => ({
+      id: `skill-slash:${skill.id}`,
+      trigger: "/" as const,
+      value: skill.name,
+      label: `$${skill.name}`,
+      description: skill.description,
+      keywords: ["skill", "skills", skill.name, skill.description],
+    }));
+  }, [mode, skillSearch.items]);
+  const filteredSubagentSuggestions = useMemo<PromptInputSuggestionItem[]>(() => {
+    if (mode !== "slash") return [];
+    return subagentItems.map((item) => ({
+      id: `subagent-slash:${item.name}`,
+      trigger: "/" as const,
+      value: item.name,
+      label: item.name,
+      description: item.description,
+      keywords: [item.name, item.description, "subagent", "agent"],
+    }));
+  }, [mode, subagentItems]);
+  const filteredSlashSuggestions = useMemo(
+    () => [
+      ...visibleSuggestions,
+      ...filterPromptInputSuggestions(filteredSkillSuggestions, query),
+      ...filterPromptInputSuggestions(filteredSubagentSuggestions, query),
+    ],
+    [filteredSkillSuggestions, filteredSubagentSuggestions, query, visibleSuggestions],
+  );
+
   // 面板里的可选行：`+` 菜单最前面是「附件」动作（ZCode `ChatPromptActionMenu`
   // 的 attachmentAction 位置），其余是文件/命令候选。键盘选中序号按这个顺序算。
-  const panelOptions = useMemo<PanelOption[]>(() => {
-    const list: PanelOption[] = [];
-    if (mode === "action" && attachmentAction) {
-      list.push({
-        id: "attach-files",
-        label: attachmentAction.label,
-        description: "",
-        content: (
-          <>
-            <Paperclip className="size-4 shrink-0" strokeWidth={1.8} />
-            <span className="truncate text-ui-base font-medium">
-              {attachmentAction.label}
-            </span>
-          </>
-        ),
-        action: "attach",
-      });
-    }
-    for (const suggestion of visibleSuggestions) {
-      list.push({
-        id: suggestion.id,
-        label: suggestion.label,
-        description: suggestion.description,
-        content:
-          mode === "slash" ? (
-            // ZCode `slashCommandPanelSections`：命令名在左（40% 上限），
-            // 描述占满剩余宽度，同一行。
-            <span className="flex min-w-0 flex-1 items-center gap-2">
-              <span className="max-w-[40%] truncate text-ui-base font-medium text-[var(--color-foreground)]">
-                {suggestion.label}
-              </span>
-              <span className="min-w-0 flex-1 truncate text-ui-base text-[var(--color-foreground-subtlest)]">
-                {suggestion.description}
-              </span>
-            </span>
-          ) : (
-            // ZCode `ContextMentionOptionContent`：文件图标 + 文件名 + 目录同行。
-            <span className="flex min-w-0 flex-1 items-center gap-2">
-              <span className="min-w-0 flex-1 truncate">
-                <FileDisplayInline
-                  path={suggestion.value}
-                  options={{ showFilePath: true, iconSize: 16 }}
-                />
-              </span>
-            </span>
-          ),
-        action: "suggestion",
-        suggestion,
-      });
-    }
-    // 技能分组（ZCode `useSkillsMentionProvider`）：仅 @ 面板，
-    // 排在文件候选之后；行内 `$name` + 描述（照 ContextMentionOptionContent）。
-    if (mode === "mention") {
-      for (const skill of skillSearch.items) {
-        list.push({
-          id: skill.id,
-          label: skill.name,
-          description: skill.description,
-          content: (
-            <span className="flex min-w-0 flex-1 items-center gap-2">
-              <span className="shrink-0 font-medium text-[var(--color-foreground)]">
-                {"$" + skill.name}
-              </span>
-              <span className="min-w-0 flex-1 truncate text-ui-base text-[var(--color-foreground-subtlest)]">
-                {skill.description}
-              </span>
-            </span>
-          ),
-          action: "suggestion",
-          skill,
-        });
-      }
-    }
-    return list;
-  }, [attachmentAction, mode, visibleSuggestions, skillSearch.items]);
+  const panelOptions = useMemo<PanelOption[]>(() => buildPanelOptions({
+    mode,
+    attachmentAction,
+    visibleSuggestions,
+    filteredSkillSuggestions,
+    filteredSubagentSuggestions,
+    query,
+    skillItems: skillSearch.items,
+  }), [
+    attachmentAction,
+    filteredSkillSuggestions,
+    filteredSubagentSuggestions,
+    mode,
+    query,
+    skillSearch.items,
+    visibleSuggestions,
+  ]);
 
-  // 查询/来源变化时把选中项定到最佳匹配（ZCode `getBestPromptInputSuggestionIndex` 同款）。
+  // 查询/来源变化时把选中项定到全局最佳匹配（ZCode
+  // `getBestPromptInputSuggestionIndex(filteredSuggestions)` 同款）：
+  // 分组顺序不变，但键盘默认选中不固定落在第一个分组——例如子代理名
+  // 是最佳匹配时，默认选中应落在子代理组而不是命令组的弱匹配上。
   useEffect(() => {
     if (mode === null) return;
-    setSelectedIndex(
-      getBestPromptInputSuggestionIndex(visibleSuggestions, query),
-    );
-    // visibleSuggestions 由 query 派生；只跟随 query 与 mode 重置，避免文件加载后抢走选中。
+    const pool =
+      mode === "slash"
+        ? filteredSlashSuggestions
+        : mode === "mention"
+          ? [
+              ...visibleSuggestions,
+              ...skillSearch.items.map((skill) => ({
+                id: skill.id,
+                trigger: "/" as const,
+                value: skill.name,
+                label: skill.name,
+                description: skill.description,
+              })),
+            ]
+          : visibleSuggestions;
+    setSelectedIndex(getBestPromptInputSuggestionIndex(pool, query));
+    // 只跟随 query 与 mode 重置，避免数据源加载后抢走选中。
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mode, query]);
 
@@ -257,75 +284,54 @@ export function useComposerAssist({
   function insertFileMention(relativePath: string): void {
     const element = textareaRef.current;
     if (!element) return;
-    const value = element.value;
-    const start = element.selectionStart;
-    const end = element.selectionEnd;
-    const before = value.slice(0, start);
-    const after = value.slice(end);
-    // 光标在一个活动 `@token` 里时替换 token；否则在光标处插入。
-    // 插入形态是链接型 markdown（与 ZCode buildFileMentionMarkdown 同构）：
-    // 已发送消息按 parseMentionMarkdown 还原为文件芯片，模型侧同样可见路径。
     const fileLabel = relativePath.slice(relativePath.lastIndexOf("/") + 1);
     const markdown = buildFileMentionMarkdown(relativePath, fileLabel);
-    const replacement = replaceActivePromptInputToken(before, after, {
+    const next = applyInsert({
+      ctx: { value: element.value, selectionStart: element.selectionStart, selectionEnd: element.selectionEnd },
       trigger: "@",
       value: markdown,
     });
-    if (replacement) {
-      setText(replacement.text);
-      restoreCursor(replacement.cursorOffset);
-      return;
-    }
-    const insert = `${markdown} `;
-    setText(`${before}${insert}${after}`);
-    restoreCursor(before.length + insert.length);
+    setText(next.text);
+    restoreCursor(next.cursorOffset);
   }
 
   function insertSkillMention(skill: SkillMentionItem): void {
     const element = textareaRef.current;
     if (!element) return;
-    const value = element.value;
-    const start = element.selectionStart;
-    const end = element.selectionEnd;
-    const before = value.slice(0, start);
-    const after = value.slice(end);
-    // 链接型 `[ $name ](path)`（ZCode buildSkillMentionMarkdown 同构）：
-    // 消息侧靠 label 还原技能芯片，链接目标保留真实路径供后续打开。
     const markdown = buildSkillMentionMarkdown(skill.name, skill.path);
-    const replacement = replaceActivePromptInputToken(before, after, {
+    const next = applyInsert({
+      ctx: { value: element.value, selectionStart: element.selectionStart, selectionEnd: element.selectionEnd },
       trigger: "@",
       value: markdown,
     });
-    if (replacement) {
-      setText(replacement.text);
-      restoreCursor(replacement.cursorOffset);
-      return;
-    }
-    const insert = `${markdown} `;
-    setText(`${before}${insert}${after}`);
-    restoreCursor(before.length + insert.length);
+    setText(next.text);
+    restoreCursor(next.cursorOffset);
   }
 
   function runSlashCommand(command: AppSlashCommand): void {
     const element = textareaRef.current;
-    // 参数 = 去掉命令 token 之后剩下的草稿（ZCode `/expert <task>` 的提交形态）。
     let args = "";
     if (element) {
-      const value = element.value;
-      const start = element.selectionStart;
-      const before = value.slice(0, start);
-      const trigger = extractActivePromptInputTrigger(before);
-      if (trigger && trigger.trigger === "/") {
-        const tokenStart = before.length - trigger.query.length - 1;
-        const remaining = `${before.slice(0, tokenStart)}${value.slice(element.selectionEnd)}`;
-        setText(remaining);
-        restoreCursor(tokenStart);
-        args = remaining.trim();
-      } else {
-        args = value.trim();
-      }
+      const cut = cutSlashToken({
+        ctx: { value: element.value, selectionStart: element.selectionStart, selectionEnd: element.selectionEnd },
+      });
+      setText(cut.remaining);
+      restoreCursor(cut.tokenStart);
+      args = cut.args;
     }
     void command.run(args);
+  }
+
+  function insertSlashToken(trigger: "/" | "@" | "$", value: string): void {
+    const element = textareaRef.current;
+    if (!element) return;
+    const next = applyInsert({
+      ctx: { value: element.value, selectionStart: element.selectionStart, selectionEnd: element.selectionEnd },
+      trigger: trigger === "$" ? "/" : trigger,
+      value: trigger === "$" ? `$${value}` : value,
+    });
+    setText(next.text);
+    restoreCursor(next.cursorOffset);
   }
 
   function selectOption(index: number): void {
@@ -342,20 +348,37 @@ export function useComposerAssist({
       insertSkillMention(option.skill);
       return;
     }
+    if (option.subagentName) {
+      close();
+      insertSlashToken("/", option.subagentName);
+      return;
+    }
     if (!suggestion) return;
     if (mode === "slash") {
-      const command = slashCommands.find(
-        (entry) => normalizeSlashCommandValue(entry.value) === suggestion.value,
-      );
-      if (command) {
-        close();
-        runSlashCommand(command);
+      // App 命令：选中即执行本地动作（ZCode `applySuggestion` 的 isAppCommand 分支）。
+      if (isAppSlashCommandSuggestion(suggestion)) {
+        const command = slashCommands.find(
+          (entry) => normalizeSlashCommandValue(entry.value) === suggestion.value,
+        );
+        if (command) {
+          close();
+          runSlashCommand(command);
+        }
+        return;
       }
+      // 目录命令与技能：插入 token，本轮提交时由 Host 分发/展开。
+      close();
+      insertSlashToken("/", suggestion.value);
       return;
     }
     close();
     insertFileMention(suggestion.value);
   }
+
+  // Esc 关闭后面板不能在同一次输入里立刻重弹（ZCode
+  // `dismissedSignatureRef` 同语义）：签名 = 触发符 + query，
+  // 签名不变时 handleTextChange 跳过重开，query 变化后才允许。
+  const dismissedSignatureRef = useRef<string | null>(null);
 
   function handleTextChange(value: string, cursor: number | null): void {
     if (disabled) return;
@@ -366,9 +389,18 @@ export function useComposerAssist({
       setQuery(trigger.query);
       return;
     }
-    if (trigger?.trigger === "/" && commandSuggestions.length > 0) {
-      setMode("slash");
-      setQuery(trigger.query);
+    if (trigger?.trigger === "/") {
+      const signature = `/${trigger.query}`;
+      if (dismissedSignatureRef.current === signature) return;
+      if (
+        commandSuggestions.length > 0 ||
+        filteredSkillSuggestions.length > 0 ||
+        filteredSubagentSuggestions.length > 0 ||
+        catalog.loading
+      ) {
+        setMode("slash");
+        setQuery(trigger.query);
+      }
       return;
     }
     // 普通输入（或离开触发 token）关闭面板。
@@ -410,7 +442,9 @@ export function useComposerAssist({
 
     if (event.key === "Escape") {
       // 消费事件：window 级"Esc 停止生成"会检查 defaultPrevented，不能误停会话。
+      // 写 dismissed 签名：同签名输入不再立刻重弹（ZCode dismissedSignatureRef）。
       event.preventDefault();
+      dismissedSignatureRef.current = mode === "slash" ? `/${query}` : null;
       close();
       return true;
     }
@@ -418,87 +452,14 @@ export function useComposerAssist({
     return false;
   }
 
-  function toSectionOption(option: PanelOption): ComposerSuggestionOption {
-    return {
-      id: option.id,
-      label: option.label,
-      description: option.description,
-      content: option.content,
-    };
-  }
-
-  const attachOptions =
-    mode === "action" && attachmentAction
-      ? panelOptions
-          .filter((option) => option.action === "attach")
-          .map(toSectionOption)
-      : [];
-  const suggestionOptions = panelOptions
-    .filter((option) => option.action === "suggestion" && !option.skill)
-    .map(toSectionOption);
-  const skillOptions = panelOptions
-    .filter((option) => option.skill)
-    .map(toSectionOption);
-
-  const sections: ComposerSuggestionSection[] =
-    mode === "slash"
-      ? [
-          {
-            id: "commands",
-            title: t("chat.slash.commands.title"),
-            options: suggestionOptions,
-            showHeader: false,
-          },
-        ]
-      : mode === "action"
-        ? [
-            ...(attachOptions.length > 0
-              ? [
-                  {
-                    id: "add",
-                    title: t("chat.composer.addSection"),
-                    options: attachOptions,
-                    showHeader: false,
-                  },
-                ]
-              : []),
-            {
-              id: "files",
-              title: t("chat.mention.files.title"),
-              options: suggestionOptions,
-              loading: fileSearch.loading,
-              errorText: fileSearch.error,
-              emptyText: t("chat.mention.files.empty"),
-              showHeader: false,
-            },
-          ].filter(
-            (section) => section.options.length > 0 || section.id === "files",
-          )
-        : [
-            {
-              id: "files",
-              title: t("chat.mention.files.title"),
-              options: suggestionOptions,
-              loading: fileSearch.loading,
-              errorText: fileSearch.error,
-              emptyText: t("chat.mention.files.empty"),
-              showHeader: false,
-            },
-            // 技能分组（ZCode MentionPlugin 的 category 分组）：无候选时隐藏，
-            // 有候选时展示组标题。技能与文件共用同一选中序号池。
-            ...(skillOptions.length > 0
-              ? [
-                  {
-                    id: "skills",
-                    title: t("chat.mention.skills.title"),
-                    options: skillOptions,
-                    loading: skillSearch.loading,
-                    errorText: skillSearch.error ?? undefined,
-                    showHeader: true,
-                  },
-                ]
-              : []),
-          ];
+  const sections: ComposerSuggestionSection[] = buildAssistSections({
+    mode: mode ?? "mention",
+    panelOptions,
+    hasAttachmentAction: Boolean(attachmentAction),
+    catalogEmpty: catalog.commands.length === 0,
+    fileSearch: { loading: fileSearch.loading, error: fileSearch.error },
+    skillSearch: { loading: skillSearch.loading, error: skillSearch.error },
+  });
 
   const panel =
     mode === null ? null : (

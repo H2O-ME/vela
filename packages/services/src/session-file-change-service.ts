@@ -9,6 +9,8 @@ function itemFor(entry: StoredTurnFileCheckpoint): TurnFileChangeItem {
   const stage = entry.rewindStage;
   return {
     relativePath: entry.relativePath, additions: entry.additions, deletions: entry.deletions,
+    beforeContent: entry.beforeContent,
+    afterContent: entry.afterContent,
     ...(entry.uncertain || stage === "needsReview" ? { uncertain: true } : {}),
     ...(stage ? { rewindState: stage === "applying" ? "needsReview" : stage } : {}),
   };

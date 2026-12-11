@@ -11,6 +11,7 @@ import type {
   SessionUsageState,
   SubagentProjectionState,
   TodoItem,
+  GoalState,
 } from "@vela/shared";
 import type { ReadFileStateMap } from "@vela/agent-core";
 import {
@@ -172,6 +173,8 @@ export function buildSnapshotFrame(input: {
   queue: QueueState;
   todos: TodoItem[];
   subagents: SubagentProjectionState;
+  /** 会话目标（缺席 = 从未设过，ZCode 同纪律：客户端按 null 处理）。 */
+  goal?: GoalState | null;
 }): ConversationFrame {
   const window = toDisplayWindow(
     input.rows.slice(-PROTOCOL_LIMITS.snapshotTailWindowRows),
@@ -198,6 +201,7 @@ export function buildSnapshotFrame(input: {
       queue: input.queue,
       todos: input.todos,
       subagents: input.subagents,
+      ...(input.goal !== undefined ? { goal: input.goal } : {}),
       rows: {
         window,
         totalCount: input.totalCount ?? input.rows.length,

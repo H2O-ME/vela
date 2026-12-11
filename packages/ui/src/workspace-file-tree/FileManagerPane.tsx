@@ -1,5 +1,5 @@
 import { useLayoutEffect, useState } from "react";
-import { ChevronRight, FolderOpen, PanelLeftClose, PanelLeftOpen, X } from "lucide-react";
+import { FolderOpen, PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { usePanelRef } from "react-resizable-panels";
 import { cn } from "../lib/cn.js";
 import { Button } from "../components/ui/button.js";
@@ -30,17 +30,23 @@ export function FileManagerPane({
   rootPath,
   workspaceName,
   previewRelativePath,
+  previewPatch,
   onOpenPreview,
   onClosePreview,
 }: {
   rootPath: string;
   workspaceName?: string;
   previewRelativePath: string | null;
+  /** diff 快照（轮尾变更卡「审查」打开时有值；普通文件打开为 null）。 */
+  previewPatch?: { beforeContent: string | null; afterContent: string | null } | null;
   onOpenPreview(relativePath: string): void;
   onClosePreview(): void;
 }) {
   const [navigationOpen, setNavigationOpen] = useState(true);
   const directoryPanelRef = usePanelRef();
+  const [headerContainer, setHeaderContainer] = useState<HTMLDivElement | null>(
+    null,
+  );
 
   useLayoutEffect(() => {
     const panel = directoryPanelRef.current;
@@ -78,28 +84,15 @@ export function FileManagerPane({
             )}
           </Button>
         </div>
-        <div className="flex min-w-0 flex-1 items-center gap-1">
-          {previewRelativePath ? (
-            <PreviewBreadcrumb rootLabel={workspaceName} relativePath={previewRelativePath} />
-          ) : (
+        {/* 唯一头部容器（ZCode `headerContainer` 同机制）：PreviewPane 把
+            面包屑与动作 portal 到这里，本组件不再自画第二条 header。 */}
+        <div ref={setHeaderContainer} className="flex min-w-0 flex-1 items-center">
+          {!previewRelativePath ? (
             <span className="truncate px-3 text-ui-base text-[var(--color-foreground-subtle)]">
               {t("fileManager.title")}
             </span>
-          )}
+          ) : null}
         </div>
-        {previewRelativePath ? (
-          <div className="flex shrink-0 items-center pr-1.5">
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              aria-label={t("fileManager.closePreview")}
-              title={t("fileManager.closePreview")}
-              onClick={onClosePreview}
-            >
-              <X className="size-3.5" strokeWidth={2} />
-            </Button>
-          </div>
-        ) : null}
       </div>
 
       <ResizablePanelGroup
@@ -148,44 +141,19 @@ export function FileManagerPane({
           className="min-h-0 min-w-0"
         >
           {previewRelativePath ? (
-            <PreviewPane rootPath={rootPath} relativePath={previewRelativePath} />
+            <PreviewPane
+              rootPath={rootPath}
+              relativePath={previewRelativePath}
+              workspaceName={workspaceName}
+              headerContainer={headerContainer}
+              onClose={onClosePreview}
+              previewPatch={previewPatch ?? null}
+            />
           ) : (
             <PreviewEmpty />
           )}
         </ResizablePanel>
       </ResizablePanelGroup>
-    </div>
-  );
-}
-
-function PreviewBreadcrumb({
-  rootLabel,
-  relativePath,
-}: {
-  rootLabel?: string;
-  relativePath: string;
-}) {
-  const segments = relativePath.split("/").filter(Boolean);
-  const parents = segments.slice(0, -1);
-  const fileName = segments[segments.length - 1] ?? relativePath;
-
-  return (
-    <div className="flex min-w-0 items-center gap-0.5 overflow-hidden px-2 text-ui-base text-[var(--color-foreground-subtlest)]">
-      {rootLabel ? (
-        <>
-          <span className="shrink-0">{rootLabel}</span>
-          <ChevronRight className="size-3.5 shrink-0" />
-        </>
-      ) : null}
-      {parents.map((segment, index) => (
-        <span key={`${segment}-${index}`} className="flex shrink-0 items-center gap-0.5">
-          <span>{segment}</span>
-          <ChevronRight className="size-3.5 shrink-0" />
-        </span>
-      ))}
-      <span className="truncate text-[var(--color-foreground)]" title={relativePath}>
-        {fileName}
-      </span>
     </div>
   );
 }

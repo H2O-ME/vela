@@ -84,6 +84,11 @@ export interface SessionRuntimeDeps {
   attachmentReader?: AttachmentContentReader;
   /** 轮内 microcompact 策略；enabled !== true 即关闭（ZCode config.microcompact 同职责）。 */
   microcompactPolicy?: MicrocompactPolicyConfig;
+  /**
+   * 用户主目录（自定义命令发现要扫 `~/.zcode/commands` 与 `~/.agents/commands`）。
+   * 不直接用 `os.homedir()`：装配层注入，测试可指到临时目录（与技能发现同纪律）。
+   */
+  homeDirectory?: string;
 }
 
 /**
@@ -100,6 +105,18 @@ export interface StartTurnOptions {
   /** Consumed atomically with the first userInput row for queued turns. */
   queueItemId?: string;
   origin?: TurnHeaderOrigin;
+  /**
+   * goal 续跑轮的目标身份（ZCode `executeTurnCommand` 的 `targetId` 同职责）：
+   * 轮开始/收尾的跑动记账只认这个 id，与会话当前目标不一致时不落账。
+   */
+  goalTargetId?: string;
+  /**
+   * 展开后的模型输入（ZCode `displayInput` 的反向：`/init` 与自定义命令）。
+   *
+   * 用户行仍存原文 `text`（展示、标题、编辑都用原文），只有喂给模型的
+   * `userInput` 用展开文本。缺席时与 `text` 相同——普通轮零行为变化。
+   */
+  modelInput?: string;
   systemPromptAppend?: string;
   allowToolNames?: readonly string[];
   disallowToolNames?: readonly string[];

@@ -12,6 +12,7 @@ import {
   sessionUsageStateSchema,
 } from "./session.js";
 import { todoItemSchema, type TodoItem } from "./todo.js";
+import { goalStateSchema, type GoalState } from "./goal.js";
 
 /**
  * 会话增量协议：snapshot 全量、delta 增量，客户端按 seq 判断是否连续。
@@ -249,14 +250,19 @@ export type RequestedDelivery = z.infer<typeof requestedDeliverySchema>;
 // - 运行中提交的输入入队，turn 正常结束后按序自动续跑（autoDrain）。
 // - 队列项在被消费前不是 userInput 行：入队不产生对话内容，出队才落行。
 //
-// 一期支持文本项与附件引用（图片 / 文本文件）：ZCode 的斜杠命令队列项、
-// 编辑锁（editLock）在本仓库没有对应能力，不放进协议（缺能力就不伪造字段）。
+// 支持文本项、附件引用与展开文本（`/init` 与自定义命令提交时冻结在入队瞬间）。
+// ZCode 的编辑锁（editLock）在本仓库没有对应能力，不放进协议。
 
 export const queueItemSchema = z.object({
   queueItemId: z.string().min(1),
   text: z.string(),
   /** 队列项携带的附件引用（与 userInput 行同形状）；出队发送时一起落行。 */
   attachments: z.array(chatAttachmentRefSchema).optional(),
+  /**
+   * 展开后的模型输入（`/init`、自定义命令）；缺席 = 与 `text` 相同。
+   * 入队时冻结：命令文件在队列等待期间被改也不影响已提交的展开（ZCode 同纪律）。
+   */
+  modelInput: z.string().optional(),
   /** `promoting` = 已被选中即将启动；客户端应展示为不可编辑的过渡态。 */
   state: z.enum(["queued", "promoting"]),
   createdAt: timestampSchema,
@@ -363,6 +369,11 @@ export const statePatchSchema = z.object({
   todos: z.array(todoItemSchema).optional(),
   /** 子智能体运行态投影（整体替换，不做集合合并）。 */
   subagents: subagentProjectionStateSchema.optional(),
+  /**
+   * 会话目标投影（`null` = 已清除）；键级整体替换。
+   * 照 ZCode 快照 A 区 `goal` 段：pause/resume/clear/验证终态都只换这一个键。
+   */
+  goal: goalStateSchema.nullable().optional(),
 });
 
 export type StatePatch = z.infer<typeof statePatchSchema>;
@@ -452,6 +463,8 @@ export const conversationSnapshotSchema = z.object({
   todos: z.array(todoItemSchema),
   /** 子智能体运行态投影；缺席 = 本会话从未派生过（客户端按空投影处理）。 */
   subagents: subagentProjectionStateSchema.optional(),
+  /** 会话目标投影；缺席 = 从未设过目标（客户端按 `null` 处理，ZCode 同纪律）。 */
+  goal: goalStateSchema.nullable().optional(),
   rows: rowsWindowSchema,
 });
 
@@ -483,6 +496,8 @@ export interface ConversationProjection {
   todos: TodoItem[];
   /** 子智能体运行态投影（空投影 = 从未派生）。 */
   subagents: SubagentProjectionState;
+  /** 会话目标投影（`null` = 没有目标）。 */
+  goal: GoalState | null;
   totalCount: number;
   firstRowId: number | null;
   seq: number;

@@ -11,6 +11,7 @@ import {
   IProviderService,
   ISessionService,
   ISkillsService,
+  IPluginsService,
   ISubagentsService,
   ITerminalService,
   type IServiceAccessor,
@@ -39,6 +40,7 @@ export class ServiceAccess implements IServiceAccessor, IDisposable {
   readonly skillsService: ISkillsService;
   readonly subagentsService: ISubagentsService;
   readonly modelsCatalogService: IModelsCatalogService;
+  readonly pluginsService: IPluginsService;
 
   constructor(channelClient: ChannelClient) {
     this.projectService = ProxyChannel.toService<IProjectService>(
@@ -79,6 +81,9 @@ export class ServiceAccess implements IServiceAccessor, IDisposable {
     );
     this.modelsCatalogService = ProxyChannel.toService<IModelsCatalogService>(
       channelClient.getChannel(IModelsCatalogService.channelName),
+    );
+    this.pluginsService = ProxyChannel.toService<IPluginsService>(
+      channelClient.getChannel(IPluginsService.channelName),
     );
   }
 

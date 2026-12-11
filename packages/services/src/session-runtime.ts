@@ -2,6 +2,8 @@ import type {
   ChatAttachmentRef,
   ConversationFrame,
   ConversationRowOf,
+  GoalAction,
+  GoalResult,
   InputRouting,
   PermissionDecision,
   PermissionUpdate,
@@ -16,6 +18,7 @@ import {
   createId,
   isAuxiliarySessionKind,
   nowMs,
+  parseGoalCommandText,
   type Session,
   type WireConversationRow,
 } from "@vela/shared";
@@ -72,6 +75,14 @@ import {
   BACKGROUND_RESULT_ORIGIN,
   SessionBackgroundNotifications,
 } from "./session-background-notifications.js";
+import { SessionGoalManager } from "./session-goal.js";
+import {
+  expandCustomCommandPrompt,
+  isReservedCommandName,
+  parseSlashInvocation,
+  resolveBuiltinPromptCommand,
+} from "./slash-commands.js";
+import { loadCustomCommand } from "./custom-commands.js";
 
 /**
  * 会话运行时：把"Agent 执行"翻译成"可订阅的行增量 + 会话状态"。
@@ -97,6 +108,13 @@ interface ActiveTurn {
   permissionWaitMs: number;
   /** 当前正在等待权限的起点；null = 没有挂起审批。 */
   permissionWaitStartedAt: number | null;
+  /**
+   * 本轮所属目标（仅 goal 续跑轮有值；普通用户轮为 null）。
+   * 轮开始记跑动起点、轮尾记账都只认这个身份，中途被 replace 时不落错账。
+   */
+  goalTargetId: string | null;
+  /** 本轮跑动起点（goal 记账的用时基准；普通轮不用）。 */
+  goalStartedAtMs: number | null;
 }
 
 export interface SessionRuntimeDeps extends SessionRuntimeDepsContract {}
@@ -154,6 +172,11 @@ export class SessionRuntime {
    * 之后（它要经 frames 广播 `state.updated`）。
    */
   private readonly subagents: SessionSubagentProjection;
+  /**
+   * 会话目标编排（`/goal` 状态机，见 session-goal.ts 文件头）。
+   * 构造在 frames 之后：onGoalChanged 要经 frames 广播 `goal` 键。
+   */
+  private readonly goals: SessionGoalManager;
 
   constructor(private readonly deps: SessionRuntimeDeps) {
     this.queue = new SessionInputQueue({
@@ -177,6 +200,8 @@ export class SessionRuntime {
         queue: this.queue.stateFor(sessionId),
         todos: this.todosBySession.get(sessionId) ?? [],
         subagents: this.subagents.stateFor(sessionId),
+        // goal 直读仓储：它是持久事实而非运行时投影，重启后快照自然恢复。
+        goal: this.deps.sessions.goals.read(sessionId),
       }),
     });
     // 投影要经 frames 广播 state.updated，构造顺序必须在 frames 之后。
@@ -213,6 +238,22 @@ export class SessionRuntime {
       this.deps.resolveMaxOutputTokens,
       this.deps.microcompactPolicy,
     );
+    this.goals = new SessionGoalManager({
+      sessions: deps.sessions,
+      isRunning: (sessionId) => this.activeTurns.has(sessionId),
+      abortTurn: (sessionId) => this.abortCurrentTurn(sessionId),
+      launchContinuation: async (sessionId, text, goalTargetId) => {
+        await this.startTurn(sessionId, text, undefined, { goalTargetId });
+      },
+      resolveVerifierProvider: (sessionId) => this.resolveSessionProvider(sessionId),
+      hydrateHistory: async (sessionId) => {
+        const rows = deps.sessions.readRows(sessionId);
+        return hydrateChatHistory(rows, deps.attachmentReader);
+      },
+      onGoalChanged: (sessionId, goal) => {
+        this.frames.broadcastState(sessionId, { goal });
+      },
+    });
     this.permissionBroker = new PolicyPermissionBroker(
       {
         request: (request, signal) => this.permissions.request(request, signal),
@@ -317,7 +358,14 @@ export class SessionRuntime {
         stopping: false,
         permissionWaitMs: 0,
         permissionWaitStartedAt: null,
+        goalTargetId: turn?.goalTargetId ?? null,
+        goalStartedAtMs: turn?.goalTargetId ? nowMs() : null,
       });
+      // goal 跑动起点必须在登记 running 之后立刻落账：UI 的跑动计时与
+      // 「active 且有跑动起点」的冷恢复收口都读这一列（ZCode startTargetRun）。
+      if (turn?.goalTargetId) {
+        this.goals.noteTurnStarted(sessionId, turn.goalTargetId, nowMs());
+      }
 
       this.frames.broadcastState(sessionId, {
         control: this.controlFor(sessionId),
@@ -331,7 +379,13 @@ export class SessionRuntime {
       const rowsBeforeTurn = this.deps.sessions.readRows(sessionId);
       let textWithSkillContext: string | undefined;
       try {
-        if (!isAuxiliarySessionKind(session.sessionKind) && header.origin === "userInput") {
+        // 展开文本（/init、自定义命令）时跳过技能激活：展开正文里的 $name
+        // 不冒充用户显式引用（与 ZCode displayInput 分工一致）。
+        if (
+          turn?.modelInput === undefined &&
+          !isAuxiliarySessionKind(session.sessionKind) &&
+          header.origin === "userInput"
+        ) {
           const activated = await this.deps.skills?.buildPromptContext?.({ workspacePath: project.rootPath, prompt: text });
           if (activated?.activatedSkillNames.length) textWithSkillContext = activated.prompt;
         }
@@ -359,7 +413,11 @@ export class SessionRuntime {
         reasoningLevel: model.options?.reasoningLevel,
       });
       const reader = this.deps.attachmentReader;
-      const userContent = await buildUserMessageContent(textWithSkillContext ?? text, attachments, reader, "error");
+      // 模型输入优先级：展开文本（/init、自定义命令）> 技能上下文 > 原文。
+      // 展开文本已是完整任务书，不再叠技能正文，避免双重注入。
+      const effectiveModelText =
+        turn?.modelInput ?? textWithSkillContext ?? text;
+      const userContent = await buildUserMessageContent(effectiveModelText, attachments, reader, "error");
       const history = await hydrateChatHistory(rowsBeforeTurn, reader);
       // 压缩仅使用本轮开始前截取的历史；marker 显式记录保留边界。
       const compacted = await this.compactor.compactIfNeeded({
@@ -430,7 +488,7 @@ export class SessionRuntime {
         rootPath: project.rootPath,
         systemPrompt: turnSystemPrompt,
         history: effectiveHistory,
-        userInput: typeof userContent === "string" ? userContent : text,
+        userInput: typeof userContent === "string" ? userContent : effectiveModelText,
         ...(typeof userContent === "string" ? {} : { userContent }),
         provider,
         tools: turnTools,
@@ -506,7 +564,21 @@ export class SessionRuntime {
         permissionWaitMs,
         ...(fileChangeSummary ? { fileChanges: fileChangeSummary } : {}),
       });
+      // goal 续跑轮收尾记账（在 activeTurns 删除前读回本轮身份；普通轮跳过）。
+      // 中断时 manager 内强制 paused，与 abortCurrentTurn 的先行暂停不冲突。
+      const goalTurn = this.activeTurns.get(sessionId);
+      const goalUsage = projection.currentUsage();
       this.activeTurns.delete(sessionId);
+      if (goalTurn?.goalTargetId && goalTurn.goalStartedAtMs !== null) {
+        this.goals.accountTurnCompletion({
+          sessionId,
+          targetId: goalTurn.goalTargetId,
+          startedAtMs: goalTurn.goalStartedAtMs,
+          tokensUsedDelta:
+            (goalUsage.inputTokens ?? 0) + (goalUsage.outputTokens ?? 0),
+          interrupted: outcome === "completedInterrupted",
+        });
+      }
       this.permissions.resolveTurn(sessionId);
       // 会话级规则不能随轮次清理：ZCode `persistPermissionUpdates()` 只调
       // `grantSessionPermission()` 累积进 PermissionService 的 sessionRules，
@@ -558,6 +630,21 @@ export class SessionRuntime {
         sessionId,
         this.activeTurns.has(sessionId),
       );
+      // goal 续跑验证最后：用户队列与后台通知都优先（ZCode
+      // `yieldToPendingCommands` 同语义）。验证是异步链，起轮在后台进行，
+      // 这里只触发不等待，失败只记日志（manager 内已兜底）。
+      if (
+        outcome === "completedSuccess" &&
+        goalTurn?.goalTargetId &&
+        !this.activeTurns.has(sessionId)
+      ) {
+        void this.goals.continueActiveTarget(sessionId).catch((error: unknown) => {
+          this.logger.warn("goal continuation failed", {
+            sessionId,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        });
+      }
     }
   }
 
@@ -683,6 +770,71 @@ export class SessionRuntime {
     attachments?: readonly ChatAttachmentRef[],
   ): InputRouting["mode"] {
     if (this.closing) throw new Error("session.host-closing");
+    // 控制面命令先行分发（不进输入队列，ZCode `session/goal` 与 `session/compact` 同分工）：
+    // - `/goal` 六动作：pause 可打断当前轮，其余运行中由 manager 拒绝；
+    // - `/compact [instructions]`：手动压缩走 compactNow，不是一轮模型对话。
+    // 两者都要求无附件（带附件的 `/goal` 是普通输入，与 ZCode 前端门禁一致）。
+    const goalCommand =
+      attachments?.length ? null : parseGoalCommandText(text);
+    if (goalCommand) {
+      void this.goals
+        .goalSession({
+          sessionId,
+          action: goalCommand.action,
+          ...(goalCommand.action === "set" || goalCommand.action === "replace"
+            ? { objective: goalCommand.objective }
+            : {}),
+        })
+        .catch((error: unknown) => {
+          this.logger.warn("goal command failed", {
+            sessionId,
+            action: goalCommand.action,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        });
+      return "startNow";
+    }
+    const compactInstructions = parseCompactCommand(text, attachments);
+    if (compactInstructions !== null) {
+      void this.compactNow(sessionId, compactInstructions)
+        .then((result) => {
+          if (!result.compacted) {
+            this.logger.info("compact noop", { sessionId });
+          }
+        })
+        .catch((error: unknown) => {
+          this.logger.warn("compact failed", {
+            sessionId,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        });
+      return "startNow";
+    }
+    // 展开类命令（`/init`、自定义命令）：入队瞬间冻结 modelInput，
+    // 命令文件在队列等待期间被改也不影响已提交的展开（ZCode 同纪律）。
+    // 需读盘展开，故 submit 需要异步面——内部 void 掉 Promise，只同步回路由。
+    const invocation = attachments?.length ? null : parseSlashInvocation(text);
+    if (invocation && !isReservedCommandName(invocation.name)) {
+      const session = this.deps.sessions.findById(sessionId);
+      const project = session ? this.deps.projects.findById(session.projectId) : null;
+      if (session && project) {
+        void this.expandSlashCommand({
+          sessionId,
+          text,
+          invocation,
+          rootPath: project.rootPath,
+          attachments,
+          requestedDelivery,
+        }).catch((error: unknown) => {
+          this.logger.warn("slash expansion failed", {
+            sessionId,
+            name: invocation.name,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        });
+        return "startNow";
+      }
+    }
     const running = this.activeTurns.has(sessionId);
     if (requestedDelivery === "queue" || (running && requestedDelivery !== "startNow")) {
       // 入队不写行：队列项还不是对话内容（ZCode enqueue 同语义）。
@@ -698,6 +850,64 @@ export class SessionRuntime {
     // Persist the handoff before acknowledging the submission, even on the idle path.
     this.queue.preemptWith(sessionId, text, attachments);
     return "startNow";
+  }
+
+  /**
+   * 展开一条斜杠命令并按权威路由投递（submit 的展开分支）。
+   *
+   * 顺序与普通 submit 对齐：先展开取 modelInput，再按 requestedDelivery/
+   * 运行状态决定入队或直发。展开失败（命令未找到）时原文作为普通输入
+   * 走同一路由，不吞消息（ZCode resolve 的 not-found 降级同语义）。
+   */
+  private async expandSlashCommand(input: {
+    sessionId: string;
+    text: string;
+    invocation: { name: string; args: string };
+    rootPath: string;
+    attachments?: readonly ChatAttachmentRef[];
+    requestedDelivery?: RequestedDelivery;
+  }): Promise<void> {
+    const { sessionId, text, invocation, rootPath, attachments } = input;
+    let modelInput: string | undefined;
+    const builtin = resolveBuiltinPromptCommand({ text, workingDirectory: rootPath });
+    if (builtin !== undefined) {
+      modelInput = builtin;
+    } else {
+      try {
+        const command = await loadCustomCommand({
+          workingDirectory: rootPath,
+          ...(this.deps.homeDirectory
+            ? { homeDirectory: this.deps.homeDirectory }
+            : {}),
+          name: invocation.name,
+        });
+        modelInput = expandCustomCommandPrompt({
+          args: invocation.args,
+          name: command.name,
+          scope: command.scope,
+          source: command.source,
+          content: command.content,
+          skills: command.skills,
+        }).prompt;
+      } catch (error) {
+        if (error instanceof Error && error.message === "custom-command.not-found") {
+          modelInput = undefined;
+        } else {
+          throw error;
+        }
+      }
+    }
+    const running = this.activeTurns.has(sessionId);
+    if (
+      input.requestedDelivery === "queue" ||
+      (running && input.requestedDelivery !== "startNow")
+    ) {
+      this.queue.enqueue(sessionId, text, attachments, modelInput);
+      return;
+    }
+    if (this.fileChangeService.isRewinding(sessionId)) throw new Error("session.busy");
+    if (!running) assertCanSend(this.deps, this.activeTurns, sessionId);
+    this.queue.preemptWith(sessionId, text, attachments, modelInput);
   }
 
   /**
@@ -724,7 +934,10 @@ export class SessionRuntime {
     );
   }
 
-  async compactNow(sessionId: string): Promise<{ compacted: boolean }> {
+  async compactNow(
+    sessionId: string,
+    instructions?: string,
+  ): Promise<{ compacted: boolean }> {
     if (this.closing) throw new Error("session.host-closing");
     if (this.isRunning(sessionId)) throw new Error("session.busy");
     const prepared = assertCanSend(this.deps, this.activeTurns, sessionId);
@@ -736,6 +949,7 @@ export class SessionRuntime {
         model: prepared.model,
         providerConfig: prepared.providerConfig,
         signal: abort.signal,
+        ...(instructions ? { instructions } : {}),
       }));
     } finally {
       this.manualCompactions.delete(sessionId);
@@ -762,6 +976,14 @@ export class SessionRuntime {
 
   private abortCurrentTurn(sessionId: string): void {
     const active = this.activeTurns.get(sessionId);
+    // Stop 作用于任何 foreground work 时 active 目标强制 paused
+    // （ZCode `stopPausesActiveGoalTarget`）：否则 verifier 收到 abort 前
+    // 队列仍持有 stopRequested，目标带着 active 继续续跑，用户点停止却停不住。
+    const goal = this.deps.sessions.goals.read(sessionId);
+    if (goal?.status === "active") {
+      const paused = this.deps.sessions.goals.updateStatus(sessionId, "paused");
+      if (paused) this.frames.broadcastState(sessionId, { goal: paused });
+    }
     if (!active || active.stopping) {
       active?.abort.abort();
       return;
@@ -831,6 +1053,7 @@ export class SessionRuntime {
     this.permissions.externalReads.forget(sessionId);
     // 被删会话的挂起后台通知一并丢弃：向不存在的会话开轮只会撞 session.not-found。
     this.backgroundNotifications.forget(sessionId);
+    this.goals.forget(sessionId);
   }
 
   get externalReads() {
@@ -853,6 +1076,7 @@ export class SessionRuntime {
     this.closing = true;
     this.queue.clear();
     this.backgroundNotifications.clear();
+    this.goals.clear();
     for (const abort of this.manualCompactions.values()) abort.abort();
     for (const [, active] of this.activeTurns) active.abort.abort();
     await Promise.allSettled(this.pendingWork);
@@ -913,9 +1137,48 @@ export class SessionRuntime {
     item: QueueItem,
   ): void {
     if (!this.hasSession(sessionId)) return;
-    this.launchTurn(sessionId, item.text, item.attachments, { queueItemId: item.queueItemId }, () =>
-      this.queue.restore(sessionId, item.queueItemId),
+    this.launchTurn(
+      sessionId,
+      item.text,
+      item.attachments,
+      {
+        queueItemId: item.queueItemId,
+        ...(item.modelInput ? { modelInput: item.modelInput } : {}),
+      },
+      () => this.queue.restore(sessionId, item.queueItemId),
     );
+  }
+
+  /**
+   * 目标管理入口（`/goal`）：状态机在 SessionGoalManager，这里只做转发，
+   * 保证 AgentService 不直接认仓储。模型准入在 manager 内先于状态写入。
+   */
+  async goalSession(input: {
+    sessionId: string;
+    action: GoalAction;
+    objective?: string;
+  }): Promise<GoalResult> {
+    return this.goals.goalSession(input);
+  }
+
+  /**
+   * verifier 用的 provider：会话当前模型（与普通轮同一条工厂链）。
+   * 会话/模型/配置任一缺失返回 null——准入据此拒绝，不抛半截错误。
+   */
+  private resolveSessionProvider(sessionId: string) {
+    const session = this.deps.sessions.findById(sessionId);
+    const model = session?.model;
+    if (!model) return null;
+    const config = this.deps.resolveProviderConfig(model.providerId, model.modelId);
+    if (!config) return null;
+    return this.deps.createProvider({
+      providerId: model.providerId,
+      modelId: model.modelId,
+      baseUrl: config.baseUrl,
+      apiKey: config.apiKey,
+      kind: config.kind,
+      reasoningLevel: model.options?.reasoningLevel,
+    });
   }
 
   private controlFor(sessionId: string): SessionControl {
@@ -926,4 +1189,25 @@ export class SessionRuntime {
       lastError: this.deps.sessions.readLastError(sessionId),
     });
   }
+}
+
+/**
+ * 解析 `/compact [instructions]`（`compress` 是别名，照 ZCode 前端分类）。
+ *
+ * 返回值三态用 `null` 与空字符串区分：
+ * - `null` = 不是 compact 命令（按普通输入继续走 submit）；
+ * - `""` = 是 compact 且无说明；
+ * - 非空 = 是 compact，值为说明全文（`compactNow` 的 instructions）。
+ *
+ * 带附件时不是命令（与 goal 同门禁）。纯函数，submit 分发与测试共用。
+ */
+function parseCompactCommand(
+  text: string,
+  attachments?: readonly ChatAttachmentRef[],
+): string | null {
+  if (attachments?.length) return null;
+  const trimmed = text.trim();
+  const match = /^\/(compact|compress)(?:\s+([\s\S]*))?$/.exec(trimmed);
+  if (!match) return null;
+  return match[2]?.trim() ?? "";
 }

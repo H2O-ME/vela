@@ -114,9 +114,15 @@ export function shouldCompact(input: {
   };
 }
 
-/** 压缩提示词（结构照 ZCode `buildCompactPrompt`，保留先分析后总结的两段式）。 */
-export function buildCompactPrompt(): string {
-  return [
+/**
+ * 压缩提示词（结构照 ZCode `buildCompactPrompt`，保留先分析后总结的两段式）。
+ *
+ * `instructions` 是 `/compact [instructions]` 的可选说明（用户追加的摘要要求）：
+ * 拼在正文末尾并标注来源，与 ZCode 的 `params.instructions` 同语义。
+ */
+export function buildCompactPrompt(instructions?: string): string {
+  const trimmed = instructions?.trim();
+  const lines = [
     "You are compressing a coding-agent conversation so work can continue in a fresh context.",
     "Do not call any tools. Reply with an analysis section and then a summary section,",
     "wrapping each section in its matching tag.",
@@ -131,7 +137,17 @@ export function buildCompactPrompt(): string {
     "",
     "Write the summary in the language the user has been using. Keep exact paths,",
     "commands, identifiers and error strings. Do not invent facts.",
-  ].join("\n");
+  ];
+  if (trimmed) {
+    lines.push(
+      "",
+      "Additional user instructions supplied with /compact:",
+      "```text",
+      trimmed,
+      "```",
+    );
+  }
+  return lines.join("\n");
 }
 
 /**

@@ -6,3 +6,5 @@ export * from "./event.js";
 export * from "./file.js";
 export * from "./attachment.js";
 export * from "./todo.js";
+export * from "./goal.js";
+export * from "./slash-command.js";

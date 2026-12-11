@@ -1077,7 +1077,13 @@ test("文件变更：Write 产生 checkpoint，撤销回写 before 并标记 hea
       header.turnId,
     );
     assert.deepEqual(items, [
-      { relativePath: "notes/added.txt", additions: 2, deletions: 0 },
+      {
+        relativePath: "notes/added.txt",
+        additions: 2,
+        deletions: 0,
+        beforeContent: null,
+        afterContent: "line one\nline two\n",
+      },
     ]);
 
     const preview = await harness.runtime.previewFileRewind(

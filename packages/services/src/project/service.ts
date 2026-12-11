@@ -1,7 +1,15 @@
 import type { Event } from "@vela/rpc";
-import type { Project, ProjectChange } from "@vela/shared";
+import type {
+  Project,
+  ProjectChange,
+  WorkspacePresentation,
+} from "@vela/shared";
 import type { IProjectService } from "#src/project/contract.js";
 import type { ProjectRepository } from "#src/project-repository.js";
+import {
+  listProtocolSlashCommands,
+  type ListProtocolSlashCommandsOptions,
+} from "#src/slash-commands.js";
 
 /**
  * ProjectService 实现。
@@ -14,6 +22,7 @@ export class ProjectService implements IProjectService {
   constructor(
     private readonly projects: ProjectRepository,
     private readonly hasActiveWork: (projectId: string) => boolean,
+    private readonly commandOptions?: ListProtocolSlashCommandsOptions,
   ) {}
 
   async list(): Promise<Project[]> {
@@ -47,5 +56,20 @@ export class ProjectService implements IProjectService {
 
   async open(input: { projectId: string }): Promise<Project> {
     return this.projects.touchOpened(input.projectId);
+  }
+
+  async readPresentation(input: {
+    projectId: string;
+  }): Promise<WorkspacePresentation> {
+    const project = this.projects.findById(input.projectId);
+    if (!project) throw new Error("project.not-found");
+    return {
+      workspacePath: project.rootPath,
+      mode: "build" as const,
+      slashCommands: await listProtocolSlashCommands({
+        ...this.commandOptions,
+        workingDirectory: project.rootPath,
+      }),
+    };
   }
 }

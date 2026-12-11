@@ -19,6 +19,7 @@ import { ConversationActivityCapsule } from "./ConversationActivityCapsule.js";
 import { ConversationGitCapsule } from "./ConversationGitCapsule.js";
 import { ComposerStatusRow } from "./ComposerStatusRow.js";
 import { ConversationQueuePanel } from "./ConversationQueuePanel.js";
+import { ConversationGoalBanner } from "./ConversationGoalBanner.js";
 import { ScopedErrorBoundary } from "./ErrorBoundary.js";
 import { SessionErrorBanner } from "./SessionErrorBanner.js";
 import { SettingsPage } from "./settings/SettingsPage.js";
@@ -87,6 +88,7 @@ export function Workbench() {
   // 子智能体投影：活动胶囊与右侧 tab 回收共用（ZCode SessionPane 取
   // `snapshot.subagents` 后同时喂给状态面板与 tab 同步）。
   const subagents = useVelaStore((state) => state.subagents);
+  const goal = useVelaStore((state) => state.goal);
 
   // 设置页：打开态、目标分区与退出动画（ZCode `settingsOpen` +
   // `pendingSettingsPluginIntent`；presence 含 100ms 淡出，直接卸载会"啪"地消失）。
@@ -223,10 +225,14 @@ export function Workbench() {
 
   // 文件变更卡 → 右侧预览联动（ZCode openCodeViewerSidePane 同职责：
   // 消息区只抛"打开这个文件"的意图，由面板层展开 side pane 并选中预览）。
+  // 审查（diff）带轮内 before/after 快照；开源文件不带，走全文预览。
   const openFilePreview = useCallback(
-    (relativePath: string) => {
+    (
+      relativePath: string,
+      previewPatch?: { beforeContent: string | null; afterContent: string | null } | null,
+    ) => {
       if (!activeProject) return;
-      sidePane.openFile(relativePath);
+      sidePane.openFile(relativePath, previewPatch ?? null);
     },
     [activeProject, sidePane],
   );
@@ -415,6 +421,9 @@ export function Workbench() {
                           }
                           bottomDock={
                             <>
+                              {goal && !goal.summaryHidden ? (
+                                <ConversationGoalBanner goal={goal} />
+                              ) : null}
                               {!centeredEmptyLayout ? (
                                 <ComposerStatusRow>
                                   <ConversationPlanCapsule />
@@ -534,11 +543,14 @@ export function Workbench() {
                     onOpenPreview={(relativePath) =>
                       sidePane.patchActiveFilesTab({
                         previewRelativePath: relativePath,
+                        // 普通文件打开清掉上一份 diff，避免还挂在已关闭的补丁上。
+                        previewPatch: null,
                       })
                     }
                     onClosePreview={() =>
                       sidePane.patchActiveFilesTab({
                         previewRelativePath: null,
+                        previewPatch: null,
                       })
                     }
                     onTogglePane={() => sidePane.setOpen(false)}

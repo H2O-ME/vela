@@ -2,6 +2,7 @@ import { emptySessionUsage } from "@vela/shared";
 import type {
   ConversationRow,
   DeltaOp,
+  GoalState,
   InputRouting,
   PendingInteraction,
   QueueState,
@@ -36,6 +37,8 @@ export interface ProjectionState {
   todos: TodoItem[];
   /** 子智能体运行态投影（整体替换，不做集合合并）。 */
   subagents: SubagentProjectionState;
+  /** 会话目标投影（`null` = 没有目标；整体替换）。 */
+  goal: GoalState | null;
   /** 行日志代际（快照携带）；loadOlder 用它拒绝跨代拼接。 */
   logEpoch: string;
   revision: number;
@@ -85,6 +88,7 @@ export function emptySessionProjection(): ProjectionState & { seq: number } {
     queue: EMPTY_QUEUE,
     todos: [],
     subagents: EMPTY_SUBAGENTS,
+    goal: null,
     logEpoch: "",
     revision: 0,
     seq: 0,
@@ -153,6 +157,8 @@ export function applyDelta(
         queue: patch.queue ?? state.queue,
         todos: patch.todos ?? state.todos,
         subagents: patch.subagents ?? state.subagents,
+        // goal 键缺席（旧 Host 或无关补丁）保持原值；显式 null = 已清除。
+        goal: patch.goal !== undefined ? patch.goal : state.goal,
         revision: patch.revision ?? state.revision,
       };
     }

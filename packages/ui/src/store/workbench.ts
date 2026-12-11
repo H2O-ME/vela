@@ -103,6 +103,7 @@ export const useWorkbench = create<WorkbenchState & WorkbenchActions>(
     queue: EMPTY_QUEUE,
     todos: [],
     subagents: EMPTY_SUBAGENTS,
+    goal: null,
     queueEditing: null,
     revision: 0,
     seq: 0,

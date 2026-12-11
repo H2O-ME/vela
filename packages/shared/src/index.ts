@@ -29,3 +29,5 @@ export * from "./permission-rules.js";
 // 与 WebFetch 的 SSRF 策略不同——理由见文件头。
 export * from "./endpoint-url.js";
 export * from "./text-diff.js";
+// 插件市场契约（总览形状 + 能力位）：Host 服务与设置页共用同一份定义。
+export * from "./plugin-types.js";

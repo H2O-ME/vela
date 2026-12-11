@@ -76,6 +76,7 @@ export function SubagentSessionPane({
             queue: snapshot.queue,
             todos: snapshot.todos,
             subagents: snapshot.subagents ?? EMPTY_SUBAGENTS,
+            goal: snapshot.goal ?? null,
             logEpoch: snapshot.logEpoch,
             revision: snapshot.revision,
             seq: frame.toSeq,

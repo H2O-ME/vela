@@ -75,19 +75,30 @@ export function useSidePaneTabs(
     setOpen((value) => !value);
   }, []);
 
-  /** 消息区「打开这个文件」：复用/新建 files tab 并展开面板。 */
-  const openFile = useCallback((relativePath: string) => {
-    const id = createId();
-    setState((current) =>
-      openFileInSidePane(
-        current,
-        relativePath,
-        () => id,
-        t("fileManager.title"),
-      ),
-    );
-    setOpen(true);
-  }, []);
+  /**
+   * 消息区「打开这个文件」：复用/新建 files tab 并展开面板。
+   * `previewPatch` 给定时预览区渲染 diff（轮尾变更卡「审查」），
+   * 缺席时渲染全文（文件树 / Git 胶囊）。
+   */
+  const openFile = useCallback(
+    (
+      relativePath: string,
+      previewPatch?: { beforeContent: string | null; afterContent: string | null } | null,
+    ) => {
+      const id = createId();
+      setState((current) =>
+        openFileInSidePane(
+          current,
+          relativePath,
+          () => id,
+          t("fileManager.title"),
+          previewPatch ?? null,
+        ),
+      );
+      setOpen(true);
+    },
+    [],
+  );
 
   /**
    * Agent/Task 行「在侧边面板查看」：按会话复用 tab 并展开面板。

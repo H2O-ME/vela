@@ -148,6 +148,8 @@ export async function previewTurnFileRewind(
       relativePath: entry.relativePath,
       additions: entry.additions,
       deletions: entry.deletions,
+      beforeContent: entry.beforeContent,
+      afterContent: entry.afterContent,
     });
   }
 

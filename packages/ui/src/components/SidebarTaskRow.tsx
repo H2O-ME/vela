@@ -23,6 +23,13 @@ type TaskStatus = "error" | "loading" | "none" | "unread";
  * 同位置变成 destructive 的「确认」），行内不放永久删除——ZCode 的永久删除
  * 只在归档管理页。
  */
+export interface TaskAttentionBadge {
+  /** 等待计数（>1 时显示「等待确认 · N」）。 */
+  count: number;
+  /** 点角标定位到首个阻塞交互（ZCode 点任务行切会话并打开审批）。 */
+  onOpen(): void;
+}
+
 export function SidebarTaskRow({
   title,
   workspaceLabel,
@@ -32,6 +39,7 @@ export function SidebarTaskRow({
   variant = "timeline",
   archiveConfirming = false,
   archiveDisabledReason,
+  attentionBadge,
   onClick,
   onDoubleClick,
   onContextMenu,
@@ -49,6 +57,12 @@ export function SidebarTaskRow({
   archiveConfirming?: boolean;
   /** 非空表示归档不可用（运行中 / 只读），同时作为按钮提示。 */
   archiveDisabledReason?: string;
+  /**
+   * 阻塞交互角标（照 ZCode `TaskInteractionBadge`）：挂起审批时标题行右侧
+   * 显示「等待确认」胶囊，点击直接定位。时间在角标存在时隐藏，
+   * 避免「等待确认」与相对时间并排挤压标题（ZCode 同规则）。
+   */
+  attentionBadge?: TaskAttentionBadge;
   onClick?(): void;
   onDoubleClick?(): void;
   onContextMenu?(event: React.MouseEvent): void;
@@ -112,14 +126,17 @@ export function SidebarTaskRow({
         <span className="flex min-w-0 flex-1 flex-col gap-0.5">
           <span className="flex min-w-0 items-center gap-1.5">
             <TaskTitle title={title} />
+            {attentionBadge ? <AttentionBadge badge={attentionBadge} /> : null}
           </span>
           {/* 第二行：左 workspace、右「时间 ⇄ 动作」同格替换。 */}
           <span className="flex h-6 min-w-0 items-center justify-between gap-2 text-ui-base text-[var(--color-foreground-subtle)]">
             <span className="min-w-0 truncate">{workspaceLabel}</span>
             <span className="ml-auto flex shrink-0 items-center justify-end gap-1.5">
-              <span data-task-row-metadata="" className={metaClassName}>
-                <span className="mr-1">{timeLabel}</span>
-              </span>
+              {!attentionBadge ? (
+                <span data-task-row-metadata="" className={metaClassName}>
+                  <span className="mr-1">{timeLabel}</span>
+                </span>
+              ) : null}
               {actionNode}
             </span>
           </span>
@@ -128,13 +145,16 @@ export function SidebarTaskRow({
         <>
           <span className="flex min-w-0 flex-1 items-center gap-1.5">
             <TaskTitle title={title} />
+            {attentionBadge ? <AttentionBadge badge={attentionBadge} /> : null}
           </span>
-          <span
-            data-task-row-metadata=""
-            className={cn("mr-0.5", metaClassName)}
-          >
-            {timeLabel}
-          </span>
+          {!attentionBadge ? (
+            <span
+              data-task-row-metadata=""
+              className={cn("mr-0.5", metaClassName)}
+            >
+              {timeLabel}
+            </span>
+          ) : null}
           {actionNode}
         </>
       )}
@@ -209,6 +229,42 @@ function TaskRowActions({
         <Archive className="size-3.5" strokeWidth={1.8} />
       </button>
     </span>
+  );
+}
+
+/**
+ * 阻塞交互角标（照 ZCode `TaskInteractionBadge` 的静态分支）。
+ *
+ * Vela 的阻塞交互只有 permission 一种（无 AskUserQuestion 的自动解决
+ * 倒计时），所以只渲染静态「等待确认」胶囊；count>1 时带计数。
+ * 点击直接定位首个挂起交互，不切到别的会话去批准错的操作
+ * （approvalForCard 对跨会话点选返回 undefined 的纪律由 selectApproval 保证）。
+ */
+function AttentionBadge({ badge }: { badge: TaskAttentionBadge }) {
+  const label =
+    badge.count > 1
+      ? t("taskList.attentionCount", {
+          label: t("taskList.permissionTag"),
+          count: String(badge.count),
+        })
+      : t("taskList.permissionTag");
+  return (
+    <button
+      type="button"
+      data-slot="badge"
+      aria-label={label}
+      title={label}
+      onClick={(event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        badge.onOpen();
+      }}
+      onMouseDown={(event) => event.stopPropagation()}
+      onDoubleClick={(event) => event.stopPropagation()}
+      className="relative inline-flex h-5 shrink-0 items-center justify-center overflow-hidden rounded-full border border-transparent bg-[var(--color-success-surface)] px-2 text-ui-sm font-medium text-[var(--color-success)]"
+    >
+      <span className="relative whitespace-nowrap">{label}</span>
+    </button>
   );
 }
 

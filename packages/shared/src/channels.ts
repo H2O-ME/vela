@@ -23,6 +23,8 @@ export const ServiceChannels = {
   Skills: "skills",
   Subagents: "subagents",
   ModelsCatalog: "models-catalog",
+  /** 插件市场（照 ZCode `ServiceChannels.Plugins`）；Vela 恒返回退役总览。 */
+  Plugins: "plugins",
 } as const;
 
 export type ServiceChannelName =

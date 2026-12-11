@@ -99,7 +99,10 @@ export function ConversationTimeline({
   /** 请求向上补一页历史（store.loadOlder → Host rows/range）。 */
   onLoadOlder?: () => void;
   /** 文件变更行点击 → 打开右侧预览面板（ZCode onOpenCodeViewer 同职责）。 */
-  onOpenFilePreview?: (relativePath: string) => void;
+  onOpenFilePreview?: (
+    relativePath: string,
+    previewPatch?: { beforeContent: string | null; afterContent: string | null } | null,
+  ) => void;
   /** Agent/Task 行 → 打开子会话只读时间线（ZCode agentSummaryAction 同职责）。 */
   onOpenChildSession?: (request: OpenSubagentSideTabRequest) => void;
 }) {
@@ -275,7 +278,10 @@ const TurnSection = memo(
     turn: TurnGroup;
     sessionId: string | null;
     showWorking: boolean;
-    onOpenFilePreview?: (relativePath: string) => void;
+    onOpenFilePreview?: (
+    relativePath: string,
+    previewPatch?: { beforeContent: string | null; afterContent: string | null } | null,
+  ) => void;
     onOpenChildSession?: (request: OpenSubagentSideTabRequest) => void;
   }) {
     const header = turn.header;

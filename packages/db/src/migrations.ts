@@ -258,4 +258,36 @@ export const migrations: readonly SqliteMigration[] = [
        WHERE rewind_stage IS NOT NULL AND reverted_at IS NULL`,
     ],
   },
+  {
+    id: "0012_session_goals",
+    appVersion: "0.1.0",
+    /**
+     * 会话目标（`/goal`，照 ZCode `session_goals` 表的 Vela 子集）。
+     *
+     * 一行 = 一个会话的当前目标（PK = session_id）：set/replace 整行替换，
+     * pause/resume 只改 status，clear 按 session_id 删除。`iterations` 与
+     * `verifications` 是 JSON 数组（迭代计数低频写，整份读写足够）。
+     * `active_run_started_at_ms` 非空表示有续跑轮在跑，Host 启动时按
+     * `status='active'` 且该列非空收口为 paused（进程已死，跑动不存在）。
+     */
+    statements: [
+      `CREATE TABLE session_goals (
+        session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+        target_id TEXT NOT NULL,
+        objective TEXT NOT NULL,
+        summary_title TEXT,
+        summary_hidden INTEGER NOT NULL DEFAULT 0,
+        status TEXT NOT NULL CHECK (status IN ('active','paused','verifying','verified','notSatisfied','failed')),
+        iteration INTEGER NOT NULL DEFAULT 1,
+        time_used_seconds INTEGER NOT NULL DEFAULT 0,
+        tokens_used INTEGER NOT NULL DEFAULT 0,
+        token_budget INTEGER,
+        active_run_started_at_ms INTEGER,
+        iterations TEXT NOT NULL DEFAULT '[]',
+        verifications TEXT NOT NULL DEFAULT '[]',
+        updated_at INTEGER NOT NULL,
+        PRIMARY KEY (session_id)
+      )`,
+    ],
+  },
 ];

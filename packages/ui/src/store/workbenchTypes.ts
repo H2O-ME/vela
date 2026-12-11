@@ -21,6 +21,7 @@ import type {
   SessionUsageState,
   SubagentProjectionState,
   TodoItem,
+  GoalState,
 } from "@vela/shared";
 
 /** `IAppService.info()` 的投影；`dataDir` 为 null 表示 Host 没有可展示的数据目录。 */
@@ -88,6 +89,8 @@ export interface WorkbenchState {
    * —— composer 状态胶囊、右侧子会话 tab 回收、打开子会话入口都读它。
    */
   subagents: SubagentProjectionState;
+  /** 会话目标投影（`/goal`；`null` = 没有目标）。横幅读它，不单独拉取。 */
+  goal: GoalState | null;
   /** 正在编辑的队列项（ZCode 编辑锁的 Vela 单窗口简化）：发送 = 原地替换。 */
   queueEditing: { sessionId: string; queueItemId: string; text: string } | null;
   revision: number;

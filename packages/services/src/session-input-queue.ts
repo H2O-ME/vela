@@ -32,11 +32,16 @@ export interface SessionInputQueueDeps {
 
 export type QueuePauseReason = NonNullable<QueueState["pauseReason"]>;
 
-function createQueueItem(text: string, attachments?: readonly ChatAttachmentRef[]): QueueItem {
+function createQueueItem(
+  text: string,
+  attachments?: readonly ChatAttachmentRef[],
+  modelInput?: string,
+): QueueItem {
   return {
     queueItemId: createId("q"),
     text,
     ...(attachments?.length ? { attachments: [...attachments] } : {}),
+    ...(modelInput ? { modelInput } : {}),
     state: "queued",
     createdAt: nowMs(),
   };
@@ -71,8 +76,9 @@ export class SessionInputQueue {
     sessionId: string,
     text: string,
     attachments?: readonly ChatAttachmentRef[],
+    modelInput?: string,
   ): QueueItem {
-    const item = createQueueItem(text, attachments);
+    const item = createQueueItem(text, attachments, modelInput);
     this.save(sessionId, [...this.deps.store.items(sessionId), item]);
     return item;
   }
@@ -121,8 +127,9 @@ export class SessionInputQueue {
     sessionId: string,
     text: string,
     attachments?: readonly ChatAttachmentRef[],
+    modelInput?: string,
   ): void {
-    this.promoteOrStart(sessionId, createQueueItem(text, attachments));
+    this.promoteOrStart(sessionId, createQueueItem(text, attachments, modelInput));
   }
 
   /**

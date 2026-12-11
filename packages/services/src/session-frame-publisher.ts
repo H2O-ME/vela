@@ -11,6 +11,7 @@ import type {
   SubagentProjectionState,
   TodoItem,
   WireConversationRow,
+  GoalState,
 } from "@vela/shared";
 import { PROTOCOL_LIMITS, nowMs } from "@vela/shared";
 import { Emitter, type Event } from "@vela/rpc";
@@ -36,6 +37,8 @@ export interface SessionFrameSnapshotInput {
   queue: QueueState;
   todos: TodoItem[];
   subagents: SubagentProjectionState;
+  /** 会话目标投影；缺席 = 从未设过（快照不带该键，客户端按 null 处理）。 */
+  goal?: GoalState | null;
 }
 
 export interface SessionFramePublisherDeps {
@@ -159,6 +162,7 @@ export class SessionFramePublisher {
       queue: input.queue,
       todos: input.todos,
       subagents: input.subagents,
+      ...(input.goal !== undefined ? { goal: input.goal } : {}),
     });
   }
 

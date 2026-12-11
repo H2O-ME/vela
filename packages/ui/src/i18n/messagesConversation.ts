@@ -47,6 +47,22 @@ export const conversationMessages = {
   "chat.slash.app.settings.description": "打开设置页",
   "chat.slash.app.compact.label": "压缩上下文",
   "chat.slash.app.compact.description": "压缩当前会话以释放上下文空间",
+  "chat.slash.skills.title": "技能",
+  "chat.slash.skills.empty": "没有匹配的技能",
+  "chat.slash.subagents.title": "子智能体",
+  "chat.slash.subagents.empty": "没有匹配的子智能体",
+  "chat.slash.emptyUnavailable": "命令暂不可用",
+  // 目标横幅（文案照 ZCode zh-CN chat.goal.* 子集；状态名照 goalStateSchema 闭集）。
+  "chat.goal.banner.title": "目标",
+  "chat.goal.banner.pause": "暂停目标",
+  "chat.goal.banner.resume": "恢复目标",
+  "chat.goal.banner.clear": "清除目标",
+  "chat.goal.status.active": "进行中",
+  "chat.goal.status.paused": "已暂停",
+  "chat.goal.status.verifying": "验证中",
+  "chat.goal.status.verified": "已完成",
+  "chat.goal.status.notSatisfied": "未完成",
+  "chat.goal.status.failed": "验证失败",
   // 附件（文案照 ZCode chat.composer.attachment / chat.attachments.*；
   // Vela 只支持图片与文本文件，类型/大小错误的文案是本仓补充项）。
   "chat.composer.attachment": "附件",
@@ -96,6 +112,7 @@ export const conversationMessages = {
   "chat.changeSummary.expand": "展开已更改文件",
   "chat.changeSummary.collapse": "收起已更改文件",
   "chat.changeSummary.diffUnavailable": "暂时无法预览这份 Diff。",
+  "chat.changeSummary.review": "审查",
   "chat.changeSummary.rewind": "撤销",
   "chat.changeSummary.rewindLocked":
     "会话或子任务仍在运行，或有待处理的请求。完成后可撤销。",

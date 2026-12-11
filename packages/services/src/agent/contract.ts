@@ -4,6 +4,8 @@ import type {
   ChatAttachmentRef,
   ConversationFrame,
   ExternalReadScope,
+  GoalAction,
+  GoalResult,
   PermissionOptionId,
   PermissionDecision,
   PermissionUpdate,
@@ -69,6 +71,18 @@ export interface IAgentService {
   cancel(input: { sessionId: string }): Promise<{ ok: true }>;
   /** 手动压缩上下文（`/compact`）；历史不足时 compacted=false，不视为错误。 */
   compact(input: { sessionId: string }): Promise<{ compacted: boolean }>;
+  /**
+   * 目标管理（`/goal`，照 ZCode `session/goal`）。
+   *
+   * 除 `pause` 外运行中拒绝（`goal.active-turn`）；会续跑的动作先做模型
+   * 准入才写状态，准入失败抛 `goal.model-unavailable` 且目标不变。
+   * 返回 `response` 播报 + `startedTurn` 是否已拉起续跑（验证在后台进行）。
+   */
+  goal(input: {
+    sessionId: string;
+    action: GoalAction;
+    objective?: string;
+  }): Promise<GoalResult>;
   /** 删除一条队列项（ZCode `deleteQueueItem`）。 */
   removeQueued(input: {
     sessionId: string;

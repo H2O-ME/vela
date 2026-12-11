@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Project, Session } from "@vela/shared";
-import { FolderPlus, Loader2, MessageCirclePlus, Settings } from "lucide-react";
+import { Blocks, FolderPlus, Loader2, MessageCirclePlus, Settings } from "lucide-react";
 import { useVelaStore } from "../store/StoreProvider.js";
 import { useAddProject } from "../lib/useAddProject.js";
 import {
@@ -10,7 +10,7 @@ import {
 import { Sidebar, SidebarDragRegion } from "./Sidebar.js";
 import { SidebarTaskRow } from "./SidebarTaskRow.js";
 import { EmptyProjects } from "./sidebar/SidebarParts.js";
-import { ApprovalInbox } from "./sidebar/ApprovalInbox.js";
+import { PluginStoreDialog } from "./sidebar/PluginStoreDialog.js";
 import { SidebarSessionViews } from "./sidebar/SidebarSessionViews.js";
 import {
   ProjectContextItems,
@@ -83,6 +83,8 @@ export function ProjectSidebar({
   const activeProjectId = useVelaStore((state) => state.activeProjectId);
   const activeSessionId = useVelaStore((state) => state.activeSessionId);
   const loadingSessions = useVelaStore((state) => state.loadingSessions);
+  const approvalInbox = useVelaStore((state) => state.approvalInbox);
+  const selectApproval = useVelaStore((state) => state.selectApproval);
 
   const selectSession = useVelaStore((state) => state.selectSession);
   const startNewTask = useVelaStore((state) => state.startNewTask);
@@ -92,6 +94,7 @@ export function ProjectSidebar({
   const removeSession = useVelaStore((state) => state.removeSession);
 
   const { adding, addProject: handleAddProject } = useAddProject();
+  const [pluginStoreOpen, setPluginStoreOpen] = useState(false);
   const [view, setView] = useState<ProjectSidebarView>(readProjectSidebarView);
   const [expanded, setExpanded] =
     useState<Record<string, boolean>>(readProjectExpanded);
@@ -288,6 +291,10 @@ export function ProjectSidebar({
     variant: "default" | "timeline",
   ) {
     const sessionPhase = session.phase;
+    const pendingForSession =
+      approvalInbox?.requests.filter(
+        (request) => request.sessionId === session.id,
+      ) ?? [];
     return (
       <SidebarTaskRow
         key={session.id}
@@ -296,6 +303,18 @@ export function ProjectSidebar({
         timeLabel={formatSidebarRelativeTime(session.updatedAt)}
         variant={variant}
         active={session.id === activeSessionId}
+        attentionBadge={
+          pendingForSession.length > 0
+            ? {
+                count: pendingForSession.length,
+                onOpen: () =>
+                  void selectApproval(
+                    session.id,
+                    pendingForSession[0]!.interactionId,
+                  ),
+              }
+            : undefined
+        }
         status={
           sessionPhase === "error"
             ? "error"
@@ -367,7 +386,26 @@ export function ProjectSidebar({
             {t("workspaceSidebar.addProject")}
           </span>
         </button>
-        <ApprovalInbox />
+        <button
+          type="button"
+          aria-pressed={pluginStoreOpen}
+          data-testid="plugin-store-sidebar-open"
+          onClick={() => setPluginStoreOpen(true)}
+          className="inline-flex h-8 w-full shrink-0 cursor-pointer items-center gap-2 overflow-hidden rounded-lg px-2.5 text-left text-[var(--color-foreground)] transition-colors hover:bg-[var(--color-surface-hover)]"
+        >
+          <Blocks className="size-4 shrink-0" strokeWidth={1.8} />
+          <span className="min-w-0 truncate text-ui-base">
+            {t("workspace.openPluginsSettings")}
+          </span>
+        </button>
+        <PluginStoreDialog
+          open={pluginStoreOpen}
+          workspacePath={
+            projects.find((project) => project.id === activeProjectId)
+              ?.rootPath ?? null
+          }
+          onClose={() => setPluginStoreOpen(false)}
+        />
       </div>
 
       <div className="flex min-h-0 flex-1 flex-col border-t border-[var(--color-border)]/50 pt-3">

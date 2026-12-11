@@ -26,6 +26,12 @@ export interface SidePaneTabBase {
 export interface FilesSidePaneTab extends SidePaneTabBase {
   kind: "files";
   previewRelativePath: string | null;
+  /**
+   * diff 快照（ZCode `CodeViewerSource` 的 patch 分支宿主化）：
+   * 轮尾变更卡点「审查」时附带 before/after，预览区渲染 diff 而非全文。
+   * 普通文件打开时为 null。新建文件 before 为 null（全加行）。
+   */
+  previewPatch?: { beforeContent: string | null; afterContent: string | null } | null;
 }
 
 /** 终端 tab：`terminalId` 由 Host 创建后回填，null 表示尚未创建。 */
@@ -265,6 +271,7 @@ export function openFileInSidePane(
   relativePath: string,
   createId: () => string,
   title: string,
+  previewPatch?: { beforeContent: string | null; afterContent: string | null } | null,
 ): SidePaneTabState {
   const existing = state?.tabs.find((tab) => tab.kind === "files");
   if (existing) {
@@ -272,7 +279,10 @@ export function openFileInSidePane(
       patchSidePaneTab<FilesSidePaneTab>(
         activateSidePaneTab(state, existing.id),
         existing.id,
-        { previewRelativePath: relativePath },
+        {
+          previewRelativePath: relativePath,
+          previewPatch: previewPatch ?? null,
+        },
       ) ?? { tabs: [existing], activeTabId: existing.id }
     );
   }
@@ -282,6 +292,7 @@ export function openFileInSidePane(
     title,
     openedAt: Date.now(),
     previewRelativePath: relativePath,
+    ...(previewPatch ? { previewPatch } : {}),
   };
   return prependSidePaneTab(state, tab);
 }

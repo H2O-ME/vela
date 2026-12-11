@@ -152,6 +152,7 @@ export function Composer({
     setText,
     textareaRef,
     rootPath: activeRootPath,
+    projectId: activeProjectId,
     slashCommands,
     attachmentAction: {
       label: t("chat.composer.attachment"),

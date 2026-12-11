@@ -27,6 +27,7 @@ export type { SessionRowRecord } from "./stored-conversation-row.js";
 import { resetInterruptedStatuses } from "./session-startup-repair.js";
 import { TurnFileCheckpointRepository } from "./turn-file-checkpoint-repository.js";
 import { SessionQueueRepository } from "./session-queue-repository.js";
+import { SessionGoalRepository } from "./session-goal-repository.js";
 
 /**
  * 会话仓储。`seq` 是增量协议序号（行与状态补丁共用，客户端据此判连续性），
@@ -38,9 +39,9 @@ import { SessionQueueRepository } from "./session-queue-repository.js";
 export class SessionRepository {
   /** 会话列表变更事件；挂仓储而非服务：SessionRuntime 直接写库（标题/phase），挂服务会漏推送。 */
   private readonly changes = new Emitter<SessionChange>();
-  /** 文件 checkpoint 独立仓储；会话行与它的读写节奏完全不同（见该文件头）。 */
   readonly fileCheckpoints: TurnFileCheckpointRepository;
   readonly queuedInputs: SessionQueueRepository;
+  readonly goals: SessionGoalRepository;
 
   constructor(
     private readonly db: VelaDb,
@@ -48,6 +49,7 @@ export class SessionRepository {
   ) {
     this.fileCheckpoints = new TurnFileCheckpointRepository(sqlite);
     this.queuedInputs = new SessionQueueRepository(sqlite);
+    this.goals = new SessionGoalRepository(sqlite);
   }
 
   readonly onDidChange: Event<SessionChange> = (listener) =>
@@ -339,6 +341,7 @@ export class SessionRepository {
       if (row.seq !== expectedSeq) throw new Error("session.changed");
       projectId = row.project_id;
       this.fileCheckpoints.removeSession(sessionId);
+      this.goals.removeSession(sessionId);
       // rows 表带 ON DELETE CASCADE；checkpoints 没有 FK，必须显式清。
       this.sqlite.prepare("DELETE FROM sessions WHERE id = ?").run(sessionId);
     });

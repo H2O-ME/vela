@@ -86,6 +86,14 @@ export class AgentService implements IAgentService {
     return this.runtime.compactNow(input.sessionId);
   }
 
+  goal(input: {
+    sessionId: string;
+    action: import("@vela/shared").GoalAction;
+    objective?: string;
+  }): Promise<import("@vela/shared").GoalResult> {
+    return this.runtime.goalSession(input);
+  }
+
   removeQueued(input: {
     sessionId: string;
     queueItemId: string;

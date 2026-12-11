@@ -1,27 +1,30 @@
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
-import { ChevronRight, FileCode2, LoaderCircle, Undo2 } from "lucide-react";
+import { ChevronRight, LoaderCircle, Undo2 } from "lucide-react";
 import type {
   TurnFileChangeItem,
   TurnFileRewindPreview,
   TurnHeaderRow,
 } from "@vela/shared";
+import { buildUnifiedDiff } from "@vela/shared";
 import { cn } from "../lib/cn.js";
 import { t } from "../i18n/messages.js";
+import { FileDisplayInline } from "../lib/fileDisplay.js";
 import { useDismissOnApprovalNavigation, useVelaServices, useVelaStore } from "../store/StoreProvider.js";
 import { Button } from "./ui/button.js";
 
 /**
- * 轮尾文件变更卡（照 ZCode `v4/ConversationFileSummaryPanel.tsx`）。
+ * 轮尾文件变更卡（照 ZCode `MessageChangeSummaryPanel`）。
  *
  * 数据分两层：
  * - 聚合值（文件数 / +A / -D / 撤销状态）随 turnHeader 进入快照；
- * - 逐文件明细与撤销预检按需查询，展开或点撤销时才走服务，避免长会话的
- *   历史明细全部塞进帧。
+ * - 逐文件明细（含 before/after 全文）与撤销预检按需查询，展开或点撤销
+ *   时才走服务，避免长会话的历史全文塞进每一帧。
  *
- * 差异：ZCode 的文件行打开 CodeViewer 看 patch diff；Vela 没有逐行 diff 视图，
- * 点击文件行走右侧面板的只读预览（onOpenFilePreview，ZCode
- * openCodeViewerSidePane 的宿主化等价物）。
+ * 文件行结构照 ZCode：左 FileDisplayInline（文件名 + 目录）→ 中增减统计 →
+ * 右「审查」钮（开 diff）+ 打开钮（开源文件）。diff 由 before/after 现场
+ * 生成 unified patch 交给右侧预览（ZCode `buildChangeSummaryDiffViewerSource`
+ * 的 multi-file-diff 分支；Vela 预览以语言 diff 渲染同一份 patch）。
  */
 export function ConversationFileSummary({
   sessionId,
@@ -30,8 +33,15 @@ export function ConversationFileSummary({
 }: {
   sessionId: string;
   header: TurnHeaderRow;
-  /** 文件行点击 → 打开右侧预览面板（ZCode openDiff 的宿主化等价物）。 */
-  onOpenFilePreview?: (relativePath: string) => void;
+  /**
+   * 文件行打开（ZCode onOpenCodeViewer 同职责）：
+   * - 点行 / 点「审查」→ 带 before/after 开 diff；
+   * - 点「打开」钮 → 不带快照开全文源文件。
+   */
+  onOpenFilePreview?: (
+    relativePath: string,
+    previewPatch?: { beforeContent: string | null; afterContent: string | null } | null,
+  ) => void;
 }) {
   const services = useVelaServices();
   const summary = header.fileChanges;
@@ -221,53 +231,107 @@ export function ConversationFileSummary({
                 {t("chat.changeSummary.diffUnavailable")}
               </div>
             ) : (
-              items.map((item) => (
-                // 照 ZCode ConversationFileSummaryPanel 的文件行：可点击打开预览
-                // （ZCode 打开 CodeViewer diff，Vela 打开右侧只读预览面板），
-                // hover 反馈与角色语义同款。
-                <div
-                  key={item.relativePath}
-                  role={onOpenFilePreview ? "button" : undefined}
-                  tabIndex={onOpenFilePreview ? 0 : undefined}
-                  aria-disabled={!onOpenFilePreview}
-                  className={cn(
-                    "flex w-full items-center gap-2 bg-[var(--color-background)]/50 px-2 py-2 transition-colors",
-                    onOpenFilePreview &&
-                      "cursor-pointer hover:bg-[var(--color-hover)]/30",
-                  )}
-                  title={item.relativePath}
-                  onClick={() => onOpenFilePreview?.(item.relativePath)}
-                  onKeyDown={(event) => {
-                    if (!onOpenFilePreview) return;
-                    if (event.key !== "Enter" && event.key !== " ") return;
-                    event.preventDefault();
-                    onOpenFilePreview(item.relativePath);
-                  }}
-                >
-                  <FileCode2
-                    className="size-3.5 shrink-0 text-[var(--color-foreground-subtlest)]"
-                    strokeWidth={1.8}
-                    aria-hidden="true"
-                  />
-                  <span className="min-w-0 flex-1 truncate text-ui-base text-[var(--color-foreground)]">
-                    {item.relativePath}
-                  </span>
-                  {item.rewindState ? <span>{t(`chat.changeSummary.fileState.${item.rewindState}`)}</span>
-                    : item.uncertain ? <span>{t("chat.changeSummary.uncertain")}</span> : null}
-                  <span className="flex shrink-0 items-center gap-2 tabular-nums text-ui-base">
-                    {item.additions > 0 ? (
-                      <span className="text-[var(--color-success)]">
-                        +{item.additions}
-                      </span>
-                    ) : null}
-                    {item.deletions > 0 ? (
-                      <span className="text-[var(--color-danger)]">
-                        -{item.deletions}
-                      </span>
-                    ) : null}
-                  </span>
-                </div>
-              ))
+              items.map((item) => {
+                // 照 ZCode `MessageChangeSummaryPanel` 文件行三段结构：
+                // 文件名+目录（FileDisplayInline）→ 增减统计 → 「审查」开 diff
+                // +「打开」开源文件。点行本身等价于点「审查」。
+                const patch = {
+                  beforeContent: item.beforeContent,
+                  afterContent: item.afterContent,
+                };
+                const canOpen = Boolean(onOpenFilePreview);
+                return (
+                  <div
+                    key={item.relativePath}
+                    role={canOpen ? "button" : undefined}
+                    tabIndex={canOpen ? 0 : undefined}
+                    aria-disabled={!canOpen}
+                    className={cn(
+                      "flex w-full items-center gap-1 bg-[var(--color-background)]/50 px-2 py-2 transition-colors",
+                      canOpen && "cursor-pointer hover:bg-[var(--color-hover)]/30",
+                    )}
+                    title={item.relativePath}
+                    onClick={() => onOpenFilePreview?.(item.relativePath, patch)}
+                    onKeyDown={(event) => {
+                      if (!onOpenFilePreview) return;
+                      if (event.key !== "Enter" && event.key !== " ") return;
+                      event.preventDefault();
+                      onOpenFilePreview(item.relativePath, patch);
+                    }}
+                  >
+                    <div className="flex min-w-0 flex-1 items-center gap-2">
+                      <FileDisplayInline
+                        path={item.relativePath}
+                        options={{
+                          showFilePath: true,
+                          iconSize: 16,
+                          className:
+                            "inline-flex min-w-0 max-w-full items-center gap-1.5",
+                          fileNameClassName:
+                            "truncate text-ui-base font-medium text-[var(--color-foreground)]",
+                          filePathClassName:
+                            "truncate text-ui-base text-[var(--color-foreground-subtlest)]",
+                        }}
+                      />
+                      {item.rewindState ? (
+                        <span className="shrink-0 text-ui-sm text-[var(--color-foreground-subtle)]">
+                          {t(`chat.changeSummary.fileState.${item.rewindState}`)}
+                        </span>
+                      ) : item.uncertain ? (
+                        <span className="shrink-0 text-ui-sm text-[var(--color-foreground-subtle)]">
+                          {t("chat.changeSummary.uncertain")}
+                        </span>
+                      ) : null}
+                    </div>
+                    <span className="flex shrink-0 items-center gap-2 tabular-nums text-ui-base">
+                      {item.additions > 0 ? (
+                        <span className="text-[var(--color-success)]">
+                          +{item.additions}
+                        </span>
+                      ) : null}
+                      {item.deletions > 0 ? (
+                        <span className="text-[var(--color-danger)]">
+                          -{item.deletions}
+                        </span>
+                      ) : null}
+                    </span>
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        disabled={!canOpen}
+                        aria-label={t("chat.changeSummary.review")}
+                        title={t("chat.changeSummary.review")}
+                        className="h-7 gap-1.5 rounded-lg bg-[var(--color-input)] px-2 text-ui-base"
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          onOpenFilePreview?.(item.relativePath, patch);
+                        }}
+                        onMouseDown={(event) => event.stopPropagation()}
+                      >
+                        <span>{t("chat.changeSummary.review")}</span>
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        disabled={!canOpen}
+                        aria-label={t("chat.changeSummary.openInEditor")}
+                        title={t("chat.changeSummary.openInEditor")}
+                        className="h-7 gap-1.5 rounded-lg bg-[var(--color-input)] px-2 text-ui-base"
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          onOpenFilePreview?.(item.relativePath, null);
+                        }}
+                        onMouseDown={(event) => event.stopPropagation()}
+                      >
+                        <span>{t("chat.changeSummary.openInEditor")}</span>
+                      </Button>
+                    </div>
+                  </div>
+                );
+              })
             )}
           </div>
         ) : null}

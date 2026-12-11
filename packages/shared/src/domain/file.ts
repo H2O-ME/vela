@@ -200,13 +200,23 @@ export interface TurnFileCheckpoint {
   sequence: number;
 }
 
-/** 文件变更明细行（不包含正文，避免把整文件内容传到 UI）。 */
+/**
+ * 文件变更明细行（照 ZCode `ZCodePersistedFileChange.snapshots` 的行级投影）。
+ *
+ * 只在卡片展开时按需下发；`beforeContent/afterContent` 是点开 diff 的唯一
+ * 数据源（新建文件 before 为 null）。正文走专用查询而不是塞进快照，
+ * 历史轮次的全文不会随每一帧重复传输。
+ */
 export interface TurnFileChangeItem {
   uncertain?: boolean;
   rewindState?: "pending" | "restored" | "needsReview";
   relativePath: string;
   additions: number;
   deletions: number;
+  /** 本轮写入前全文；新建文件为 null。 */
+  beforeContent: string | null;
+  /** 本轮写入后全文；删文件时为 null（Vela 当前不产出删文件 checkpoint）。 */
+  afterContent: string | null;
 }
 
 /** 撤销预检：safe 可还原，unsafe 带机器可判的原因。 */

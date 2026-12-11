@@ -2,22 +2,25 @@ import {
   Fragment,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
   type SyntheticEvent,
 } from "react";
+import { createPortal } from "react-dom";
 import {
   AlertCircle,
   ChevronRight,
   ExternalLink,
-  FileCode2,
   FileWarning,
   LoaderCircle,
+  X,
 } from "lucide-react";
 import {
   FILE_IMAGE_READ_LIMITS,
   FILE_MEDIA_READ_LIMITS,
   FILE_TEXT_READ_LIMITS,
+  buildUnifiedDiff,
   getMediaPreviewFormat,
   inferImageMediaType,
   type MediaPreviewKind,
@@ -29,6 +32,10 @@ import {
   inferPreviewLanguage,
   isMermaidLanguage,
 } from "../lib/codeViewerLanguage.js";
+import {
+  FileDisplayIcon,
+  resolveFileDisplayDescriptor,
+} from "../lib/fileDisplay.js";
 import { CodeBlock } from "streamdown";
 import { MermaidBlock } from "./MermaidBlock.js";
 
@@ -93,9 +100,28 @@ function decodeBase64ToUint8Array(dataBase64: string): Uint8Array<ArrayBuffer> {
 export function PreviewPane({
   rootPath,
   relativePath,
+  workspaceName,
+  headerContainer,
+  onClose,
+  previewPatch,
 }: {
   rootPath: string;
   relativePath: string;
+  /** 工作区名（面包屑首段）；缺席时从相对路径首段开始。 */
+  workspaceName?: string;
+  /**
+   * diff 快照（轮尾变更卡「审查」）：有值时渲染 before→after 的 unified diff，
+   * 不再读磁盘全文——文件之后又被改过也不影响这次审查看到的轮内状态。
+   */
+  previewPatch?: { beforeContent: string | null; afterContent: string | null } | null;
+  /**
+   * 头部 portal 容器（ZCode `headerContainer` 同职责）：FileManagerPane 把
+   * 唯一一条 40px 头部建在自己这里，PreviewPane 只往里写面包屑与动作，
+   * 本地不再自带第二条 header——双 header 是截图里那条多余横线的主因。
+   */
+  headerContainer?: HTMLElement | null;
+  /** 关闭预览（头部 X）；缺席时不渲染关闭钮（独立调用方自理生命周期）。 */
+  onClose?(): void;
 }) {
   const { fileService } = useVelaServices();
   const setError = useVelaStore((store) => store.setError);
@@ -105,8 +131,69 @@ export function PreviewPane({
     () => relativePath.split("/").filter(Boolean),
     [relativePath],
   );
+  const fileIconSrc = useMemo(
+    () => resolveFileDisplayDescriptor(relativePath).fileIconSrc,
+    [relativePath],
+  );
+  const breadcrumbScrollRef = useRef<HTMLDivElement | null>(null);
+  const breadcrumbContentRef = useRef<HTMLDivElement | null>(null);
+  const [breadcrumbMaskState, setBreadcrumbMaskState] = useState<
+    "none" | "left" | "right" | "both"
+  >("none");
+
+  // 面包屑溢出遮罩（ZCode `BREADCRUMB_MASK_CLASS_BY_STATE` 同规则）：
+  // 内容超宽时左右渐隐，长路径滚到末尾也能读全文件名。
+  useEffect(() => {
+    const viewport = breadcrumbScrollRef.current;
+    const content = breadcrumbContentRef.current;
+    if (!viewport || !content) {
+      setBreadcrumbMaskState("none");
+      return;
+    }
+    const update = () => {
+      const maxLeft = content.scrollWidth - viewport.clientWidth;
+      if (maxLeft <= 0) {
+        setBreadcrumbMaskState("none");
+        return;
+      }
+      const atLeft = viewport.scrollLeft <= 0;
+      const atRight = viewport.scrollLeft >= maxLeft - 1;
+      setBreadcrumbMaskState(atLeft ? "right" : atRight ? "left" : "both");
+    };
+    update();
+    viewport.addEventListener("scroll", update, { passive: true });
+    const observer = new ResizeObserver(update);
+    observer.observe(viewport);
+    observer.observe(content);
+    return () => {
+      viewport.removeEventListener("scroll", update);
+      observer.disconnect();
+    };
+  }, [pathSegments, headerContainer]);
 
   useEffect(() => {
+    // 路径变化时滚回最左？ZCode 滚到最右（文件名优先可见）。
+    const viewport = breadcrumbScrollRef.current;
+    if (viewport) viewport.scrollLeft = viewport.scrollWidth;
+  }, [pathSegments]);
+
+  useEffect(() => {
+    // diff 快照优先：轮内 before/after 直接生成 patch，不读磁盘。
+    if (previewPatch) {
+      setState({
+        status: "ready",
+        content: buildUnifiedDiff(
+          previewPatch.beforeContent ?? "",
+          previewPatch.afterContent ?? "",
+          relativePath,
+          {
+            beforeExists: previewPatch.beforeContent !== null,
+            afterExists: previewPatch.afterContent !== null,
+          },
+        ),
+      });
+      return;
+    }
     let disposed = false;
     setState({ status: "loading" });
 
@@ -202,7 +289,7 @@ export function PreviewPane({
     return () => {
       disposed = true;
     };
-  }, [fileService, rootPath, relativePath]);
+  }, [fileService, previewPatch, rootPath, relativePath]);
 
   /** 照 ZCode `resolveMediaPlaybackErrorMessageId`：解码失败/格式不支持 vs 加载失败。 */
   const handleMediaError = (event: SyntheticEvent<HTMLMediaElement>) => {
@@ -216,68 +303,47 @@ export function PreviewPane({
     });
   };
 
-  if (state.status === "loading") {
-    return (
-      <PreviewNotice
-        icon={<LoaderCircle className="size-4 animate-spin" />}
-        title={
-          resolvePreviewImageMediaType(relativePath)
-            ? t("codeViewer.loadingImage")
-            : getMediaPreviewFormat(relativePath)
-              ? t("codeViewer.loadingMedia")
-              : t("codeViewer.loadingFile")
-        }
-      />
-    );
-  }
-
-  if (state.status === "binary") {
-    return (
-      <PreviewNotice
-        icon={<FileWarning className="size-4" />}
-        title={t("codeViewer.binary")}
-      />
-    );
-  }
-
-  if (state.status === "too-large") {
-    return (
-      <PreviewNotice
-        icon={<FileWarning className="size-4" />}
-        title={t("codeViewer.fileTooLarge")}
-        description={t("vela.preview.tooLargeDescription", {
-          size: formatBytes(state.totalBytes),
-          limit: formatBytes(resolvePreviewLimitBytes(relativePath)),
-        })}
-      />
-    );
-  }
-
-  if (state.status === "error") {
-    return (
-      <PreviewNotice
-        icon={<AlertCircle className="size-4" />}
-        title={t("codeViewer.loadFailed")}
-        description={state.message}
-      />
-    );
-  }
-
-  return (
-    <div className="flex h-full min-h-0 flex-col">
-      {/* header 照 ZCode `PreviewPane.tsx`（1560-1601 行）：h-10、bg-surface/30、
-          面包屑路径（目录段 subtle + ChevronRight 分隔 + 文件名 foreground 带图标）、
-          右侧动作区 pr-1.5。Vela 没有下拉菜单体系，只保留「在编辑器中打开」。 */}
-      <div className="flex h-10 min-w-0 flex-none items-center gap-2 border-b border-[var(--color-border)] bg-[var(--color-surface)]/30">
+  // 头部（照 ZCode `PreviewPane.tsx` header）：面包屑 + 右侧动作。
+  // 有 headerContainer 时 portal 到 FileManagerPane 的唯一头部（ZCode 同机制），
+  // 否则本地渲染一条（独立调用方）。两种形态共用同一份 JSX，不双写。
+  const header = (
+    <div
+      className={
+        headerContainer
+          ? "flex h-10 min-w-0 items-center gap-2"
+          : "flex h-10 min-w-0 flex-none items-center gap-2 border-b border-[var(--color-border)] bg-[var(--color-surface)]/30"
+      }
+    >
+      <div
+        ref={breadcrumbScrollRef}
+        className="min-w-0 flex-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        title={relativePath}
+      >
         <div
-          className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto px-3 text-ui-base [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-          title={relativePath}
+          ref={breadcrumbContentRef}
+          className={`flex min-w-max items-center gap-0.5 px-3 text-ui-base text-[var(--color-foreground-subtle)] ${
+            breadcrumbMaskState === "left"
+              ? "[mask-image:linear-gradient(to_right,transparent_0,black_16px,black_100%)]"
+              : breadcrumbMaskState === "right"
+                ? "[mask-image:linear-gradient(to_right,black_0,black_calc(100%-16px),transparent_100%)]"
+                : breadcrumbMaskState === "both"
+                  ? "[mask-image:linear-gradient(to_right,transparent_0,black_16px,black_calc(100%-16px),transparent_100%)]"
+                  : ""
+          }`}
         >
+          {workspaceName ? (
+            <>
+              <span className="shrink-0">{workspaceName}</span>
+              <ChevronRight
+                className="size-3.5 shrink-0 text-[var(--color-foreground-subtlest)]"
+                strokeWidth={2}
+                aria-hidden="true"
+              />
+            </>
+          ) : null}
           {pathSegments.slice(0, -1).map((segment, index) => (
             <Fragment key={`${index}:${segment}`}>
-              <span className="shrink-0 text-[var(--color-foreground-subtle)]">
-                {segment}
-              </span>
+              <span className="shrink-0">{segment}</span>
               <ChevronRight
                 className="size-3.5 shrink-0 text-[var(--color-foreground-subtlest)]"
                 strokeWidth={2}
@@ -286,38 +352,113 @@ export function PreviewPane({
             </Fragment>
           ))}
           <span className="inline-flex min-w-0 items-center gap-1 text-[var(--color-foreground)]">
-            <FileCode2
-              className="size-3.5 shrink-0"
-              strokeWidth={1.8}
-              aria-hidden="true"
-            />
+            <FileDisplayIcon src={fileIconSrc} size={14} className="shrink-0" />
             <span className="truncate">
               {pathSegments.at(-1) ?? relativePath}
             </span>
           </span>
         </div>
-        <div className="flex shrink-0 items-center gap-2 pr-1.5">
-          {window.vela ? (
-            <button
-              type="button"
-              title={t("chat.changeSummary.openInEditor")}
-              aria-label={t("chat.changeSummary.openInEditor")}
-              onClick={() => {
-                // 只读预览不提供编辑；"在编辑器中打开"交给系统默认程序。
-                const separator =
-                  window.vela?.platform === "win32" ? "\\" : "/";
-                const root = rootPath.replace(/[\\/]+$/, "");
-                void window.vela?.openPath(
-                  `${root}${separator}${relativePath.split("/").join(separator)}`,
-                ).catch((error: unknown) => setError(error instanceof Error ? error.message : String(error)));
-              }}
-              className="flex size-7 shrink-0 items-center justify-center rounded-md text-[var(--color-foreground-subtle)] transition-colors hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-foreground)]"
-            >
-              <ExternalLink className="size-3.5" strokeWidth={1.8} />
-            </button>
-          ) : null}
-        </div>
       </div>
+      <div className="flex shrink-0 items-center gap-2 pr-1.5">
+        {window.vela ? (
+          <button
+            type="button"
+            title={t("chat.changeSummary.openInEditor")}
+            aria-label={t("chat.changeSummary.openInEditor")}
+            onClick={() => {
+              // 只读预览不提供编辑；"在编辑器中打开"交给系统默认程序。
+              const separator =
+                window.vela?.platform === "win32" ? "\\" : "/";
+              const root = rootPath.replace(/[\\/]+$/, "");
+              void window.vela?.openPath(
+                `${root}${separator}${relativePath.split("/").join(separator)}`,
+              ).catch((error: unknown) => setError(error instanceof Error ? error.message : String(error)));
+            }}
+            className="flex size-7 shrink-0 items-center justify-center rounded-md text-[var(--color-foreground-subtle)] transition-colors hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-foreground)]"
+          >
+            <ExternalLink className="size-3.5" strokeWidth={1.8} />
+          </button>
+        ) : null}
+        {onClose ? (
+          <button
+            type="button"
+            aria-label={t("fileManager.closePreview")}
+            title={t("fileManager.closePreview")}
+            onClick={onClose}
+            className="flex size-7 shrink-0 items-center justify-center rounded-md text-[var(--color-foreground-subtle)] transition-colors hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-foreground)]"
+          >
+            <X className="size-3.5" strokeWidth={2} />
+          </button>
+        ) : null}
+      </div>
+    </div>
+  );
+  const headerNode = headerContainer
+    ? createPortal(header, headerContainer)
+    : header;
+
+  if (state.status === "loading") {
+    return (
+      <>
+        {headerNode}
+        <PreviewNotice
+          icon={<LoaderCircle className="size-4 animate-spin" />}
+          title={
+            resolvePreviewImageMediaType(relativePath)
+              ? t("codeViewer.loadingImage")
+              : getMediaPreviewFormat(relativePath)
+                ? t("codeViewer.loadingMedia")
+                : t("codeViewer.loadingFile")
+          }
+        />
+      </>
+    );
+  }
+
+  if (state.status === "binary") {
+    return (
+      <>
+        {headerNode}
+        <PreviewNotice
+          icon={<FileWarning className="size-4" />}
+          title={t("codeViewer.binary")}
+        />
+      </>
+    );
+  }
+
+  if (state.status === "too-large") {
+    return (
+      <>
+        {headerNode}
+        <PreviewNotice
+          icon={<FileWarning className="size-4" />}
+          title={t("codeViewer.fileTooLarge")}
+          description={t("vela.preview.tooLargeDescription", {
+            size: formatBytes(state.totalBytes),
+            limit: formatBytes(resolvePreviewLimitBytes(relativePath)),
+          })}
+        />
+      </>
+    );
+  }
+
+  if (state.status === "error") {
+    return (
+      <>
+        {headerNode}
+        <PreviewNotice
+          icon={<AlertCircle className="size-4" />}
+          title={t("codeViewer.loadFailed")}
+          description={state.message}
+        />
+      </>
+    );
+  }
+
+  return (
+    <div className="flex h-full min-h-0 flex-col">
+      {headerNode}
       {state.status === "image" ? (
         // 照 ZCode `ImagePreviewContent`（非 fitToContainer 分支）：原始尺寸展示，
         // 超出容器再被 max-h/max-w 压回；居中 + 10 单位内边距 + 棋盘格底衬。

@@ -155,6 +155,8 @@ export class SessionCompactor {
       apiKey: string | null;
       kind: string;
     };
+    /** `/compact [instructions]` 的可选说明；缺席时与旧手动压缩同行为。 */
+    instructions?: string;
   }): Promise<{ compacted: boolean }> {
     const provider = this.createProvider({
       providerId: input.model.providerId,
@@ -176,6 +178,7 @@ export class SessionCompactor {
       signal: input.signal,
       force: true,
       origin: "manual",
+      ...(input.instructions ? { instructions: input.instructions } : {}),
     });
     return { compacted: result !== null };
   }
@@ -189,6 +192,8 @@ export class SessionCompactor {
     /** 手动 /compact：跳过阈值判断，只要存在可摘要的历史就执行。 */
     force?: boolean;
     origin?: "auto" | "manual";
+    /** `/compact [instructions]` 的可选说明，进入摘要提示尾部。 */
+    instructions?: string;
   }): Promise<ChatMessage[] | null> {
     const { sessionId, provider, model, history, signal } = input;
     signal.throwIfAborted();
@@ -236,7 +241,7 @@ export class SessionCompactor {
         systemPrompt: "You compress coding-agent conversation history.",
         messages: [
           ...summarized,
-          { role: "user", content: buildCompactPrompt() },
+          { role: "user", content: buildCompactPrompt(input.instructions) },
         ],
         tools: [],
         signal,
