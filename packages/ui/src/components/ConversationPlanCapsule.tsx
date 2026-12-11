@@ -1,9 +1,9 @@
-import { useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import {
+  ArrowRight,
   CheckCircle2,
   ChevronDown,
   Circle,
-  CircleDashed,
   ListChecks,
 } from "lucide-react";
 import type { TodoItem } from "@vela/shared";
@@ -26,6 +26,11 @@ export function ConversationPlanCapsule() {
   const todos = useVelaStore((state) => state.todos);
   const [open, setOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const focusCurrent = useCallback((node: HTMLDivElement | null) => {
+    node
+      ?.querySelector('[data-plan-status="in_progress"]')
+      ?.scrollIntoView({ block: "nearest" });
+  }, []);
   if (todos.length === 0) return null;
 
   const summary = summarizeTodos(todos);
@@ -87,7 +92,9 @@ export function ConversationPlanCapsule() {
         side="top"
         className="w-80 max-h-[min(60dvh,60vh)] max-w-[calc(100vw-1.5rem)] overflow-y-auto rounded-xl p-2 shadow-[var(--shadow-status-panel)]"
       >
-        <div className="flex flex-col gap-0.5">
+        {/* 照 ZCode PlanStatusSection：展开后把当前进行项滚进可见区，
+            长清单不用手动找「处理中」在哪。 */}
+        <div ref={focusCurrent} className="flex flex-col gap-0.5">
           {todos.map((todo, index) => (
             <TodoRow key={`${index}:${todo.content}`} todo={todo} />
           ))}
@@ -97,12 +104,19 @@ export function ConversationPlanCapsule() {
   );
 }
 
-/** 清单项照 ZCode `PlanStatusSection`：行 hover、状态图标 + 文本着色，无优先级徽标。 */
+/**
+ * 清单项照 ZCode `PlanStatusSection`：行 hover、状态图标 + 文本着色，
+ * 无优先级徽标。进行项不用旋转图标（ZCode 文档明确：静态图标避免
+ * 大量 toolcall 同时 streaming 时持续触发动画渲染开销），用右箭头。
+ */
 function TodoRow({ todo }: { todo: TodoItem }) {
   const done = todo.status === "completed";
   const running = todo.status === "in_progress";
   return (
-    <div className="flex min-h-8 items-start gap-2 rounded-lg px-2 py-1.5 text-ui-base hover:bg-[var(--color-hover)]">
+    <div
+      data-plan-status={todo.status}
+      className="flex min-h-8 items-start gap-2 rounded-lg px-2 py-1.5 text-ui-base hover:bg-[var(--color-hover)]"
+    >
       {done ? (
         <CheckCircle2
           className="mt-0.5 size-3.5 shrink-0 text-[var(--color-success)]"
@@ -110,8 +124,8 @@ function TodoRow({ todo }: { todo: TodoItem }) {
           aria-hidden="true"
         />
       ) : running ? (
-        <CircleDashed
-          className="mt-0.5 size-3.5 shrink-0 animate-spin text-[var(--color-foreground)]"
+        <ArrowRight
+          className="mt-0.5 size-3.5 shrink-0 text-[var(--color-foreground)]"
           strokeWidth={2}
           aria-hidden="true"
         />
