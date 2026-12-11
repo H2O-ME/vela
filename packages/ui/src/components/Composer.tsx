@@ -34,6 +34,7 @@ import { ComposerYoloConfirmation } from "./ComposerYoloConfirmation.js";
 import { ComposerModelMenu } from "./ComposerModelMenu.js";
 import { ComposerThoughtLevelControl } from "./ComposerThoughtLevelControl.js";
 import { ComposerPermissionMenu } from "./ComposerPermissionMenu.js";
+import { ComposerContextUsage } from "./ComposerContextUsage.js";
 import { useComposerAssist } from "./ComposerAssist.js";
 import { useAppSlashCommands } from "./useAppSlashCommands.js";
 import { useComposerAttachments } from "./useComposerAttachments.js";
@@ -501,6 +502,7 @@ export function Composer({
             <ComposerPermissionMenu />
           </div>
           <div className="ml-auto flex shrink-0 items-center justify-end gap-1.5">
+            <ComposerContextUsage />
             <ComposerThoughtLevelControl />
             <ComposerModelMenu
               open={toolbar.modelMenuOpen}

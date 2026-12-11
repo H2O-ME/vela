@@ -109,7 +109,12 @@ export class SessionStateStore {
   recordUsage(
     sessionId: string,
     turnUsage: TurnTokenUsage,
-    context?: { usedTokens: number; maxTokens: number; threshold: number | null } | null,
+    context?: {
+      usedTokens: number;
+      maxTokens: number;
+      threshold: number | null;
+      breakdown?: import("@vela/shared").ContextUsageBreakdownItem[];
+    } | null,
   ): void {
     const current = this.usageFor(sessionId);
     this.usage.set(sessionId, {
@@ -118,6 +123,7 @@ export class SessionStateStore {
             usedTokens: context.usedTokens,
             maxTokens: context.maxTokens,
             autoCompactThresholdTokens: context.threshold,
+            ...(context.breakdown ? { breakdown: context.breakdown } : {}),
           }
         : current.contextWindow,
       cumulative: {

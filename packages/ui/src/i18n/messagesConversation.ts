@@ -57,6 +57,17 @@ export const conversationMessages = {
   "chat.attachments.limitExceeded": "一次最多添加 {max} 个附件",
   "chat.attachments.dismiss": "关闭提示",
   "chat.attachments.image": "图片附件",
+  // 上下文容量（文案照 ZCode zh-CN chat.contextUsage.*）。
+  "chat.contextUsage": "上下文已用 {used} / 总量 {total}",
+  "chat.contextUsage.title": "上下文容量",
+  "chat.contextUsage.cacheHitRate": "平均缓存命中率",
+  "chat.contextUsage.breakdown.messages": "消息",
+  "chat.contextUsage.breakdown.systemPrompt": "系统提示词",
+  "chat.contextUsage.breakdown.metaUserContext": "其他",
+  "chat.contextUsage.breakdown.skills": "技能",
+  "chat.contextUsage.breakdown.toolPrompt": "工具提示词",
+  "chat.contextUsage.breakdown.systemTools": "系统工具",
+  "chat.contextUsage.breakdown.mcpTools": "MCP 工具",
   // 用户消息附件预览（chat.attachments.preview.* 照 ZCode；文本预览文案本仓补充）。
   "chat.attachments.preview.open": "打开图片预览",
   "chat.attachments.preview.loading": "正在加载图片预览…",

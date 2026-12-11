@@ -120,10 +120,39 @@ export const sessionPermissionModeSchema = z.enum(["build", "guarded", "yolo"]);
 export type SessionPermissionMode = z.infer<typeof sessionPermissionModeSchema>;
 
 /**
+ * 上下文分项（照 ZCode `zcodeContextUsageBreakdownItemSchema`）。
+ *
+ * 按来源估算的字符数，只用于 UI 展示比例，不作为 token 账本。
+ * Host 在每轮组装时按系统提示词 / 工具表 / 历史消息分别量长后写入。
+ */
+export const contextUsageBreakdownSourceSchema = z.enum([
+  "messages",
+  "system_prompt",
+  "meta_user_context",
+  "skills",
+  "tool_prompt",
+  "system_tool_schemas",
+  "mcp_tool_schemas",
+]);
+
+export const contextUsageBreakdownItemSchema = z
+  .object({
+    source: contextUsageBreakdownSourceSchema,
+    chars: z.number().int().nonnegative(),
+  })
+  .strict();
+
+export type ContextUsageBreakdownItem = z.infer<
+  typeof contextUsageBreakdownItemSchema
+>;
+
+/**
  * 用量。
  *
- * `contextWindow` 在 Vela 尚未计算（Provider 不回报窗口占用），保持 nullable；
- * `cumulative` 按轮累计，Host 重启后归零——它是展示事实，不是计费账本。
+ * `contextWindow` 的 used/max 来自最近一轮 provider 回报与模型目录；
+ * `breakdown` 按来源估算字符数（展示比例）；`cacheHitRate` 由累计
+ * cacheRead/(cacheRead+cacheWrite) 派生。`cumulative` 按轮累计，
+ * Host 重启后归零——它是展示事实，不是计费账本。
  */
 export const sessionUsageStateSchema = z.object({
   contextWindow: z
@@ -131,6 +160,8 @@ export const sessionUsageStateSchema = z.object({
       usedTokens: z.number(),
       maxTokens: z.number(),
       autoCompactThresholdTokens: z.number().nullable(),
+      breakdown: z.array(contextUsageBreakdownItemSchema).optional(),
+      cacheHitRate: z.number().nullable().optional(),
     })
     .nullable(),
   cumulative: z.object({

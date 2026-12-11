@@ -24,6 +24,7 @@ import {
   SessionSkillsAnnouncer,
 } from "./session-skills-announcer.js";
 import {
+  classifyContextComposition,
   createSubagentInteractionBroker,
   PolicyPermissionBroker,
   runTurn,
@@ -297,6 +298,9 @@ export class SessionRuntime {
     };
     let outcome: ConversationRowOf<"turnHeader">["state"] = "completedSuccess";
     let lastError: SessionErrorInfo | null = null;
+    // 本轮组装输入的分项（组装点分类、轮尾 finally 投影；未组装即 null）。
+    let turnBreakdown: import("@vela/shared").ContextUsageBreakdownItem[] | null =
+      null;
 
     // header 落库后的失败必须走 finally 收尾：抛错后 turnHeader 永远 running、
     // activeTurns 未登记，界面无法停止。
@@ -388,26 +392,48 @@ export class SessionRuntime {
         toolPolicy,
       );
 
+      // 本轮实际组装输入（圆环分项在此分类，与 ZCode
+      // `buildContextUsageSnapshot` 在请求前分类同口径；结果在轮尾投影）。
+      const turnSystemPrompt = buildSystemPrompt(
+        project.rootPath,
+        turn?.systemPromptAppend,
+      );
+      const turnTools = toolTable
+        ? toolTable.tools
+        : buildToolRegistry(
+            this.deps.mcp,
+            skillPort,
+            this.deps.subagentPort,
+            toolPolicy,
+          );
+      // 来源与 effectiveHistory 同步：未压缩沿用水合来源；压缩后返回
+      // `[摘要, ...保留段]`，保留段来源取水合数组的对应尾部
+      // （retainedTurn.messageIndex 即保留段在水合数组中的起点）。
+      const effectiveSources = compacted
+        ? [
+            "compact_summary",
+            ...history.messageSources.slice(
+              history.retainedTurn?.messageIndex ?? 0,
+            ),
+          ]
+        : history.messageSources;
+      turnBreakdown = classifyContextComposition({
+        systemPrompt: turnSystemPrompt,
+        tools: turnTools.schemas(),
+        messages: effectiveHistory,
+        messageSources: effectiveSources,
+      });
+
       await runTurn({
         sessionId,
         turnId,
         rootPath: project.rootPath,
-        systemPrompt: buildSystemPrompt(
-          project.rootPath,
-          turn?.systemPromptAppend,
-        ),
+        systemPrompt: turnSystemPrompt,
         history: effectiveHistory,
         userInput: typeof userContent === "string" ? userContent : text,
         ...(typeof userContent === "string" ? {} : { userContent }),
         provider,
-        tools: toolTable
-          ? toolTable.tools
-          : buildToolRegistry(
-              this.deps.mcp,
-              skillPort,
-              this.deps.subagentPort,
-              toolPolicy,
-            ),
+        tools: turnTools,
         ...(toolTable ? { refreshTools: toolTable.refreshTools } : {}),
         permissions: this.permissionBrokerFor(session, turn),
         readFileState: this.readStateFor(sessionId),
@@ -503,6 +529,8 @@ export class SessionRuntime {
                 usageMaxTokens,
                 this.deps.resolveMaxOutputTokens?.(model),
               ),
+              // 圆环分项：组装点已分类（见 turnBreakdown），此处只投影。
+              ...(turnBreakdown ? { breakdown: turnBreakdown } : {}),
             }
           : null,
       );

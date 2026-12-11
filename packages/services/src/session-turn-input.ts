@@ -20,6 +20,13 @@ export class UnavailableAttachmentError extends Error {
 
 export interface HydratedChatHistory {
   messages: ChatMessage[];
+  /**
+   * 与 `messages` 同索引的来源标记（ZCode `originEntries`/`sourceEntries`
+   * 的对应物）：压缩摘要为 `compact_summary`，系统提醒行为行 `source`
+   * （`skills_listing` / `agent_listing`），其余为 undefined。
+   * 供上下文分项分类（agent-core `classifyContextComposition`）按来源归因。
+   */
+  messageSources: (string | undefined)[];
   /** 存在更早的原文轮次时，记录最近用户输入在模型消息和持久行中的起点。 */
   retainedTurn?: { messageIndex: number; rowId: number; turnId: string };
 }
@@ -48,14 +55,23 @@ export async function hydrateChatHistory(
   attachmentReader?: AttachmentContentReader,
 ): Promise<HydratedChatHistory> {
   const history: ChatMessage[] = [];
+  const messageSources: (string | undefined)[] = [];
   let retainedTurn: HydratedChatHistory["retainedTurn"];
   let hasUserTurn = false;
   let parts: AssistantPart[] = [];
   let toolResults: ChatMessage[] = [];
 
   const flush = (): void => {
-    if (parts.length > 0) history.push({ role: "assistant", content: parts });
-    if (toolResults.length > 0) history.push(...toolResults);
+    if (parts.length > 0) {
+      history.push({ role: "assistant", content: parts });
+      messageSources.push(undefined);
+    }
+    if (toolResults.length > 0) {
+      history.push(...toolResults);
+      for (let index = 0; index < toolResults.length; index += 1) {
+        messageSources.push(undefined);
+      }
+    }
     parts = [];
     toolResults = [];
   };
@@ -66,6 +82,7 @@ export async function hydrateChatHistory(
   let preservedFrom = 0;
   if (marker?.kind === "timelineMarker" && marker.marker.summary !== undefined) {
     history.push(buildCompactSummaryMessage(marker.marker.summary));
+    messageSources.push("compact_summary");
     // 旧 marker 挂在被保留的最后一轮。该轮无输入行时沿用旧摘要边界。
     preservedFrom = marker.marker.preservedFromRowId ?? rows.findLast(
       (row) => row.kind === "userInput" && row.turnId === marker.turnId && row.rowId < marker.rowId,
@@ -88,6 +105,7 @@ export async function hydrateChatHistory(
           attachmentReader,
         ),
       });
+      messageSources.push(undefined);
       continue;
     }
 
@@ -104,6 +122,7 @@ export async function hydrateChatHistory(
         role: "user",
         content: `<system-reminder>\n${row.text}\n</system-reminder>`,
       });
+      messageSources.push(row.source);
       continue;
     }
 
@@ -130,7 +149,7 @@ export async function hydrateChatHistory(
   }
 
   flush();
-  return { messages: history, retainedTurn };
+  return { messages: history, messageSources, retainedTurn };
 }
 
 function toToolResultMessage(
