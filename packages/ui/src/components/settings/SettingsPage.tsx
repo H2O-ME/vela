@@ -12,6 +12,11 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { cn } from "../../lib/cn.js";
+import {
+  isPrimaryModifier,
+  isShortcutEventNoise,
+  matchesShortcut,
+} from "../../lib/keyboardShortcuts.js";
 import { t, type MessageId } from "../../i18n/messages.js";
 import { VelaLogoBadge } from "../VelaLogo.js";
 import { WindowControls } from "../WindowControls.js";
@@ -117,15 +122,15 @@ export function SettingsPage({
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
+      if (isShortcutEventNoise(event)) return;
       if (
-        (event.ctrlKey || event.metaKey) &&
+        isPrimaryModifier(event) &&
         !event.shiftKey &&
-        !event.altKey
+        !event.altKey &&
+        matchesShortcut(event, "KeyK")
       ) {
-        if (event.key.toLowerCase() === "k") {
-          event.preventDefault();
-          setSearchOpen(true);
-        }
+        event.preventDefault();
+        setSearchOpen(true);
       }
     };
     window.addEventListener("keydown", onKeyDown);

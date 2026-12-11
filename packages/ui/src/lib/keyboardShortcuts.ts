@@ -23,6 +23,25 @@ export function isPrimaryModifier(event: KeyboardEvent): boolean {
 }
 
 /** 快捷键匹配：code 与物理键位绑定，不受输入法/布局影响。 */
-export function matchesShortcut(event: KeyboardEvent, code: "KeyB" | "KeyK" | "KeyN"): boolean {
+export function matchesShortcut(
+  event: KeyboardEvent,
+  code: "KeyB" | "KeyK" | "KeyN" | "KeyP",
+): boolean {
   return event.code === code;
+}
+
+/**
+ * 快捷键噪声过滤（照 ZCode `shortcuts/bindings.ts` 的 `isShortcutEventNoise`）：
+ * reject 长按 repeat、输入法合成期（isComposing / keyCode 229）、
+ * 以及已被其他处理器 preventDefault 的事件。所有应用级快捷键入口
+ * （命令中心、侧栏、设置搜索、工具栏）必须先过这道闸，
+ * 避免 IME 拼音上屏时误触发、长按连发重复执行。
+ */
+export function isShortcutEventNoise(event: KeyboardEvent): boolean {
+  if (event.repeat) return true;
+  if (event.isComposing) return true;
+  if (event.defaultPrevented) return true;
+  // keyCode 229 是 IME 合成中的占位值（部分浏览器 isComposing 不可靠时兜底）。
+  if (event.keyCode === 229) return true;
+  return false;
 }

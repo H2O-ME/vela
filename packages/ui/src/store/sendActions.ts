@@ -1,5 +1,9 @@
 import type { ServiceAccess } from "@vela/client";
-import { composerScopeKey, writeComposerDrafts } from "../lib/composerDrafts.js";
+import {
+  cancelPendingComposerDrafts,
+  composerScopeKey,
+  writeComposerDrafts,
+} from "../lib/composerDrafts.js";
 import { describeError } from "../lib/errors.js";
 import { submitQueueEdit } from "./queueActions.js";
 import { selectQueueEditing } from "./selectors.js";
@@ -67,6 +71,9 @@ export async function sendMessageAction(
     if (sourceScope && get().composerDrafts[sourceScope] === submittedDraft) {
       const drafts = { ...get().composerDrafts };
       delete drafts[sourceScope];
+      // 先取消防抖窗口里 pending 的旧草稿落盘，再同步写删除结果：
+      // 否则 350ms 后 flush 会把已发送文本复活回草稿。
+      cancelPendingComposerDrafts();
       writeComposerDrafts(drafts);
       set({ composerDrafts: drafts });
     }

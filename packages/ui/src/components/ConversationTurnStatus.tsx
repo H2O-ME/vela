@@ -1,8 +1,8 @@
-import { useEffect, useState } from "react";
 import { ChevronRight, LoaderCircle } from "lucide-react";
 import type { TurnHeaderRow } from "@vela/shared";
 import { cn } from "../lib/cn.js";
 import { formatWorkDuration } from "../lib/workDuration.js";
+import { useSecondClock } from "../lib/secondClock.js";
 import { t } from "../i18n/messages.js";
 
 /**
@@ -14,15 +14,9 @@ import { t } from "../i18n/messages.js";
  */
 
 export function WorkingIndicator({ startedAt }: { startedAt: number | null }) {
-  const [elapsedMs, setElapsedMs] = useState(0);
-
-  useEffect(() => {
-    if (startedAt === null) return;
-    const tick = () => setElapsedMs(Math.max(0, Date.now() - startedAt));
-    tick();
-    const timer = window.setInterval(tick, 1000);
-    return () => window.clearInterval(timer);
-  }, [startedAt]);
+  const secondNow = useSecondClock(startedAt !== null);
+  const elapsedMs =
+    startedAt === null ? 0 : Math.max(0, secondNow - startedAt);
 
   return (
     <div

@@ -5,8 +5,9 @@ import type { WorkbenchActions, WorkbenchState } from "./workbenchTypes.js";
 import { t } from "../i18n/messages.js";
 import {
   composerScopeKey,
+  installComposerDraftLifecycleFlush,
   readComposerDrafts,
-  writeComposerDrafts,
+  scheduleComposerDraftsPersist,
 } from "../lib/composerDrafts.js";
 import { describeError } from "../lib/errors.js";
 import { pickDefaultModel } from "../lib/providerSelection.js";
@@ -536,10 +537,11 @@ export const useWorkbench = create<WorkbenchState & WorkbenchActions>(
         const scope = composerScopeKey(state);
         if (!scope) return {};
         const drafts = { ...state.composerDrafts };
-        // 对齐 ZCode：空白草稿等同于删除，不持久化一串空格。
+        // 对齐 ZCode：空白草稿等同于删除，不持久化一串空格；
+        // 按键不直接写盘，走 350ms 防抖合并（关窗/失焦由生命周期 flush 兜底）。
         if (text.trim().length === 0) delete drafts[scope];
         else drafts[scope] = text;
-        writeComposerDrafts(drafts);
+        scheduleComposerDraftsPersist(drafts);
         return { composerDrafts: drafts };
       }),
     setDraftModel: (draftModel) => set({ draftModel }),
@@ -559,3 +561,6 @@ export const useWorkbench = create<WorkbenchState & WorkbenchActions>(
 );
 
 attachSessionDataLayer(useWorkbench);
+// 草稿落盘的最后保险：关窗/刷新（pagehide）与切走窗口（blur）前，
+// 把防抖窗口内尚未落盘的草稿立即写下（ZCode ConversationComposer 同款）。
+const uninstallComposerDraftFlush = installComposerDraftLifecycleFlush();

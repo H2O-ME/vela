@@ -10,6 +10,7 @@ import { t } from "../i18n/messages.js";
 import { useVelaStore } from "../store/StoreProvider.js";
 import { MenuPopover } from "./ui/menu-popover.js";
 import { formatWorkDuration } from "../lib/workDuration.js";
+import { useSecondClock } from "../lib/secondClock.js";
 import type { FaceState } from "./workflow/workflowFaceMotion.js";
 import {
   WorkflowAgentFace,
@@ -227,14 +228,9 @@ function ActivityRow({
     ? undefined
     : (item.status as "success" | "failed" | "cancelled");
   const startedAt = item.startedAt;
-  const [now, setNow] = useState(() => Date.now());
   // 只在运行中按 1s 滴答（ZCode `SubagentStatusSection` 的 timer 同条件）：
-  // 没有在跑的项就不产生定时器，静止界面不做无意义重渲染。
-  useEffect(() => {
-    if (!running) return;
-    const timer = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, [running]);
+  // 跟共享秒钟时钟，没有在跑的项就不订阅，静止界面不做无意义重渲染。
+  const now = useSecondClock(running);
 
   const resultMap = {
     success: "completed",

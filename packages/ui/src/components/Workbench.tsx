@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { cn } from "../lib/cn.js";
 import {
   isPrimaryModifier,
+  isShortcutEventNoise,
   matchesShortcut,
 } from "../lib/keyboardShortcuts.js";
 import { useSessionErrorBanner } from "../lib/useSessionErrorBanner.js";
@@ -149,23 +150,27 @@ export function Workbench() {
   useDismissOnApprovalNavigation(settings.open, settings.closeSettings);
   useDismissOnApprovalNavigation(commandCenter.open, () => commandCenter.setOpen(false));
 
-  // Ctrl/Cmd+B 与 ZCode 的 toggleSidebar 快捷键一致；Ctrl/Cmd+K 打开命令中心。
+  // Ctrl/Cmd+B 与 ZCode 的 toggleSidebar 快捷键一致；Ctrl/Cmd+K 与
+  // Ctrl/Cmd+Shift+P 是命令中心 toggle（照 ZCode `SHORTCUT_COMMANDS`
+  // 的 `openCommandCenter` 双绑定 + `handleOpenQuickPick` 的取反）。
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
       // 设置页覆盖整个工作区时，侧栏不可见也不应被快捷键改动；
       // 设置页自己把 Ctrl/Cmd+K 用于设置内搜索。
       if (settingsOpen) return;
-      if (event.shiftKey || event.altKey || !isPrimaryModifier(event)) return;
-      if (matchesShortcut(event, "KeyB")) {
+      if (isShortcutEventNoise(event)) return;
+      if (event.altKey || !isPrimaryModifier(event)) return;
+      if (!event.shiftKey && matchesShortcut(event, "KeyB")) {
         event.preventDefault();
         toggleSidebar();
         return;
       }
-      if (matchesShortcut(event, "KeyK")) {
-        // 命令中心已是打开态时再按一次不做处理（ZCode 同样只有 open 入口）。
-        if (commandCenter.open) return;
+      if (
+        (!event.shiftKey && matchesShortcut(event, "KeyK")) ||
+        (event.shiftKey && matchesShortcut(event, "KeyP"))
+      ) {
         event.preventDefault();
-        commandCenter.setOpen(true);
+        commandCenter.toggleCommandCenter();
       }
     };
     window.addEventListener("keydown", onKeyDown);

@@ -9,6 +9,7 @@ import { Archive, Brain, Check, ChevronRight, Copy } from "lucide-react";
 import type { ConversationRowOf } from "@vela/shared";
 import { cn } from "../lib/cn.js";
 import { formatMessageTimeLabel } from "../lib/messageTimeLabel.js";
+import { useSecondClock } from "../lib/secondClock.js";
 import { t } from "../i18n/messages.js";
 import { CollapsiblePanel } from "./ui/collapsible.js";
 import { MarkdownMessage } from "./MarkdownMessage.js";
@@ -164,31 +165,26 @@ export function ReasoningBlock({
   const streaming = state === "streaming";
   const contentRef = useRef<HTMLDivElement>(null);
   const startedAtRef = useRef<number | null>(null);
-  const [liveDurationSeconds, setLiveDurationSeconds] = useState<
-    number | undefined
-  >(undefined);
 
   // ZCode ReasoningTrigger：运行中且展开时按秒刷新耗时；收起时只显示
   // 扫光"正在思考"与末行摘要，不为隐藏内容保留每秒重渲染。
+  // 秒数从共享时钟派生：计时起点仍记在 startedAtRef（流式开始时写入），
+  // 时钟只负责每秒推进——收起时不订阅，展开后立即按当前时刻补齐秒数。
+  const secondNow = useSecondClock(streaming && open);
+  const liveDurationSeconds =
+    !streaming || startedAtRef.current === null
+      ? undefined
+      : Math.max(
+          1,
+          Math.ceil((secondNow - startedAtRef.current) / 1000),
+        );
   useEffect(() => {
     if (!streaming) {
       startedAtRef.current = null;
-      setLiveDurationSeconds(undefined);
       return;
     }
     if (startedAtRef.current === null) startedAtRef.current = Date.now();
-    if (!open) return;
-    const tick = () => {
-      const startedAt = startedAtRef.current;
-      if (startedAt === null) return;
-      setLiveDurationSeconds(
-        Math.max(1, Math.ceil((Date.now() - startedAt) / 1000)),
-      );
-    };
-    tick();
-    const timer = window.setInterval(tick, 1000);
-    return () => window.clearInterval(timer);
-  }, [streaming, open]);
+  }, [streaming]);
 
   // 展开的思考内容随流式增长自动贴底；只有用户本来就在底部（距底 ≤2px）才跟随。
   // ZCode `useBottomFollowingScroll` 的阈值就是 ≤2px；用 64px 会把"向上滚一点

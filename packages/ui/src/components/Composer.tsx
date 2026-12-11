@@ -24,6 +24,7 @@ import { shouldIgnoreEscapeForStopGeneration } from "../lib/escapeStop.js";
 import { shouldFocusTimelineAfterSend } from "../lib/promptScrollFocusPolicy.js";
 import { timelineScrollRequests } from "../lib/timelineScrollRequests.js";
 import { formatWorkDuration } from "../lib/workDuration.js";
+import { useSecondClock } from "../lib/secondClock.js";
 import { Button } from "./ui/button.js";
 import { cn } from "../lib/cn.js";
 import { CONVERSATION_CONTENT_WIDTH_CLASS_NAME } from "../lib/conversationLayout.js";
@@ -103,17 +104,13 @@ export function Composer({
         ?.rootPath ?? null,
   );
 
-  const [elapsedMs, setElapsedMs] = useState<number | null>(null);
-  useEffect(() => {
-    if (runningStartedAt === null) {
-      setElapsedMs(null);
-      return;
-    }
-    const tick = () => setElapsedMs(Math.max(0, Date.now() - runningStartedAt));
-    tick();
-    const timer = window.setInterval(tick, 1000);
-    return () => window.clearInterval(timer);
-  }, [runningStartedAt]);
+  // 运行中 elapsed 跟共享秒钟时钟（lib/secondClock）：窗口隐藏退让、
+  // 多行共用一个定时器，不再每行各建一个 1s interval。
+  const secondNow = useSecondClock(runningStartedAt !== null);
+  const elapsedMs =
+    runningStartedAt === null
+      ? null
+      : Math.max(0, secondNow - runningStartedAt);
 
   // Esc 停止本轮（ZCode `SessionPane` + `composer/escapeStop`）：弹窗/菜单
   // 打开时同一事件先被浮层消费，必须忽略，否则"关闭弹窗"会误停生成。

@@ -55,11 +55,15 @@ export function useCommandCenter({
   }, [rows]);
 
   const openCommandCenter = useCallback(() => setOpen(true), []);
+  // 照 ZCode `App.handleOpenQuickPick`：`CmdOrCtrl+K` / `CmdOrCtrl+Shift+P`
+  // 是 toggle，再按一次关闭（不是仅打开）。
+  const toggleCommandCenter = useCallback(() => setOpen((value) => !value), []);
 
   return {
     open,
     setOpen,
     openCommandCenter,
+    toggleCommandCenter,
     commands,
     latestChangedTurnId,
   };

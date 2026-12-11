@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
 import type { ConversationRowOf } from "@vela/shared";
 import { formatWorkDuration } from "../lib/workDuration.js";
+import { useSecondClock } from "../lib/secondClock.js";
 
 /**
  * 工具行的共用小块（从 ConversationRows 抽出，避免两条工具行渲染路径
@@ -26,14 +26,9 @@ export function isRunningStatus(status: ToolRow["status"]): boolean {
  * 结束后的时长由轮状态行统一呈现，不在每行重复）。
  */
 export function ToolElapsedTime({ startedAt }: { startedAt: number | undefined }) {
-  const [elapsedMs, setElapsedMs] = useState(0);
-  useEffect(() => {
-    if (startedAt === undefined) return;
-    const tick = () => setElapsedMs(Math.max(0, Date.now() - startedAt));
-    tick();
-    const timer = window.setInterval(tick, 1000);
-    return () => window.clearInterval(timer);
-  }, [startedAt]);
+  const secondNow = useSecondClock(startedAt !== undefined);
+  const elapsedMs =
+    startedAt === undefined ? 0 : Math.max(0, secondNow - startedAt);
 
   if (startedAt === undefined || elapsedMs < 1000) return null;
   return (
