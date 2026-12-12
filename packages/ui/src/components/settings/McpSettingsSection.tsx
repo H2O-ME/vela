@@ -63,7 +63,12 @@ function statusLabel(servers: McpSnapshot["servers"], name: string): string {
   }
 }
 
-export function McpSettingsSection() {
+export function McpSettingsSection({
+  highlightedSettingId,
+}: {
+  /** 搜索定位目标行 id（宿主 searchTarget 派生）：mcp-add 落到添加按钮，mcp-env/mcp-headers 落到对话框字段。 */
+  highlightedSettingId?: string | null;
+} = {}) {
   const services = useVelaServices();
   const [snapshot, setSnapshot] = useState<McpSnapshot | null>(null);
   const [loading, setLoading] = useState(true);
@@ -224,6 +229,8 @@ export function McpSettingsSection() {
           <Button
             variant="secondary"
             size="sm"
+            data-settings-row="mcp-add"
+            className={highlightedSettingId === "mcp-add" ? "task-search-result-highlight" : undefined}
             disabled={saving || !snapshot || !!snapshot.error}
             onClick={() => {
               setFormError(null);
@@ -348,6 +355,7 @@ export function McpSettingsSection() {
           draft={draft}
           saving={saving}
           errorMessage={formError}
+          highlightedSettingId={highlightedSettingId}
           onChange={setDraft}
           onCancel={() => setDraft(null)}
           onSave={() => void submitDraft()}
@@ -372,6 +380,7 @@ function McpServerDialog({
   draft,
   saving,
   errorMessage,
+  highlightedSettingId,
   onChange,
   onCancel,
   onSave,
@@ -379,6 +388,8 @@ function McpServerDialog({
   draft: ServerDraft;
   saving: boolean;
   errorMessage: string | null;
+  /** 搜索定位目标字段 id（env/headers 在对话框内，打开后继续滚到字段）。 */
+  highlightedSettingId?: string | null;
   onChange(next: ServerDraft): void;
   onCancel(): void;
   onSave(): void;
@@ -464,7 +475,11 @@ function McpServerDialog({
                     }
                   />
                 </Field>
-                <Field label={t("mcpSettings.env")}>
+                <Field
+                  label={t("mcpSettings.env")}
+                  settingId="mcp-env"
+                  searchHighlighted={highlightedSettingId === "mcp-env"}
+                >
                   <textarea
                     className={textareaClass}
                     value={draft.envText}
@@ -485,7 +500,11 @@ function McpServerDialog({
                     }
                   />
                 </Field>
-                <Field label={t("mcpSettings.headers")}>
+                <Field
+                  label={t("mcpSettings.headers")}
+                  settingId="mcp-headers"
+                  searchHighlighted={highlightedSettingId === "mcp-headers"}
+                >
                   <textarea
                     className={textareaClass}
                     value={draft.headersText}
@@ -551,9 +570,26 @@ function McpServerDialog({
   );
 }
 
-function Field({ label, children }: { label: string; children: ReactNode }) {
+function Field({
+  label,
+  settingId,
+  searchHighlighted = false,
+  children,
+}: {
+  label: string;
+  /** 搜索定位目标 id（env/headers 字段）。 */
+  settingId?: string;
+  searchHighlighted?: boolean;
+  children: ReactNode;
+}) {
   return (
-    <label className="flex flex-col gap-1">
+    <label
+      data-settings-row={settingId}
+      className={cn(
+        "flex flex-col gap-1 rounded-md",
+        searchHighlighted && "task-search-result-highlight",
+      )}
+    >
       <span className="text-ui-sm text-[var(--color-foreground-subtle)]">
         {label}
       </span>

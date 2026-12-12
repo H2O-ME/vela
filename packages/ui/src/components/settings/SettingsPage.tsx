@@ -359,7 +359,13 @@ export function SettingsPage({
                     }
                   />
                 ) : null}
-                {activeSection === "mcp" ? <McpSettingsSection /> : null}
+                {activeSection === "mcp" ? (
+                  <McpSettingsSection
+                    highlightedSettingId={
+                      searchTarget?.section === "mcp" ? searchTarget.settingId : null
+                    }
+                  />
+                ) : null}
                 {activeSection === "skills" ? <SkillsSettingsSection /> : null}
                 {activeSection === "subagents" ? (
                   <SubagentsSettingsSection />

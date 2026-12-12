@@ -122,7 +122,12 @@ export function ModelSettingsSection({
             )}
             {t("vela.settings.modelCatalog.refresh")}
           </Button>
-          <Button variant="primary" size="sm" onClick={startDraft}>
+          <Button
+            variant="primary"
+            size="sm"
+            data-settings-row="provider-add"
+            onClick={startDraft}
+          >
             <Plus className="size-3.5" strokeWidth={1.8} />
             {t("settings.modelProvider.add")}
           </Button>
