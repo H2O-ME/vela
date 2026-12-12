@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Project, Session } from "@vela/shared";
-import { Blocks, MessageCirclePlus, Plus, Settings } from "lucide-react";
+import { Blocks, Loader2, MessageCirclePlus, Settings } from "lucide-react";
 import { useVelaStore } from "../store/StoreProvider.js";
 import { useAddProject } from "../lib/useAddProject.js";
 import {
@@ -19,7 +19,7 @@ import {
 import { ScrollFadeViewport } from "./ui/scroll-fade-viewport.js";
 import { ProjectSidebarHeader } from "./sidebar/ProjectSidebarHeader.js";
 import { ContextMenu, type ContextMenuPoint } from "./ui/context-menu.js";
-import { ConfirmDialog, PromptDialog } from "./ui/prompt-dialog.js";
+import { SidebarRenameDeleteDialogs, type SidebarDeleteTarget, type SidebarRenameTarget } from "./sidebar/SidebarRenameDeleteDialogs.js";
 import {
   formatSidebarRelativeTime,
   sidebarTimelineHeadings,
@@ -40,13 +40,8 @@ type ContextTarget =
   | { kind: "task"; session: Session; point: ContextMenuPoint }
   | { kind: "project"; project: Project; point: ContextMenuPoint };
 
-type RenameTarget =
-  | { kind: "task"; id: string; value: string }
-  | { kind: "project"; id: string; value: string };
-
-type DeleteTarget =
-  | { kind: "task"; id: string; label: string }
-  | { kind: "project"; id: string; label: string };
+type RenameTarget = SidebarRenameTarget;
+type DeleteTarget = SidebarDeleteTarget;
 
 /**
  * 项目与会话导航栏。
@@ -553,49 +548,17 @@ export function ProjectSidebar({
         ) : null}
       </ContextMenu>
 
-      <PromptDialog
-        open={renameOpen}
-        titleId="sidebar-rename-title"
-        title={
-          renameTarget?.kind === "project"
-            ? t("vela.sidebar.renameProject")
-            : t("taskList.rename")
-        }
-        label={
-          renameTarget?.kind === "project"
-            ? t("project.name")
-            : t("taskList.renamePlaceholder")
-        }
-        initialValue={renameTarget?.value ?? ""}
+      {/* 重命名/删除确认框在 SidebarRenameDeleteDialogs（拆分守行数）。 */}
+      <SidebarRenameDeleteDialogs
+        renameOpen={renameOpen}
+        renameTarget={renameTarget}
         busy={busy}
-        onCancel={() => setRenameOpen(false)}
-        onConfirm={(value) => void submitRename(value)}
-      />
-
-      <ConfirmDialog
-        open={deleteOpen}
-        titleId="sidebar-delete-title"
-        title={
-          deleteTarget?.kind === "project"
-            ? t("vela.sidebar.removeProjectTitle", { name: deleteTarget.label })
-            : t("vela.sidebar.deleteTaskTitle", {
-                name: deleteTarget?.label ?? "",
-              })
-        }
-        description={
-          deleteTarget?.kind === "project"
-            ? t("vela.sidebar.removeProjectDescription")
-            : t("vela.sidebar.deleteTaskDescription")
-        }
-        confirmLabel={
-          deleteTarget?.kind === "project"
-            ? t("vela.sidebar.removeProject")
-            : t("vela.sidebar.deleteTask")
-        }
-        destructive
-        busy={busy}
-        onCancel={() => setDeleteOpen(false)}
-        onConfirm={() => void submitDelete()}
+        onRenameCancel={() => setRenameOpen(false)}
+        onRenameConfirm={(value) => void submitRename(value)}
+        deleteOpen={deleteOpen}
+        deleteTarget={deleteTarget}
+        onDeleteCancel={() => setDeleteOpen(false)}
+        onDeleteConfirm={() => void submitDelete()}
       />
     </Sidebar>
   );
