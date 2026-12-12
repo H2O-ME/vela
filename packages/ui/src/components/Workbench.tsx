@@ -1,10 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { cn } from "../lib/cn.js";
-import {
-  isPrimaryModifier,
-  isShortcutEventNoise,
-  matchesShortcut,
-} from "../lib/keyboardShortcuts.js";
+import { useWorkbenchShortcuts } from "../lib/useWorkbenchShortcuts.js";
 import { useSessionErrorBanner } from "../lib/useSessionErrorBanner.js";
 import { createPortal } from "react-dom";
 import { usePanelRef } from "react-resizable-panels";
@@ -153,38 +149,13 @@ export function Workbench() {
   useDismissOnApprovalNavigation(settings.open, settings.closeSettings);
   useDismissOnApprovalNavigation(commandCenter.open, () => commandCenter.setOpen(false));
 
-  // Ctrl/Cmd+B 与 ZCode 的 toggleSidebar 快捷键一致；Ctrl/Cmd+K 与
-  // Ctrl/Cmd+Shift+P 是命令中心 toggle（照 ZCode `SHORTCUT_COMMANDS`
-  // 的 `openCommandCenter` 双绑定 + `handleOpenQuickPick` 的取反）。
-  // Ctrl/Cmd+, 打开设置（照 ZCode 系统惯例 `App.tsx` openSettings 注释）。
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent): void => {
-      // 设置页覆盖整个工作区时，侧栏不可见也不应被快捷键改动；
-      // 设置页自己把 Ctrl/Cmd+K 用于设置内搜索。
-      if (isShortcutEventNoise(event)) return;
-      if (event.altKey || !isPrimaryModifier(event)) return;
-      if (!event.shiftKey && matchesShortcut(event, "Comma")) {
-        event.preventDefault();
-        if (!settingsOpen) openSettings();
-        return;
-      }
-      if (settingsOpen) return;
-      if (!event.shiftKey && matchesShortcut(event, "KeyB")) {
-        event.preventDefault();
-        toggleSidebar();
-        return;
-      }
-      if (
-        (!event.shiftKey && matchesShortcut(event, "KeyK")) ||
-        (event.shiftKey && matchesShortcut(event, "KeyP"))
-      ) {
-        event.preventDefault();
-        commandCenter.toggleCommandCenter();
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [commandCenter, openSettings, settingsOpen, toggleSidebar]);
+  // 全局快捷键在 useWorkbenchShortcuts（从本文件拆出守行数上限）。
+  useWorkbenchShortcuts({
+    settingsOpen,
+    onOpenSettings: openSettings,
+    onToggleSidebar: toggleSidebar,
+    onToggleCommandCenter: commandCenter.toggleCommandCenter,
+  });
 
   const activeSession =
     sessions.find((session) => session.id === activeSessionId) ?? null;
