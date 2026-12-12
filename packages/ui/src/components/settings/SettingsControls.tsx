@@ -43,6 +43,8 @@ export function SettingsRow({
   control,
   detail,
   controlLayout = "default",
+  settingId,
+  searchHighlighted = false,
 }: {
   label: string;
   description?: string;
@@ -50,9 +52,22 @@ export function SettingsRow({
   detail?: ReactNode;
   /** wide 给 260px 级下拉框留位置；默认列宽对齐 ZCode 的 192px。 */
   controlLayout?: "default" | "wide";
+  /**
+   * 设置项稳定 id（搜索定位用，照 ZCode `searchTarget` 行 id）：
+   * 搜索选中后宿主按此 id 滚动到行并闪一次高亮。
+   */
+  settingId?: string;
+  /** 本行正被搜索定位高亮（宿主从 searchTarget 派生）。 */
+  searchHighlighted?: boolean;
 }) {
   return (
-    <div className="border-t border-[var(--color-border)] px-4 py-3 first:border-t-0">
+    <div
+      data-settings-row={settingId}
+      className={cn(
+        "border-t border-[var(--color-border)] px-4 py-3 first:border-t-0",
+        searchHighlighted && "task-search-result-highlight",
+      )}
+    >
       <div
         className={cn(
           "grid grid-cols-1 items-center gap-4",
@@ -83,6 +98,8 @@ export function Field({
   htmlFor,
   hint,
   error,
+  settingId,
+  searchHighlighted = false,
   children,
 }: {
   label: string;
@@ -90,10 +107,16 @@ export function Field({
   hint?: string;
   /** 字段级校验错误（照 ZCode `SubagentsSection.validate()` 就地展示）。 */
   error?: string;
+  /** 搜索定位目标 id（与 SettingsRow 同一机制，模型表单字段用）。 */
+  settingId?: string;
+  searchHighlighted?: boolean;
   children: ReactNode;
 }) {
   return (
-    <div className="min-w-0">
+    <div
+      data-settings-row={settingId}
+      className={cn("min-w-0 rounded-md", searchHighlighted && "task-search-result-highlight")}
+    >
       <label
         htmlFor={htmlFor}
         className="mb-1 block text-ui-base text-[var(--color-foreground-subtle)]"

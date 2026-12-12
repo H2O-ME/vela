@@ -14,6 +14,7 @@ import { subagentsMessages } from "./messagesSubagents.js";
 import { commandCenterMessages } from "./messagesCommandCenter.js";
 import { errorMessages } from "./messagesErrors.js";
 import { approvalMessages } from "./messagesApproval.js";
+import { mermaidMessages } from "./messagesMermaid.js";
 
 const coreMessages = {
   // ---- common ----
@@ -295,6 +296,8 @@ const coreMessages = {
   "settings.search.title": "搜索设置",
   "settings.search.empty": "未找到相关设置",
   "settings.sidebar.group.basics": "基础设置",
+  "settings.sidebar.group.agentCapabilities": "Agent 能力",
+  "settings.sidebar.group.dataAndStats": "数据与统计",
   "settings.systemTitle": "常规",
   "settings.locale": "界面语言",
   "settings.appearanceTitle": "外观",
@@ -410,11 +413,7 @@ const coreMessages = {
   "settings.discard.title": "丢弃未保存的更改？",
   "settings.discard.description": "你对当前设置的更改将会丢失。",
   "settings.discard.confirm": "丢弃",
-  // Mermaid 图表（文案照 ZCode zh-CN 的 codeBlock.mermaid.*）。
-  "codeBlock.mermaid.loading": "正在渲染图表...",
-  "codeBlock.mermaid.ariaLabel": "Mermaid 图表",
-  "codeBlock.mermaid.openPreview": "放大查看",
-  "codeBlock.mermaid.previewDescription": "可缩放和平移的 Mermaid 图表预览。",
+  // Mermaid 文案在 messagesMermaid.ts（单文件行数上限，2026-12-13 拆出）。
   "codeBlock.mermaid.zoomIn": "放大",
   "codeBlock.mermaid.zoomOut": "缩小",
   "codeBlock.mermaid.zoomLevel": "缩放比例",
@@ -581,6 +580,7 @@ export const messages = {
   ...commandCenterMessages,
   ...approvalMessages,
   ...sidebarMessages,
+  ...mermaidMessages,
 } as const;
 
 export type MessageId = keyof typeof messages;

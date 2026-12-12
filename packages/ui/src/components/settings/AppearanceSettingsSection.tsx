@@ -38,7 +38,12 @@ const THEME_OPTIONS: Array<{
  * 分区标题 + 说明，下面一张卡片放「界面主题」与「界面字号」两行。
  * 偏好都是 renderer 本地状态（localStorage），选择后立即生效，不走 Host。
  */
-export function AppearanceSettingsSection() {
+export function AppearanceSettingsSection({
+  highlightedSettingId,
+}: {
+  /** 搜索定位目标行 id（宿主 searchTarget 派生；缺席不亮）。 */
+  highlightedSettingId?: string | null;
+} = {}) {
   const [preference, setPreference] = useState<ThemePreference>(() => readThemePreference());
   const [fontSizePx, setFontSizePx] = useState(() => readUiFontSizePx());
 
@@ -55,6 +60,8 @@ export function AppearanceSettingsSection() {
 
       <SettingsGroupCard>
         <SettingsRow
+          settingId="appearance-theme"
+          searchHighlighted={highlightedSettingId === "appearance-theme"}
           label={t("settings.themeMode")}
           description={t("settings.themeModeDescription")}
           controlLayout="wide"
@@ -84,6 +91,8 @@ export function AppearanceSettingsSection() {
           }
         />
         <SettingsRow
+          settingId="appearance-font-size"
+          searchHighlighted={highlightedSettingId === "appearance-font-size"}
           label={t("settings.uiFontSize")}
           description={t("settings.uiFontSizeDescription")}
           control={

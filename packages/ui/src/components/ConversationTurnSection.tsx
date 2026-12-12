@@ -17,9 +17,11 @@ import {
   BackgroundResultMessage,
   ConversationRowView,
   ToolCallRow,
+} from "./ConversationRows.js";
+import {
   ToolGroupRow,
   type ToolGroupRowItem,
-} from "./ConversationRows.js";
+} from "./ConversationToolGroup.js";
 import { CollapsiblePanel } from "./ui/collapsible.js";
 import { ConversationFileSummary } from "./ConversationFileSummary.js";
 import {

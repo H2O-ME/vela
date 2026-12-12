@@ -20,7 +20,12 @@ import {
  * 版本、平台、数据目录与密钥存储说明。ZCode 这一页还有办公模式、终端
  * Profile、HTTP 代理等设置，Vela 没有对应服务，不放空控件。
  */
-export function GeneralSettingsSection() {
+export function GeneralSettingsSection({
+  highlightedSettingId,
+}: {
+  /** 搜索定位目标行 id（宿主 searchTarget 派生；缺席不亮）。 */
+  highlightedSettingId?: string | null;
+} = {}) {
   const appInfo = useVelaStore((state) => state.appInfo);
   const [copied, setCopied] = useState(false);
 
@@ -47,7 +52,12 @@ export function GeneralSettingsSection() {
             </span>
           }
         />
-        {window.vela?.platform === "win32" && <ApprovalNotificationSetting />}
+        {window.vela?.platform === "win32" && (
+          <ApprovalNotificationSetting
+            settingId="general-approval-alerts"
+            searchHighlighted={highlightedSettingId === "general-approval-alerts"}
+          />
+        )}
       </SettingsGroupCard>
 
       <SettingsGroupCard>
@@ -73,6 +83,8 @@ export function GeneralSettingsSection() {
 
       <SettingsGroupCard>
         <SettingsRow
+          settingId="general-data-dir"
+          searchHighlighted={highlightedSettingId === "general-data-dir"}
           label={t("settings.about.dataDir")}
           description={t("vela.settings.about.dataDirDescription")}
           control={

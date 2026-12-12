@@ -2,7 +2,14 @@ import { useEffect, useState } from "react";
 import { t } from "../../i18n/messages.js";
 import { SettingsRow, Toggle } from "./SettingsControls.js";
 
-export function ApprovalNotificationSetting() {
+export function ApprovalNotificationSetting({
+  settingId,
+  searchHighlighted = false,
+}: {
+  /** 搜索定位目标行 id（宿主 searchTarget 派生）。 */
+  settingId?: string;
+  searchHighlighted?: boolean;
+} = {}) {
   const bridge = window.vela?.approvalNotifications;
   const [enabled, setEnabled] = useState<boolean | null>(null);
   const [saving, setSaving] = useState(false);
@@ -31,7 +38,7 @@ export function ApprovalNotificationSetting() {
     }
   }
   return (
-    <SettingsRow label={t("approval.notifications.title")}
+    <SettingsRow settingId={settingId} searchHighlighted={searchHighlighted} label={t("approval.notifications.title")}
       description={t("approval.notifications.description")}
       control={<Toggle label={t("approval.notifications.title")} checked={enabled === true}
         disabled={enabled === null || saving} onChange={(next) => void change(next)} />}

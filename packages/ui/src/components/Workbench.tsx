@@ -156,13 +156,19 @@ export function Workbench() {
   // Ctrl/Cmd+B 与 ZCode 的 toggleSidebar 快捷键一致；Ctrl/Cmd+K 与
   // Ctrl/Cmd+Shift+P 是命令中心 toggle（照 ZCode `SHORTCUT_COMMANDS`
   // 的 `openCommandCenter` 双绑定 + `handleOpenQuickPick` 的取反）。
+  // Ctrl/Cmd+, 打开设置（照 ZCode 系统惯例 `App.tsx` openSettings 注释）。
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
       // 设置页覆盖整个工作区时，侧栏不可见也不应被快捷键改动；
       // 设置页自己把 Ctrl/Cmd+K 用于设置内搜索。
-      if (settingsOpen) return;
       if (isShortcutEventNoise(event)) return;
       if (event.altKey || !isPrimaryModifier(event)) return;
+      if (!event.shiftKey && matchesShortcut(event, "Comma")) {
+        event.preventDefault();
+        if (!settingsOpen) openSettings();
+        return;
+      }
+      if (settingsOpen) return;
       if (!event.shiftKey && matchesShortcut(event, "KeyB")) {
         event.preventDefault();
         toggleSidebar();
@@ -178,7 +184,7 @@ export function Workbench() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [commandCenter, settingsOpen, toggleSidebar]);
+  }, [commandCenter, openSettings, settingsOpen, toggleSidebar]);
 
   const activeSession =
     sessions.find((session) => session.id === activeSessionId) ?? null;
@@ -272,8 +278,7 @@ export function Workbench() {
           <ErrorBanner message={errorMessage} onDismiss={clearError} />
         </div>, document.body,
       )}
-      {/* 侧栏宽度过渡照 ZCode：普通展开/收起 200ms ease-out；
-          拖动期间关闭过渡，宽度直接跟手。折叠时保持挂载，避免回来时重新拉数据。 */}
+      {/* 侧栏宽度过渡：展开/收起 200ms，拖动期关过渡，折叠保持挂载。 */}
       <div
         data-project-sidebar-panel=""
         className={cn(
@@ -282,9 +287,7 @@ export function Workbench() {
           sidebarResizing && "transition-none",
         )}
         style={{
-          // 收起后保留工作区外沿留白（Windows 6px / 其它 4px），而不是 0：
-          // 内容 frame 的圆角与右/下留白是同一层外壳，左侧贴到窗口边缘会破掉这层。
-          // ZCode 的 collapsedSidebarWidthPx 同样是 desktop panel inset。
+          // 收起保留外沿留白（同 frame 外壳；ZCode collapsedSidebarWidthPx 同语义）。
           width: sidebarCollapsed ? "var(--workspace-outer-gap)" : sidebarWidth,
           maxWidth: "50%",
         }}

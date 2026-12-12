@@ -178,6 +178,10 @@ export const conversationMessages = {
     "已修改 {count} 次（路径未知）",
   "chat.summaryGroup.separator": "，",
   "chat.summaryGroup.reasoning": "思考",
+  // 收起态文件变更摘要（照 ZCode chat.summaryGroup.change[.completed].label）：
+  // 组内全是改动类工具时，收起直接列文件名 chip，而不是只写「修改 N 文件」。
+  "chat.summaryGroup.change.label": "修改",
+  "chat.summaryGroup.change.completed.label": "已修改",
   "chat.status.interrupted": "已停止",
   "chat.status.failed": "失败",
   "chat.row.unreadable": "无法读取此行（kind: {kind}）",

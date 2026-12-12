@@ -18,6 +18,7 @@ import { checkEndpointUrl } from "@vela/shared";
 import { cn } from "../../lib/cn.js";
 import { t } from "../../i18n/messages.js";
 import { useVelaServices } from "../../store/StoreProvider.js";
+import { toast } from "../ui/toast.js";
 import { Button } from "../ui/button.js";
 import { ConfirmDialog } from "../ui/prompt-dialog.js";
 import { McpFailurePresentation } from "./McpFailurePresentation.js";
@@ -107,6 +108,8 @@ export function McpSettingsSection() {
     setSaveError(null);
     try {
       setSnapshot(await services.mcpService.save({ servers }));
+      // 保存反馈（照 ZCode SavedHint）：改完无提示用户会怀疑没存上。
+      toast(t("settings.savedHint"), { variant: "success" });
     } catch (error) {
       setSaveError(error instanceof Error ? error.message : String(error));
     } finally {

@@ -13,6 +13,8 @@ export const sidebarMessages = {
   "taskList.pin": "置顶任务",
   "taskList.unpin": "取消置顶",
   "taskList.pinnedSection": "已置顶",
+  // 设置保存反馈 toast（照 ZCode SavedHint 家族）。
+  "settings.savedHint": "已保存",
   "workspace.openPluginsSettings": "插件市场",
   "plugins.unavailable": "插件市场未接入",
   "plugins.empty": "暂无可用插件",

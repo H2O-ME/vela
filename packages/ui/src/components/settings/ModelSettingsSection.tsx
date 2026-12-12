@@ -21,9 +21,12 @@ import { ProviderGlyph } from "./SettingsControls.js";
  */
 export function ModelSettingsSection({
   onDirtyChange,
+  highlightedSettingId,
 }: {
   /** 表单脏态上报（设置页用它在分区切换/返回前弹「丢弃」确认）。 */
   onDirtyChange?: (dirty: boolean) => void;
+  /** 搜索定位目标字段 id（宿主 searchTarget 派生）。 */
+  highlightedSettingId?: string | null;
 } = {}) {
   const providers = useVelaStore((state) => state.providers);
   const loadProviders = useVelaStore((state) => state.loadProviders);
@@ -165,6 +168,7 @@ export function ModelSettingsSection({
                 key={`draft-${String(draftKey)}`}
                 provider={null}
                 catalog={catalog}
+                highlightedSettingId={highlightedSettingId}
                 onDirtyChange={onDirtyChange}
                 onSaved={(saved) => {
                   setDrafting(false);
@@ -181,6 +185,7 @@ export function ModelSettingsSection({
                 key={selected.id}
                 provider={selected}
                 catalog={catalog}
+                highlightedSettingId={highlightedSettingId}
                 onDirtyChange={onDirtyChange}
                 onSaved={(saved) => setSelectedId(saved.id)}
                 onDeleted={() => setSelectedId(null)}

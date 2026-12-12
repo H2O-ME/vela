@@ -25,7 +25,7 @@ export function isPrimaryModifier(event: KeyboardEvent): boolean {
 /** 快捷键匹配：code 与物理键位绑定，不受输入法/布局影响。 */
 export function matchesShortcut(
   event: KeyboardEvent,
-  code: "KeyB" | "KeyK" | "KeyN" | "KeyP",
+  code: "KeyB" | "KeyK" | "KeyN" | "KeyP" | "Comma",
 ): boolean {
   return event.code === code;
 }

@@ -36,21 +36,52 @@ import { McpSettingsSection } from "./McpSettingsSection.js";
 import { SkillsSettingsSection } from "./SkillsSettingsSection.js";
 import { SubagentsSettingsSection } from "./SubagentsSettingsSection.js";
 
-const SECTIONS: Array<{
-  id: SettingsSectionId;
+type SectionGroupId = "basics" | "agentCapabilities" | "dataAndStats";
+
+/**
+ * 分区与分组照 ZCode `settingsPageConfig.ts` 的 `BASE_SETTINGS_SECTION_GROUPS`：
+ * - 基础设置：常规 → 外观 → 模型服务；
+ * - Agent 能力：子智能体 → MCP → 技能（ZCode 中 subagents 排在 mcp/skill 之前）；
+ * - 数据与统计：归档管理。
+ * ZCode 还有浏览器/记忆/插件/钩子等分区，Vela 无对应服务面，不放空入口（见偏离清单）。
+ */
+const SECTION_GROUPS: Array<{
+  id: SectionGroupId;
   labelId: MessageId;
-  icon: LucideIcon;
+  sections: Array<{
+    id: SettingsSectionId;
+    labelId: MessageId;
+    icon: LucideIcon;
+  }>;
 }> = [
-  { id: "general", labelId: "settings.systemTitle", icon: SlidersHorizontal },
-  { id: "appearance", labelId: "settings.appearanceTitle", icon: Palette },
-  { id: "modelProvider", labelId: "settings.modelProviderTitle", icon: Boxes },
-  { id: "mcp", labelId: "settings.mcpTitle", icon: Plug },
-  // 位置照 ZCode `settingsPageConfig.ts:121-126`：MCP 之后、归档之前。
-  { id: "skills", labelId: "settings.skillsTitle", icon: WandSparkles },
-  // 子智能体紧邻技能（ZCode 同一分组：技能 → 子智能体 → 钩子）。
-  { id: "subagents", labelId: "settings.subagentsTitle", icon: Bot },
-  { id: "archives", labelId: "settings.archivesTitle", icon: Archive },
+  {
+    id: "basics",
+    labelId: "settings.sidebar.group.basics",
+    sections: [
+      { id: "general", labelId: "settings.systemTitle", icon: SlidersHorizontal },
+      { id: "appearance", labelId: "settings.appearanceTitle", icon: Palette },
+      { id: "modelProvider", labelId: "settings.modelProviderTitle", icon: Boxes },
+    ],
+  },
+  {
+    id: "agentCapabilities",
+    labelId: "settings.sidebar.group.agentCapabilities",
+    sections: [
+      { id: "subagents", labelId: "settings.subagentsTitle", icon: Bot },
+      { id: "mcp", labelId: "settings.mcpTitle", icon: Plug },
+      { id: "skills", labelId: "settings.skillsTitle", icon: WandSparkles },
+    ],
+  },
+  {
+    id: "dataAndStats",
+    labelId: "settings.sidebar.group.dataAndStats",
+    sections: [
+      { id: "archives", labelId: "settings.archivesTitle", icon: Archive },
+    ],
+  },
 ];
+
+const SECTIONS = SECTION_GROUPS.flatMap((group) => group.sections);
 
 /**
  * 整页设置。
@@ -80,7 +111,17 @@ export function SettingsPage({
     initialSection ?? readLastSettingsSection,
   );
   const [searchOpen, setSearchOpen] = useState(false);
+  /**
+   * 搜索定位目标（照 ZCode `searchTarget`）：搜索选中具体设置项后，切分区并把目标行
+   * 滚进视野、闪一次 1.2s 高亮。nonce 保证同行重复定位也重播；分区手动切换清除。
+   */
+  const [searchTarget, setSearchTarget] = useState<{
+    section: SettingsSectionId;
+    settingId: string;
+    nonce: number;
+  } | null>(null);
   const navRef = useRef<HTMLElement>(null);
+  const contentRef = useRef<HTMLElement>(null);
   // dirty 出口确认（ZCode OffPeakEditView handleBack 同交互）：表单脏时
   // 分区切换 / 返回工作区必须先过「丢弃」确认，条件渲染卸载会静默丢草稿。
   const [sectionDirty, setSectionDirty] = useState(false);
@@ -96,6 +137,7 @@ export function SettingsPage({
     }
     setActiveSection(section);
     setSectionDirty(false);
+    setSearchTarget(null);
     writeLastSettingsSection(section);
   }
 
@@ -136,6 +178,19 @@ export function SettingsPage({
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
+
+  // 搜索定位：目标分区内容挂载后把目标行滚进视野并让行闪一次（rAF 等挂载完成）。
+  useEffect(() => {
+    if (!searchTarget || searchTarget.section !== activeSection) return;
+    const frame = window.requestAnimationFrame(() => {
+      const root = contentRef.current;
+      const row = root?.querySelector<HTMLElement>(
+        `[data-settings-row="${CSS.escape(searchTarget.settingId)}"]`,
+      );
+      row?.scrollIntoView({ block: "center" });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [activeSection, searchTarget]);
 
   // 切换分区后把导航项滚进可见区域；导航项少时不会触发。
   useEffect(() => {
@@ -209,45 +264,49 @@ export function SettingsPage({
             className="min-h-0 flex-1 overflow-y-auto px-2 pb-3"
           >
             <div className="space-y-4">
-              <div
-                className="space-y-1"
-                role="group"
-                aria-labelledby="settings-group-basics"
-              >
+              {SECTION_GROUPS.map((group) => (
                 <div
-                  id="settings-group-basics"
-                  className="px-2.5 pb-1 text-ui-sm font-medium text-[var(--color-foreground-subtle)]"
+                  key={group.id}
+                  className="space-y-1"
+                  role="group"
+                  aria-labelledby={`settings-group-${group.id}`}
                 >
-                  {t("settings.sidebar.group.basics")}
+                  <div
+                    id={`settings-group-${group.id}`}
+                    className="px-2.5 pb-1 text-ui-sm font-medium text-[var(--color-foreground-subtle)]"
+                  >
+                    {t(group.labelId)}
+                  </div>
+                  {group.sections.map((section) => {
+                    const isActive = section.id === activeSection;
+                    const Icon = section.icon;
+                    const label = t(section.labelId);
+                    return (
+                      <button
+                        key={section.id}
+                        type="button"
+                        data-settings-section-nav={section.id}
+                        aria-current={isActive ? "page" : undefined}
+                        aria-label={label}
+                        onClick={() => changeSection(section.id)}
+                        className={cn(
+                          "flex h-8 w-full items-center gap-2 rounded-xl px-2.5 text-left transition-colors",
+                          isActive
+                            ? "bg-[var(--color-surface-hover)] text-[var(--color-foreground)]"
+                            : "text-[var(--color-foreground-subtle)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-foreground)]",
+                        )}
+                      >
+                        <span className="flex size-4 shrink-0 items-center justify-center">
+                          <Icon className="size-4" strokeWidth={1.8} />
+                        </span>
+                        <span className="min-w-0 flex-1 truncate text-ui-base">
+                          {label}
+                        </span>
+                      </button>
+                    );
+                  })}
                 </div>
-                {SECTIONS.map((section) => {
-                  const isActive = section.id === activeSection;
-                  const Icon = section.icon;
-                  const label = t(section.labelId);
-                  return (
-                    <button
-                      key={section.id}
-                      type="button"
-                      aria-current={isActive ? "page" : undefined}
-                      aria-label={label}
-                      onClick={() => changeSection(section.id)}
-                      className={cn(
-                        "flex h-8 w-full items-center gap-2 rounded-xl px-2.5 text-left transition-colors",
-                        isActive
-                          ? "bg-[var(--color-surface-hover)] text-[var(--color-foreground)]"
-                          : "text-[var(--color-foreground-subtle)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-foreground)]",
-                      )}
-                    >
-                      <span className="flex size-4 shrink-0 items-center justify-center">
-                        <Icon className="size-4" strokeWidth={1.8} />
-                      </span>
-                      <span className="min-w-0 flex-1 truncate text-ui-base">
-                        {label}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
+              ))}
             </div>
           </nav>
         </div>
@@ -264,7 +323,7 @@ export function SettingsPage({
             className="mr-[104px] h-12 flex-none app-drag"
             aria-hidden="true"
           />
-          <main className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]">
+          <main ref={contentRef} className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]">
             <div className="mx-auto flex w-full max-w-4xl flex-col gap-8 px-4 pb-10 pt-0 lg:px-8">
               <h2 className="text-ui-settings-title font-semibold tracking-tight text-[var(--color-foreground)] lg:text-ui-settings-title-lg">
                 {active ? t(active.labelId) : null}
@@ -277,13 +336,28 @@ export function SettingsPage({
                 className="flex flex-col gap-8 animate-in fade-in-0 duration-150 motion-reduce:animate-none"
               >
                 {activeSection === "general" ? (
-                  <GeneralSettingsSection />
+                  <GeneralSettingsSection
+                    highlightedSettingId={
+                      searchTarget?.section === "general" ? searchTarget.settingId : null
+                    }
+                  />
                 ) : null}
                 {activeSection === "appearance" ? (
-                  <AppearanceSettingsSection />
+                  <AppearanceSettingsSection
+                    highlightedSettingId={
+                      searchTarget?.section === "appearance" ? searchTarget.settingId : null
+                    }
+                  />
                 ) : null}
                 {activeSection === "modelProvider" ? (
-                  <ModelSettingsSection onDirtyChange={setSectionDirty} />
+                  <ModelSettingsSection
+                    onDirtyChange={setSectionDirty}
+                    highlightedSettingId={
+                      searchTarget?.section === "modelProvider"
+                        ? searchTarget.settingId
+                        : null
+                    }
+                  />
                 ) : null}
                 {activeSection === "mcp" ? <McpSettingsSection /> : null}
                 {activeSection === "skills" ? <SkillsSettingsSection /> : null}
@@ -302,7 +376,15 @@ export function SettingsPage({
       <SettingsSearch
         open={searchOpen}
         onClose={() => setSearchOpen(false)}
-        onSelect={(section) => changeSection(section)}
+        onSelect={(section, settingId) => {
+          changeSection(section);
+          // 搜索定位（照 ZCode searchTarget）：切分区后把目标行滚进视野，
+          // 行闪由 searchTarget 派生（见下方 useEffect 同步高亮）。下一帧执行，
+          // 等分区内容挂载完。
+          if (settingId) {
+            setSearchTarget({ section, settingId, nonce: Date.now() });
+          }
+        }}
       />
 
       <ConfirmDialog

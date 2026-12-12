@@ -39,6 +39,7 @@ export function ProviderDetailForm({
   onDeleted,
   onCancelDraft,
   onDirtyChange,
+  highlightedSettingId,
 }: {
   provider: ProviderView | null;
   /** 模型能力目录；未加载/不可用时模型表单退回手填（ZCode 智能配置不可用同行为）。 */
@@ -48,6 +49,8 @@ export function ProviderDetailForm({
   onCancelDraft(): void;
   /** 脏态上报：分区切换 / 返回工作区时由设置页弹「丢弃」确认（ZCode 同交互）。 */
   onDirtyChange?(dirty: boolean): void;
+  /** 搜索定位目标字段 id（宿主 searchTarget 派生）。 */
+  highlightedSettingId?: string | null;
 }) {
   const saveProvider = useVelaStore((state) => state.saveProvider);
   const removeProvider = useVelaStore((state) => state.removeProvider);
@@ -230,6 +233,8 @@ export function ProviderDetailForm({
       </Field>
 
       <Field
+        settingId="provider-base-url"
+        searchHighlighted={highlightedSettingId === "provider-base-url"}
         label={t("settings.modelProvider.baseUrl")}
         htmlFor="provider-base-url"
         hint={t("vela.settings.providerBaseUrlHint")}
@@ -249,6 +254,8 @@ export function ProviderDetailForm({
       </Field>
 
       <Field
+        settingId="provider-api-format"
+        searchHighlighted={highlightedSettingId === "provider-api-format"}
         label={t("settings.modelProvider.apiFormat")}
         htmlFor="provider-api-format"
         hint={builtin ? t("vela.settings.builtinApiFormatHint") : undefined}
@@ -274,7 +281,12 @@ export function ProviderDetailForm({
         </div>
       </Field>
 
-      <Field label={t("settings.modelProvider.apiKey")} htmlFor="provider-api-key">
+      <Field
+        settingId="provider-api-key"
+        searchHighlighted={highlightedSettingId === "provider-api-key"}
+        label={t("settings.modelProvider.apiKey")}
+        htmlFor="provider-api-key"
+      >
         <div className="relative">
           <input
             id="provider-api-key"
@@ -322,13 +334,18 @@ export function ProviderDetailForm({
         </p>
       </Field>
 
-      <ProviderModelList
-        models={models}
-        catalog={catalog}
-        provider={{ id: provider?.id ?? "", kind, name: name.trim() }}
-        onChange={setModels}
-        disabled={saving || deleting}
-      />
+      <div
+        data-settings-row="provider-models"
+        className={highlightedSettingId === "provider-models" ? "task-search-result-highlight rounded-md" : undefined}
+      >
+        <ProviderModelList
+          models={models}
+          catalog={catalog}
+          provider={{ id: provider?.id ?? "", kind, name: name.trim() }}
+          onChange={setModels}
+          disabled={saving || deleting}
+        />
+      </div>
 
       {confirmingDelete && provider ? (
         <div className="rounded-xl border border-[var(--color-danger)]/30 bg-[var(--color-danger-surface)] p-3">

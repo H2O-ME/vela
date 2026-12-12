@@ -34,7 +34,11 @@ export function SettingsSearch({
 }: {
   open: boolean;
   onClose(): void;
-  onSelect(section: SettingsSectionId): void;
+  /**
+   * 选中结果：切分区并定位到具体设置项（照 ZCode `navigateToSettingsSection`
+   * + `searchTarget`）。分区入口本身 settingId 缺席，只切分区不定位。
+   */
+  onSelect(section: SettingsSectionId, settingId?: string): void;
 }) {
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
@@ -219,22 +223,35 @@ export function SettingsSearch({
   }, [results.length]);
 
   // 与 ZCode Dialog 一致：Escape 是浮层级快捷键，不依赖输入框保持焦点。
+  // 有查询时先清空、再按才关（ZCode Command 的 Escape 分层语义）；
+  // 输入框内的 Escape 同样先清查询（下方 input onKeyDown 复用同一分层）。
+  const handleEscape = (): void => {
+    if (query.length > 0) {
+      setQuery("");
+      setActiveIndex(0);
+      return;
+    }
+    onClose();
+  };
+
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
       event.preventDefault();
-      onClose();
+      handleEscape();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [onClose, open]);
+    // handleEscape 每次渲染都是新引用，依赖 query 即可（onClose 由父层稳定）。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [onClose, open, query]);
 
   if (!mounted) return null;
 
   const select = (entry: SearchEntry | undefined): void => {
     if (!entry) return;
-    onSelect(entry.section);
+    onSelect(entry.section, entry.isSection ? undefined : entry.id);
     onClose();
   };
 
@@ -270,7 +287,7 @@ export function SettingsSearch({
             onKeyDown={(event) => {
               if (event.key === "Escape") {
                 event.preventDefault();
-                onClose();
+                handleEscape();
               } else if (event.key === "ArrowDown") {
                 event.preventDefault();
                 setActiveIndex((index) =>
