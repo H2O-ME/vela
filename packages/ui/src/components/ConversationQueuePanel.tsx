@@ -26,7 +26,7 @@ export function ConversationQueuePanel() {
   if (queue.items.length === 0) return null;
 
   return (
-    <div className="relative z-0 -mb-7 w-full overflow-hidden rounded-t-2xl border-[0.5px] border-[var(--color-border)] bg-[var(--color-panel)] p-1 pb-7 backdrop-blur-md">
+    <div className="relative z-0 -mb-7 w-full overflow-hidden rounded-t-2xl border-[0.5px] border-[var(--color-border)] bg-[var(--color-panel)] p-1 pb-7 backdrop-blur-md animate-in fade-in-0 slide-in-from-bottom-1 duration-150 motion-reduce:animate-none">
       {!queue.autoDrain ? (
         <div className="mb-1 flex min-h-10 items-center gap-3 rounded-xl border border-[var(--color-border)]/70 bg-[var(--color-background)] px-3 py-2 text-ui-base text-[var(--color-foreground)]">
           <span className="min-w-0 flex-1">

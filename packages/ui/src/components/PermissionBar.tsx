@@ -158,7 +158,7 @@ export function PermissionBar() {
           tabIndex={-1}
           onKeyDown={handleKeyDown}
           aria-busy={submitting || undefined}
-          className="w-full overflow-hidden rounded-2xl border-[0.5px] border-[var(--color-border)] bg-[var(--color-panel)] shadow-xs"
+          className="w-full overflow-hidden rounded-2xl border-[0.5px] border-[var(--color-border)] bg-[var(--color-panel)] shadow-xs animate-in fade-in-0 slide-in-from-bottom-2 duration-200 motion-reduce:animate-none"
         >
           <div className="flex flex-col gap-3 p-3">
             <div className="space-y-4">
