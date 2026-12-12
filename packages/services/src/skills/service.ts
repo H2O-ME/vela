@@ -22,6 +22,13 @@ import { walkSkillMarkdownPaths } from "./discovery.js";
 import { resolveSkillPath, resolveSkillRoots, type SkillRootDescriptor } from "./roots.js";
 import { createSkillPort } from "./port.js";
 import { updateJsonObjectFile } from "./state-file.js";
+import {
+  buildActivatedSkillsPromptBlock,
+  buildSkillId,
+  isObjectRecord,
+  normalizeSkillConfigPath,
+  normalizeSkillNameKey,
+} from "./skillIds.js";
 
 /**
  * 技能服务实现。
@@ -59,58 +66,6 @@ import { updateJsonObjectFile } from "./state-file.js";
 
 const SKILL_META_FILE_NAME = "_meta.json";
 const log = createServiceLogger("skills");
-
-/** 技能 id 的稳定哈希部分（ZCode `hashStableIdPart`，sha256 前 12 位）。 */
-function hashStableIdPart(value: string): string {
-  return createHash("sha256").update(value).digest("hex").slice(0, 12);
-}
-
-function buildSkillId(params: {
-  scope: SkillScope;
-  name: string;
-  path: string;
-}): string {
-  return `${params.scope}:${params.name}:${hashStableIdPart(params.path)}`;
-}
-
-/** 配置里按路径存启停，比较前统一成正斜杠（ZCode `normalizeSkillConfigPath`）。 */
-function normalizeSkillConfigPath(path: string): string {
-  return path.replaceAll("\\", "/");
-}
-
-function normalizeSkillNameKey(name: string): string {
-  return name.trim().toLowerCase();
-}
-
-function isObjectRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function escapeXmlAttribute(value: string): string {
-  return value
-    .replaceAll("&", "&amp;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;");
-}
-
-/**
- * 激活技能的注入块（ZCode `buildActivatedSkillsPromptBlock`，逐字）。
- * XML 转义只作用于 name / path 属性；body 原样。
- */
-function buildActivatedSkillsPromptBlock(skills: SkillSummary[]): string {
-  return [
-    "<available_skills>",
-    ...skills.map((skill) =>
-      [
-        `<activated_skill name="${escapeXmlAttribute(skill.name)}" path="${escapeXmlAttribute(skill.path)}">`,
-        skill.body,
-        "</activated_skill>",
-      ].join("\n"),
-    ),
-    "</available_skills>",
-  ].join("\n");
-}
 
 /**
  * `_meta.json` 是第三方安装器写的附加信息。
