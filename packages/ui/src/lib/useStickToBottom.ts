@@ -16,9 +16,11 @@ import {
   type TimelineUserScrollIntent,
 } from "./timelineScrollAnchor.js";
 import {
+  canReleasePendingScrollRestore,
   readChatSessionScrollMemoryState,
   resolveChatSessionScrollRestoreTop,
   saveChatSessionScrollMemoryState,
+  type ChatSessionScrollMemoryState,
 } from "./chatSessionScrollMemory.js";
 
 /**
@@ -58,6 +60,11 @@ export function useStickToBottom(
   const touchClientYRef = useRef<number | null>(null);
   /** 内容列宽度变化中：宽度过渡会重排，此时贴底会把阅读位置抖回底部。 */
   const contentWidthChangingRef = useRef(false);
+  /**
+   * 待落地的恢复意图（照 ZCode `pendingRestore`）：快照未到/内容不足时挂起，
+   * 内容 commit 时用原始目标位置重试；用户真实滚动即放弃意图（不跟用户抢）。
+   */
+  const pendingRestoreRef = useRef<ChatSessionScrollMemoryState | null>(null);
 
   const commitFollowing = useCallback((next: boolean) => {
     if (stickRef.current === next) return;
@@ -148,6 +155,10 @@ export function useStickToBottom(
     const onScroll = () => {
       const intent = intentRef.current;
       intentRef.current = "none";
+      // 用户真实滚动即放弃待恢复意图（不跟用户抢位置；照 ZCode 恢复后让权）。
+      if (intent !== "none" && pendingRestoreRef.current) {
+        pendingRestoreRef.current = null;
+      }
       lastObservedScrollTopRef.current = element.scrollTop;
       if (intent !== "none") {
         // 真实用户滚动后按**落点**重判（ZCode `resolveFollowingAfterScroll`）：
@@ -173,24 +184,38 @@ export function useStickToBottom(
 
   // 切会话：没有记忆时按贴底处理，绝不能沿用上一个会话的 stickRef
   // （否则在 A 里向上翻过，切到 B 会停在 B 的顶部）。
+  // 非贴底记忆若当前内容高度还够不着目标位置（快照未到/首批 rows 不足），
+  // 先不写被 clamp 的临时位置，把原始意图挂 pending，内容 commit 时再落地
+  // （照 ZCode detached 恢复；修复4：临时 clamp 当最终锚点会丢真实阅读位置）。
   useLayoutEffect(() => {
     const element = ref.current;
     if (!element) return;
     keyRef.current = memoryKey;
     intentRef.current = "none";
+    pendingRestoreRef.current = null;
     const saved = memoryKey
       ? readChatSessionScrollMemoryState(memoryKey)
       : null;
     const stick = saved ? (saved.wasPinnedToBottom ?? true) : initialFollowing();
     stickRef.current = stick;
     setFollowing(stickRef.current);
-    element.scrollTop =
-      saved && !stick
-        ? resolveChatSessionScrollRestoreTop(saved, {
-            clientHeight: element.clientHeight,
-            scrollHeight: element.scrollHeight,
-          })
-        : element.scrollHeight;
+    if (saved && !stick) {
+      const metrics = {
+        clientHeight: element.clientHeight,
+        scrollHeight: element.scrollHeight,
+      };
+      if (
+        canReleasePendingScrollRestore(saved, metrics) ||
+        element.scrollHeight <= element.clientHeight
+      ) {
+        element.scrollTop = resolveChatSessionScrollRestoreTop(saved, metrics);
+      } else {
+        pendingRestoreRef.current = saved;
+        element.scrollTop = 0;
+      }
+    } else {
+      element.scrollTop = element.scrollHeight;
+    }
     lastObservedScrollTopRef.current = element.scrollTop;
   }, [memoryKey]);
 
@@ -204,6 +229,21 @@ export function useStickToBottom(
   useLayoutEffect(() => {
     const element = ref.current;
     if (!element) return;
+    // 恢复意图落地：内容 commit 后目标可达（或内容已高于保存时高度）才释放；
+    // 先落 pending 位置再返回，不走下面的贴底逻辑（stick=false 本就不会贴底）。
+    const pending = pendingRestoreRef.current;
+    if (pending) {
+      const metrics = {
+        clientHeight: element.clientHeight,
+        scrollHeight: element.scrollHeight,
+      };
+      if (canReleasePendingScrollRestore(pending, metrics)) {
+        pendingRestoreRef.current = null;
+        element.scrollTop = resolveChatSessionScrollRestoreTop(pending, metrics);
+        lastObservedScrollTopRef.current = element.scrollTop;
+      }
+      return;
+    }
     const reconciled = reconcileFollowingForContentAnchor({
       following: stickRef.current,
       metrics: {

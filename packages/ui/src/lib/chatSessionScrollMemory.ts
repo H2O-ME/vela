@@ -156,6 +156,23 @@ export function resolveChatSessionScrollRestoreTop(
   return Math.min(Math.max(state.scrollTop, 0), maxScrollTop);
 }
 
+/** 恢复容忍（照 ZCode `SCROLL_MEMORY_RESTORE_TOLERANCE_PX`）。 */
+export const SCROLL_MEMORY_RESTORE_TOLERANCE_PX = 1;
+
+/**
+ * 恢复是否已「够得着」目标（照 ZCode `canReleasePendingScrollMemoryRestore` 子集）：
+ * 当前最大可滚距离已覆盖目标位置，或内容高度已达保存时高度。
+ * 未够着时恢复意图保持 pending，不拿临时 clamp 覆盖原始位置（修复4）。
+ */
+export function canReleasePendingScrollRestore(
+  saved: Pick<ChatSessionScrollMemoryState, "scrollTop" | "scrollHeight">,
+  metrics: Pick<HTMLElement, "clientHeight" | "scrollHeight">,
+): boolean {
+  const maxScrollTop = Math.max(metrics.scrollHeight - metrics.clientHeight, 0);
+  if (saved.scrollTop <= maxScrollTop + SCROLL_MEMORY_RESTORE_TOLERANCE_PX) return true;
+  return metrics.scrollHeight >= saved.scrollHeight;
+}
+
 export function clearChatSessionScrollMemoryForTest(): void {
   chatSessionScrollMemory.clear();
 }

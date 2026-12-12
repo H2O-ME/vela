@@ -66,9 +66,18 @@ export async function selectSessionAction(
     const previous = get().activeSessionId;
     if (previous && previous !== sessionId) releaseSession(previous);
     // 会话、准确的卡片和投影同时公布；只有这一刻才能收起设置/输入对话框。
+    // 同时记住目标桶的 activeTaskId（ZCode workspace 分桶）：切项目回来一步到位。
     set({
       ...(target ? { activeProjectId: target.projectId } : {}),
       activeSessionId: sessionId, selectedApproval: approval ?? null,
+      ...(target
+        ? {
+            activeSessionByProject: {
+              ...get().activeSessionByProject,
+              [target.projectId]: sessionId,
+            },
+          }
+        : {}),
       ...(entry.hasSnapshot ? entry.projection : emptySessionProjection()),
       sessionLoading: entry.status === "connecting" && !entry.hasSnapshot,
       sessionLoadError: entry.error ? describeError(entry.error) : null,

@@ -77,6 +77,7 @@ export function Composer({
   const sessionId = useVelaStore((state) => state.activeSessionId);
   const activeProjectId = useVelaStore((state) => state.activeProjectId);
   const sessionLoading = useVelaStore((state) => state.sessionLoading);
+  const draftFocusVersion = useVelaStore((state) => state.draftFocusVersion);
   const awaitingApproval = useVelaStore(
     (state) => state.pendingInteractions.length > 0,
   );
@@ -180,26 +181,71 @@ export function Composer({
     resize();
   }, [text, resize]);
 
+  // 切会话/项目/新建后的聚焦意图（照 ZCode `composerAutoFocus` 三段决策）：
+  // - disabled（切到连接中会话）→ defer：存 pending，disabled→false 时兑现一次；
+  // - 否则 → focus-next-frame：rAF 下一帧再聚焦，避开浮层/弹出刚关闭的一帧；
+  // - dialog/menu/popover 打开中 → 跳过且不暂存（ZCode flush 同纪律）。
+  const pendingFocusRef = useRef(false);
+  const focusFrameRef = useRef<number | null>(null);
+  const requestComposerFocus = useCallback((): void => {
+    pendingFocusRef.current = true;
+    if (focusFrameRef.current !== null) return;
+    focusFrameRef.current = window.requestAnimationFrame(() => {
+      focusFrameRef.current = null;
+      if (!pendingFocusRef.current) return;
+      pendingFocusRef.current = false;
+      const active = document.activeElement;
+      if (
+        active instanceof HTMLElement &&
+        active.closest('[role="dialog"], [role="menu"], [data-slot="popover-content"]')
+      ) {
+        return;
+      }
+      textareaRef.current?.focus();
+    });
+  }, []);
+
   useEffect(() => {
-    // 切会话/恢复连接时的自动聚焦不能抢走浮层内的焦点：
-    // 用户可能正在确认框、菜单或弹层里操作，抢焦点会触发外部点击关闭浮层。
-    // ZCode `ConversationComposer` 的 focus intent 同样跳过 dialog/popover。
-    const active = document.activeElement;
-    if (
-      active instanceof HTMLElement &&
-      active.closest(
-        '[role="dialog"], [role="menu"], [data-slot="popover-content"]',
-      )
-    ) {
+    if (!disabled) return;
+    // disabled 时把意图存住，等可编辑再兑现（ZCode `flushPendingFocus`）。
+    pendingFocusRef.current = true;
+  }, [disabled]);
+
+  useEffect(() => {
+    if (disabled) {
+      pendingFocusRef.current = true;
       return;
     }
-    textareaRef.current?.focus();
-    // 切会话/项目时触发面板须收起；已暂存附件按 scopeKey 分桶（审计 A4），
-    // 换桶即隔离，不再需要手写 clearAll 防串话（漏调一次的风险随之消失）。
+    if (pendingFocusRef.current) requestComposerFocus();
+  }, [disabled, requestComposerFocus]);
+
+  useEffect(() => {
+    // 切会话/项目/新建时：存聚焦意图 + 收起触发面板（附件按 scopeKey 分桶自动隔离）。
+    pendingFocusRef.current = true;
+    requestComposerFocus();
     assist.close();
     // assist.close 每次渲染都是新引用，这里只跟随上下文变化执行。
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeProjectId, sessionId]);
+  }, [activeProjectId, sessionId, requestComposerFocus]);
+
+  // 草稿态重复新建（project/session 未变）靠 draftFocusVersion 补聚焦（ZCode 同语义）。
+  const seenDraftFocusRef = useRef(draftFocusVersion);
+  useEffect(() => {
+    if (draftFocusVersion === seenDraftFocusRef.current) return;
+    seenDraftFocusRef.current = draftFocusVersion;
+    pendingFocusRef.current = true;
+    requestComposerFocus();
+  }, [draftFocusVersion, requestComposerFocus]);
+
+  useEffect(
+    () => () => {
+      if (focusFrameRef.current !== null) {
+        window.cancelAnimationFrame(focusFrameRef.current);
+        focusFrameRef.current = null;
+      }
+    },
+    [],
+  );
 
   async function submit(options?: { startNow?: boolean }) {
     const value = text.trim();

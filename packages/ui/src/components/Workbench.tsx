@@ -7,7 +7,6 @@ import {
 } from "../lib/keyboardShortcuts.js";
 import { useSessionErrorBanner } from "../lib/useSessionErrorBanner.js";
 import { createPortal } from "react-dom";
-import { LoaderCircle } from "lucide-react";
 import { usePanelRef } from "react-resizable-panels";
 import { useDismissOnApprovalNavigation, useVelaStore } from "../store/StoreProvider.js";
 import { ProjectSidebar } from "./ProjectSidebar.js";
@@ -194,10 +193,11 @@ export function Workbench() {
   // 布局切换摆位。旧实现在草稿 hero 与会话 dock 各放一份 <Composer>，首发
   // 卸载重建导致输入框位置跳变、内部状态丢失，表现为卡顿。
   const draftEmptyState = activeProject ? <DraftGreeting /> : <NoProjectSelected />;
-  // ZCode `centeredEmptyLayout = centerEmptyStateWithDock && renderUnitCount === 0`：
-  // 只在真正没有可见行时居中。resync 时 sessionLoading 为真但旧行仍在（rows 非空），
-  // 不能把已有消息突然变窄居中，否则是一次明显的视觉回退。
-  const centeredEmptyLayout = rows.length === 0;
+  // ZCode `centeredEmptyLayout = isDraft && renderUnitCount === 0`：居中只属于草稿页。
+  // 已有会话快照未到时画空时间线（非旧内容、非骨架转圈、非居中 composer）——
+  // 旧实现只看 rows.length，切会话清投影后会闪一帧草稿居中布局再跳回底部，
+  // 用户感知是「切过去先回欢迎页、再蹦回来」（修复3）。
+  const centeredEmptyLayout = activeSessionId === null && rows.length === 0;
 
   useEffect(() => {
     const panel = terminalPanelRef.current;
@@ -212,6 +212,18 @@ export function Workbench() {
     if (sidePane.open) panel.expand();
     else panel.collapse();
   }, [sidePane.open, sidePanePanelRef]);
+
+  // 新建任务时收起侧边面板（照 ZCode `setIsSidePaneCollapsed(true)`）：
+  // 草稿页不需要旧任务的文件/子会话 tab 占位；tab 状态保留，切回任务仍在。
+  const sidePaneCollapseRequestVersion = useVelaStore(
+    (state) => state.sidePaneCollapseRequestVersion,
+  );
+  const sidePaneCollapseSeenRef = useRef(sidePaneCollapseRequestVersion);
+  useEffect(() => {
+    if (sidePaneCollapseRequestVersion === sidePaneCollapseSeenRef.current) return;
+    sidePaneCollapseSeenRef.current = sidePaneCollapseRequestVersion;
+    sidePane.setOpen(false);
+  }, [sidePaneCollapseRequestVersion, sidePane.setOpen]);
 
   // 终端首次打开后保持挂载（见 terminalRendered 的注释），
   // 切换项目时收起并卸载：旧 shell 属于旧工作目录。
@@ -407,19 +419,7 @@ export function Workbench() {
                           onLoadOlder={() => void loadOlder()}
                           onOpenFilePreview={openFilePreview}
                           onOpenChildSession={openChildSession}
-                          emptyState={
-                            sessionLoading ? (
-                              <div className="flex items-center gap-2 text-ui-sm text-[var(--color-foreground-subtlest)]">
-                                <LoaderCircle
-                                  className="size-3.5 animate-spin"
-                                  strokeWidth={2}
-                                />
-                                {t("common.loading")}
-                              </div>
-                            ) : centeredEmptyLayout ? (
-                              draftEmptyState
-                            ) : null
-                          }
+                          emptyState={centeredEmptyLayout ? draftEmptyState : null}
                           bottomDock={
                             <>
                               {goal && !goal.summaryHidden ? (

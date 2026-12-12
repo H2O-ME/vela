@@ -61,6 +61,11 @@ export interface WorkbenchState {
   displayedApproval: WorkbenchState["selectedApproval"];
   providers: ProviderView[];
   providersLoaded: boolean;
+  /**
+   * 各项目桶内记住的当前会话（照 ZCode `workspaces[key].activeTaskId` 分桶）。
+   * 切项目时恢复目标桶的会话，一步到位不经草稿页；新建任务时清当前桶（回草稿）。
+   */
+  activeSessionByProject: Record<string, string | null>;
   /** 首选模型偏好（Host 持久化，审计 A2）：向导选用后记住，草稿默认模型兜底源之一。 */
   preferredModel: ModelSelection | null;
   activeProjectId: string | null;
@@ -111,6 +116,18 @@ export interface WorkbenchState {
   loadingOlder: boolean;
   /** 已有会话但快照尚未到达。加载中不能渲染草稿问候。 */
   sessionLoading: boolean;
+  /**
+   * 草稿焦点版本（照 ZCode `draftFocusVersion` nonce）：每次新建任务递增，
+   * Composer 监听它补一次聚焦——覆盖「草稿态重复点新建」（project/session 未变，
+   * scope effect 不触发）的场景。
+   */
+  draftFocusVersion: number;
+  /**
+   * 侧边面板收起请求版本（照 ZCode 新建任务时 `setIsSidePaneCollapsed(true)`）：
+   * Workbench 监听它递增时收起面板——新建是全局动作（多入口），状态所有权仍归
+   * Workbench 的 side-pane hook，store 只发意图信号，不持有面板状态。
+   */
+  sidePaneCollapseRequestVersion: number;
   /** 会话订阅失败 / 首帧超时；非空时替换内容区并给重试入口。 */
   sessionLoadError: string | null;
   /** 草稿页（尚无会话）选中的模型；首次发送建会话时消费。 */

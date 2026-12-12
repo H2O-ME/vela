@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { emptySessionUsage, modelSelectionSchema } from "@vela/shared";
+import { emptySessionUsage } from "@vela/shared";
 import type { ServiceAccess } from "@vela/client";
 import type { WorkbenchActions, WorkbenchState } from "./workbenchTypes.js";
 import { t } from "../i18n/messages.js";
@@ -27,6 +27,7 @@ import { queueActions } from "./queueActions.js";
 import { sendMessageAction } from "./sendActions.js";
 import { beginNavigation, selectSessionAction } from "./sessionNavigation.js";
 import { subagentActions } from "./subagentActions.js";
+import { createProviderActions } from "./providerActions.js";
 import {
   applySessionChangeAction,
   patchSessionAction,
@@ -90,6 +91,7 @@ export const useWorkbench = create<WorkbenchState & WorkbenchActions>(
     preferredModel: null,
     activeProjectId: null,
     activeSessionId: null,
+    activeSessionByProject: {},
 
     rows: [],
     totalCount: 0,
@@ -117,6 +119,8 @@ export const useWorkbench = create<WorkbenchState & WorkbenchActions>(
     sessionLoadError: null,
     draftModel: null,
     draftPermissionMode: null,
+    draftFocusVersion: 0,
+    sidePaneCollapseRequestVersion: 0,
 
     setConnected: (connected) => set({ connected }),
 
@@ -160,69 +164,8 @@ export const useWorkbench = create<WorkbenchState & WorkbenchActions>(
       }
     },
 
-    async loadProviders() {
-      const services = requireServices();
-      const [providers, preferredRaw] = await Promise.all([
-        services.providerService.list(),
-        // 首选模型偏好与列表同批加载（Host 持久化，审计 A2）；坏 JSON 按缺席。
-        services.providerService.getPreferredModel().catch(() => null),
-      ]);
-      let preferredModel: import("@vela/shared").ModelSelection | null = null;
-      if (preferredRaw) {
-        try {
-          preferredModel = modelSelectionSchema.parse(JSON.parse(preferredRaw));
-        } catch {
-          preferredModel = null;
-        }
-      }
-      set({ providers, providersLoaded: true, preferredModel });
-    },
-
-    async rememberPreferredModel(model) {
-      const services = requireServices();
-      set({ preferredModel: model });
-      try {
-        await services.providerService.setPreferredModel({
-          value: model ? JSON.stringify(model) : null,
-        });
-      } catch {
-        // 偏好落盘失败只影响下次冷启动默认值，不打断当前选用动作。
-      }
-    },
-
-    async saveProvider(input) {
-      const services = requireServices();
-      try {
-        // 保存后的列表更新由 onDynamicProviderChanged 事件推回，不整表重拉。
-        const saved = await services.providerService.upsert({
-          ...(input.id ? { id: input.id } : {}),
-          name: input.name.trim(),
-          kind: input.kind,
-          baseUrl: input.baseUrl,
-          // 缺省表示"保留现有密钥"——UI 从不回传密钥本体。
-          ...(input.apiKey !== undefined && input.apiKey.trim().length > 0
-            ? { apiKey: input.apiKey.trim() }
-            : {}),
-          ...(input.models !== undefined ? { models: input.models } : {}),
-          ...(input.enabled !== undefined ? { enabled: input.enabled } : {}),
-        });
-        return saved;
-      } catch (error) {
-        set({ errorMessage: describeError(error) });
-        throw error;
-      }
-    },
-
-    async removeProvider(providerId) {
-      const services = requireServices();
-      try {
-        // 删除同样靠事件回推列表。
-        await services.providerService.remove({ providerId });
-      } catch (error) {
-        set({ errorMessage: describeError(error) });
-        throw error;
-      }
-    },
+    // Provider 动作在 providerActions.ts（单文件行数上限）。
+    ...createProviderActions(requireServices, get, set),
 
     async addProject(rootPath) {
       const services = requireServices();
@@ -281,15 +224,34 @@ export const useWorkbench = create<WorkbenchState & WorkbenchActions>(
     async selectProject(projectId) {
       // 点当前项目是 no-op（ZCode `ProjectComposerMenu` 对 checked 项不派发导航）：
       // 旧实现会 release + 清投影再补选，界面闪一次 loading、阅读位置也丢了。
-      if (projectId === get().activeProjectId && get().activeSessionId !== null)
-        return;
+      // 草稿态（activeSessionId=null）点当前项目也要 no-op：ZCode 切项目只换 workspace
+      // 桶并恢复桶内 activeTaskId，当前桶的草稿不该被「切到自己」冲掉。
+      if (projectId === get().activeProjectId) return;
       const services = requireServices();
       // 任何一次新的导航意图都要作废在途的 selectSession：
       // 否则切项目后，之前跨项目点任务的慢 open 回来会把选择又改回去。
       const navigation = beginNavigation();
       await services.projectService.open({ projectId });
       if (navigation.aborted) return;
-      // 切项目只是换选择，不销毁旧会话：交给 keep-warm，30s 内切回来仍是热的。
+      // 切项目一步到位（照 ZCode workspace 分桶 + 桶内 activeTaskId）：
+      // 先定目标会话（桶内记住的优先，其次新近），直接 selectSession 落位；
+      // 不先清投影落草稿页再补选——那会露一帧草稿欢迎页 + composer 居中跳变，
+      // 是用户感知的「切项目慢一拍还闪一下」。目标项目无会话才落草稿态。
+      const rememberedSessionId = get().activeSessionByProject[projectId];
+      const candidate = rememberedSessionId
+        ? get().sessions.find(
+            (session) =>
+              session.id === rememberedSessionId &&
+              session.projectId === projectId,
+          )
+        : [...get().sessions]
+            .filter((session) => session.projectId === projectId)
+            .sort((a, b) => b.updatedAt - a.updatedAt)[0];
+      if (candidate) {
+        await get().selectSession(candidate.id);
+        return;
+      }
+      // 目标项目没有任何会话：落草稿态（与新建任务同形态，不闪选中旧会话再切）。
       const previous = get().activeSessionId;
       if (previous) releaseSession(previous);
       set({
@@ -300,11 +262,6 @@ export const useWorkbench = create<WorkbenchState & WorkbenchActions>(
         sessionLoadError: null,
         ...emptySessionProjection(),
       });
-      // 侧栏已经持有全部会话，切项目时不需要再跑一次 list。
-      const candidate = get().sessions.find(
-        (session) => session.projectId === projectId,
-      );
-      if (candidate) await get().selectSession(candidate.id);
     },
 
     async loadSessions(preferredSessionId) {
@@ -399,16 +356,24 @@ export const useWorkbench = create<WorkbenchState & WorkbenchActions>(
       }
 
       // 进草稿同样只是离开当前会话；keep-warm 让用户在 30s 内回来仍是从前的位置。
+      // 清当前桶 activeTaskId（ZCode startDraft 同语义）：新建即回草稿，
+      // 切项目回来不应自动跳回旧任务；草稿态重复新建也不例外（幂等）。
       const previous = get().activeSessionId;
       if (previous) releaseSession(previous);
       set({
         activeProjectId: targetProjectId,
         activeSessionId: null,
+        activeSessionByProject: {
+          ...get().activeSessionByProject,
+          [targetProjectId]: null,
+        },
         selectedApproval: null,
         sessionLoading: false,
         sessionLoadError: null,
         draftModel: model ?? null,
         draftPermissionMode: permissionMode ?? null,
+        draftFocusVersion: get().draftFocusVersion + 1,
+        sidePaneCollapseRequestVersion: get().sidePaneCollapseRequestVersion + 1,
         ...emptySessionProjection(),
       });
     },

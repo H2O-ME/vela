@@ -15,6 +15,7 @@ import {
 } from "../src/lib/timelineScrollAnchor.js";
 import {
   buildChatSessionScrollMemoryKey,
+  canReleasePendingScrollRestore,
   clearChatSessionScrollMemoryForTest,
   readChatSessionScrollMemoryState,
   resolveChatSessionScrollRestoreTop,
@@ -210,5 +211,24 @@ describe("chat session scroll memory", () => {
       1200,
     );
     assert.equal(buildChatSessionScrollMemoryKey({ workspacePath: " ", sessionId: "s" }), null);
+  });
+
+  it("pending restore releases only when target is reachable (detached restore)", () => {
+    const saved = { scrollTop: 1500, scrollHeight: 3000 };
+    // 内容未到齐（只有首批行）：最大可滚 200 < 目标 1500 → 不释放，意图挂起。
+    assert.equal(
+      canReleasePendingScrollRestore(saved, { clientHeight: 800, scrollHeight: 1000 }),
+      false,
+    );
+    // 内容到齐：最大可滚 2200 >= 目标 → 释放。
+    assert.equal(
+      canReleasePendingScrollRestore(saved, { clientHeight: 800, scrollHeight: 3000 }),
+      true,
+    );
+    // 内容已达保存时高度（即使目标位置仍够不着，位置按 clamp 落地可接受）。
+    assert.equal(
+      canReleasePendingScrollRestore(saved, { clientHeight: 800, scrollHeight: 3100 }),
+      true,
+    );
   });
 });
