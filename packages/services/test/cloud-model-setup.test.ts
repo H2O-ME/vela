@@ -367,3 +367,36 @@ test("cloud setup protects saved credentials and runs an approved tool through t
     model: "claude-test",
   });
 });
+
+test("preferred model round-trips through Host setting; bad shapes are rejected (audit A2)", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "vela-preferred-model-"));
+  const [clientTransport, transport] = createLoopbackPair();
+  const host = await createHost(transport, {
+    userDataDir: root, homeDirectory: root, platform: "test", version: "test",
+  });
+  const peer = new RpcPeer(clientTransport);
+  const channels = new ChannelClient(peer);
+  const provider = ProxyChannel.toService<IProviderService>(
+    channels.getChannel(IProviderService.channelName),
+  );
+  t.after(async () => {
+    channels.dispose();
+    peer.dispose();
+    await host.dispose();
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  // 初始无偏好。
+  assert.equal(await provider.getPreferredModel(), null);
+
+  const model = { providerId: "cloud", modelId: "verified" };
+  await provider.setPreferredModel({ value: JSON.stringify(model) });
+  assert.deepEqual(JSON.parse((await provider.getPreferredModel())!), model);
+
+  // 坏形状在 Host 侧 schema 校验拒绝，不落脏数据。
+  await assert.rejects(provider.setPreferredModel({ value: '{"providerId":123}' }));
+
+  // 清除偏好回到缺席。
+  await provider.setPreferredModel({ value: null });
+  assert.equal(await provider.getPreferredModel(), null);
+});

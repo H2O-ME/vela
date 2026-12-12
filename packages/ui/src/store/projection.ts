@@ -51,6 +51,7 @@ export const EMPTY_CONTROL: SessionControl = {
   stopState: "idle",
   stopTargetKind: "unknown",
   lastError: null,
+  runningStartedAt: null,
 };
 
 export const EMPTY_META: SessionMetaState = {

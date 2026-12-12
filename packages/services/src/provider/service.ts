@@ -1,5 +1,5 @@
 import type { Event } from "@vela/rpc";
-import { checkEndpointUrl } from "@vela/shared";
+import { checkEndpointUrl, modelSelectionSchema } from "@vela/shared";
 import type { CloudModelSetupInput, CloudModelSetupResult, ProviderChange, ProviderView } from "@vela/shared";
 import { modelBaseUrl, probeCloudModel } from "@vela/provider";
 import type { IProviderService } from "#src/provider/contract.js";
@@ -21,6 +21,28 @@ export class ProviderService implements IProviderService {
 
   async list(): Promise<ProviderView[]> {
     return this.providers.listViews();
+  }
+
+  async getPreferredModel(): Promise<string | null> {
+    const raw = this.providers.readPreferredModel();
+    if (raw === null) return null;
+    try {
+      // Host 侧校验：坏 JSON / 过旧形状按缺席处理，UI 不需要处理脏数据。
+      modelSelectionSchema.parse(JSON.parse(raw));
+      return raw;
+    } catch {
+      return null;
+    }
+  }
+
+  async setPreferredModel(input: { value: string | null }): Promise<void> {
+    if (input.value === null) {
+      this.providers.writePreferredModel(null);
+      return;
+    }
+    // 写入前校验形状，拒绝把任意字符串塞进偏好槽（审计 A2 的 Host 侧门禁）。
+    modelSelectionSchema.parse(JSON.parse(input.value));
+    this.providers.writePreferredModel(input.value);
   }
 
   async connectCloudModel(input: CloudModelSetupInput): Promise<CloudModelSetupResult> {

@@ -413,6 +413,8 @@ export async function createHost(
     .register(IProviderService, new ProviderService(providersRepo), {
       onDynamicProviderChanged: { params: schemas.empty },
       list: { result: z.array(providerViewSchema) },
+      getPreferredModel: { result: z.string().nullable() },
+      setPreferredModel: { params: schemas.preferredModel },
       connectCloudModel: { params: cloudModelSetupInputSchema, result: cloudModelSetupResultSchema },
       upsert: { params: schemas.providerUpsert, result: providerViewSchema },
       remove: { params: schemas.providerId, result: okResult },

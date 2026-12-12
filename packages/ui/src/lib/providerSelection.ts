@@ -1,23 +1,4 @@
-import { modelSelectionSchema, type ModelSelection, type ProviderView } from "@vela/shared";
-
-const PREFERRED_MODEL_KEY = "vela.preferred-cloud-model";
-
-export function rememberPreferredModel(model: ModelSelection): void {
-  try {
-    window.localStorage.setItem(PREFERRED_MODEL_KEY, JSON.stringify(model));
-  } catch {
-    // The draft remains usable when browser storage is unavailable.
-  }
-}
-
-function readPreferredModel(): ModelSelection | null {
-  try {
-    const raw = window.localStorage.getItem(PREFERRED_MODEL_KEY);
-    return raw ? modelSelectionSchema.parse(JSON.parse(raw)) : null;
-  } catch {
-    return null;
-  }
-}
+import type { ModelSelection, ProviderView } from "@vela/shared";
 
 export function isModelAvailable(providers: readonly ProviderView[], model: ModelSelection): boolean {
   return providers.some((p) => p.id === model.providerId && p.enabled && p.hasApiKey &&
@@ -67,8 +48,9 @@ export function pickDefaultModel(
   providers: readonly ProviderView[],
   draft?: ModelSelection | null,
   inherited?: ModelSelection | null,
+  preferred?: ModelSelection | null,
 ): ModelSelection | null {
-  for (const candidate of [draft, readPreferredModel(), inherited]) {
+  for (const candidate of [draft, preferred, inherited]) {
     if (candidate && isModelAvailable(providers, candidate)) {
       return completeModelSelection(providers, candidate);
     }

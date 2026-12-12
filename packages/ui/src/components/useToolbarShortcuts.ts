@@ -43,6 +43,7 @@ export function useToolbarShortcuts(enabled: boolean): {
   );
   const draftMode = useVelaStore((state) => state.draftPermissionMode);
   const draftModel = useVelaStore((state) => state.draftModel);
+  const preferredModel = useVelaStore((state) => state.preferredModel);
   const patchActiveSession = useVelaStore((state) => state.patchActiveSession);
   const setDraftModel = useVelaStore((state) => state.setDraftModel);
   const setDraftPermissionMode = useVelaStore(
@@ -86,7 +87,7 @@ export function useToolbarShortcuts(enabled: boolean): {
 
       // thought：按目录声明顺序循环，写入当前选模的完整对象。
       const selection: ModelSelection | null =
-        session ? session.model : pickDefaultModel(providers, draftModel);
+        session ? session.model : pickDefaultModel(providers, draftModel, null, preferredModel);
       if (!selection) return;
       const option = resolveModelThoughtOption({
         providers,
@@ -121,6 +122,7 @@ export function useToolbarShortcuts(enabled: boolean): {
     sessionMode,
     draftMode,
     draftModel,
+    preferredModel,
     patchActiveSession,
     setDraftModel,
     setDraftPermissionMode,

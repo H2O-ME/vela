@@ -33,6 +33,7 @@ export function ComposerModelMenu({
   );
   const setSessionModel = useVelaStore((state) => state.patchActiveSession);
   const draftModel = useVelaStore((state) => state.draftModel);
+  const preferredModel = useVelaStore((state) => state.preferredModel);
   const setDraftModel = useVelaStore((state) => state.setDraftModel);
 
   const [internalOpen, setInternalOpen] = useState(false);
@@ -51,7 +52,7 @@ export function ComposerModelMenu({
 
   // 草稿页没有会话，但首次发送实际会用默认 Provider；这里必须显示同一个模型，
   // 否则用户看到「选择模型」而发送后落到另一个模型。
-  const selection = session ? session.model : pickDefaultModel(providers, draftModel);
+  const selection = session ? session.model : pickDefaultModel(providers, draftModel, null, preferredModel);
   const currentProvider = providers.find((entry) => entry.id === selection?.providerId) ?? null;
   const currentModel =
     currentProvider?.models.find((entry) => entry.id === selection?.modelId) ?? null;

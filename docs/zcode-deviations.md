@@ -117,19 +117,15 @@
 29. **项目记忆 Memory**（中，未实现）：ZCode 有 `memoryService` 项目记忆读写。
     Vela 无 memory 服务；`/init` 展开在 `slash-commands.ts`，是当前唯一生成
     AGENTS.md 的入口，不要另造记忆写入路径。
-30. **运行中计时数据源**（中，等效替代待修，审计 A1）：`Composer.tsx` 从展示行
-    倒推 `turnHeader.startedAt` 算运行秒数，冷快照截掉 turnHeader 时计时消失；
-    shared 协议已有 `goal.activeRunStartedAtMs`（goal 链路在写），UI 未消费。
-    修复：Host 在快照/控制投影暴露 running 起点或 Composer 消费 goal 字段，删行扫描。
-31. **首选模型持久化**（中，等效替代待修，审计 A2）：`lib/providerSelection.ts` 用
-    localStorage 自存 `preferredModel`，绕过 Provider/ModelSelection 服务链路，
-    多窗口/清数据时与 Host 配置不一致（ZCode 走 `ProviderSettings`/`ModelSelection`
-    频道 + store 持久化）。修复：契约加 `preferredModel` → services 持久化 → UI 直读，
-    删 `PREFERRED_MODEL_KEY`。
-32. **附件 staging 状态所有权**（低，等效替代待修，审计 A4）：`useComposerAttachments`
-    用组件 `useState` + 手写 `clearAll()` 隔离会话，漏调一次即串话
-    （ZCode 是按 `scopeKey` 的独立 store）。修复：store 按 scopekey 收口，
-    hook 只做采集与选择器。
+30. **运行中计时数据源**（中，审计 A1，已于 2026-12-12 修复）：Host 在
+    `control.runningStartedAt` 结构化下发（与 turnHeader 同源落账），Composer 直读，
+    行扫描已删除；冷快照截掉 turnHeader 时计时不再消失。
+31. **首选模型持久化**（中，审计 A2，已于 2026-12-12 修复）：Host `settings` KV 持久化
+    （`ProviderService.get/setPreferredModel`，写入前 Host schema 校验），UI 经 store
+    `preferredModel` 消费；`lib/providerSelection.ts` 的 localStorage 自持已删除。
+32. **附件 staging 状态所有权**（低，审计 A4，已于 2026-12-12 修复）：状态收口到
+    `store/composerAttachmentsStore` 按 `scopeKey` 分桶，hook 只做采集与上传编排；
+    切会话自动换桶，手写 `clearAll()` 已删除（发送成功走 `clearSent` 显式清理）。
 33. **数据同步 / 对话分享 / OAuth 登录 / 语音输入 / 浏览器操作(CUA) / 远程连接 /
     生成式UI**（低，二期不做）：ZCode 均有对应子系统（data-sync、
     conversation-share、oauth、voice-input、cua-permission-broker、

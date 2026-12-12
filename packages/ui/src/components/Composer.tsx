@@ -87,16 +87,12 @@ export function Composer({
   const cancelQueueEdit = useVelaStore((state) => state.cancelQueueEdit);
   // 布尔选择器只在 0↔n 之间翻转时触发重渲染，不会随流式 delta 抖动。
   const hasHistory = useVelaStore((state) => state.totalCount > 0);
-  // 运行中轮的起点（最近一个 running turnHeader）：placeholder 显示"工作中 N"。
+  // 运行中轮的起点：Host 在 control.runningStartedAt 结构化下发（审计 A1），
+  // 不再从展示行倒推——冷快照截掉 turnHeader 时行扫描会直接丢计时。
   // 返回原始值，只在跨轮/轮状态变化时才重渲染。
-  const runningStartedAt = useVelaStore((state) => {
-    for (let index = state.rows.length - 1; index >= 0; index -= 1) {
-      const row = state.rows[index];
-      if (row?.kind === "turnHeader")
-        return row.state === "running" ? row.startedAt : null;
-    }
-    return null;
-  });
+  const runningStartedAt = useVelaStore(
+    (state) => state.control.runningStartedAt ?? null,
+  );
   // @ 文件引用的索引根：活动项目的 rootPath（草稿态也有项目）。
   const activeRootPath = useVelaStore(
     (state) =>
@@ -198,10 +194,10 @@ export function Composer({
       return;
     }
     textareaRef.current?.focus();
-    // 切会话/项目时触发面板与已暂存附件属于上一个草稿的输入状态，必须随上下文一起收起。
+    // 切会话/项目时触发面板须收起；已暂存附件按 scopeKey 分桶（审计 A4），
+    // 换桶即隔离，不再需要手写 clearAll 防串话（漏调一次的风险随之消失）。
     assist.close();
-    attachments.clearAll();
-    // assist.close / clearAll 每次渲染都是新引用，这里只跟随上下文变化执行。
+    // assist.close 每次渲染都是新引用，这里只跟随上下文变化执行。
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeProjectId, sessionId]);
 

@@ -79,6 +79,14 @@ export const sessionControlSchema = z.object({
   stopState: z.enum(["idle", "stoppable", "stopping"]),
   stopTargetKind: stopTargetKindSchema,
   lastError: sessionErrorInfoSchema.nullable(),
+  /**
+   * 当前运行轮的跑动起点（Host 结构化下发；null/缺席 = 没有在跑的轮）。
+   *
+   * 这是运行时事实而非渲染行派生：冷快照截掉 turnHeader 时行扫描倒推会失败
+   * （审计 A1），Composer 的「工作中 N 秒」必须直读本字段。
+   * 与 turnHeader.startedAt 同源（登记 running 的同一时刻落账）。
+   */
+  runningStartedAt: timestampSchema.nullable().optional(),
 });
 
 export type SessionControl = z.infer<typeof sessionControlSchema>;

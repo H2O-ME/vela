@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { emptySessionUsage } from "@vela/shared";
+import { emptySessionUsage, modelSelectionSchema } from "@vela/shared";
 import type { ServiceAccess } from "@vela/client";
 import type { WorkbenchActions, WorkbenchState } from "./workbenchTypes.js";
 import { t } from "../i18n/messages.js";
@@ -87,6 +87,7 @@ export const useWorkbench = create<WorkbenchState & WorkbenchActions>(
     selectedApproval: null,
     providers: [],
     providersLoaded: false,
+    preferredModel: null,
     activeProjectId: null,
     activeSessionId: null,
 
@@ -161,7 +162,32 @@ export const useWorkbench = create<WorkbenchState & WorkbenchActions>(
 
     async loadProviders() {
       const services = requireServices();
-      set({ providers: await services.providerService.list(), providersLoaded: true });
+      const [providers, preferredRaw] = await Promise.all([
+        services.providerService.list(),
+        // 首选模型偏好与列表同批加载（Host 持久化，审计 A2）；坏 JSON 按缺席。
+        services.providerService.getPreferredModel().catch(() => null),
+      ]);
+      let preferredModel: import("@vela/shared").ModelSelection | null = null;
+      if (preferredRaw) {
+        try {
+          preferredModel = modelSelectionSchema.parse(JSON.parse(preferredRaw));
+        } catch {
+          preferredModel = null;
+        }
+      }
+      set({ providers, providersLoaded: true, preferredModel });
+    },
+
+    async rememberPreferredModel(model) {
+      const services = requireServices();
+      set({ preferredModel: model });
+      try {
+        await services.providerService.setPreferredModel({
+          value: model ? JSON.stringify(model) : null,
+        });
+      } catch {
+        // 偏好落盘失败只影响下次冷启动默认值，不打断当前选用动作。
+      }
     },
 
     async saveProvider(input) {
@@ -357,7 +383,7 @@ export const useWorkbench = create<WorkbenchState & WorkbenchActions>(
           : [...get().sessions]
               .filter((entry) => entry.projectId === targetProjectId)
               .sort((a, b) => b.updatedAt - a.updatedAt)[0];
-      const model = pickDefaultModel(get().providers, get().draftModel, source?.model);
+      const model = pickDefaultModel(get().providers, get().draftModel, source?.model, get().preferredModel);
       const permissionMode = source
         ? source.permissionMode
         : get().draftPermissionMode;
@@ -405,7 +431,7 @@ export const useWorkbench = create<WorkbenchState & WorkbenchActions>(
       const active = get().sessions.find(
         (entry) => entry.id === get().activeSessionId,
       );
-      const model = pickDefaultModel(get().providers, get().draftModel, active?.model);
+      const model = pickDefaultModel(get().providers, get().draftModel, active?.model, get().preferredModel);
       const permissionMode =
         get().draftPermissionMode ?? active?.permissionMode ?? null;
 

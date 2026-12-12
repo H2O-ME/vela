@@ -104,6 +104,8 @@ interface ActiveTurn {
   turnId: string;
   projection: TurnProjection;
   stopping: boolean;
+  /** 本轮跑动起点（与 turnHeader.startedAt 同源、同一时刻落账；control.runningStartedAt 直读此值）。 */
+  startedAtMs: number;
   /** 已结束的权限等待累计；ZCode `activeMs` 排除这段等待。 */
   permissionWaitMs: number;
   /** 当前正在等待权限的起点；null = 没有挂起审批。 */
@@ -356,6 +358,7 @@ export class SessionRuntime {
         turnId,
         projection,
         stopping: false,
+        startedAtMs: header.startedAt ?? nowMs(),
         permissionWaitMs: 0,
         permissionWaitStartedAt: null,
         goalTargetId: turn?.goalTargetId ?? null,
@@ -1185,7 +1188,10 @@ export class SessionRuntime {
     const active = this.activeTurns.get(sessionId);
     return projectControl({
       session: this.deps.sessions.findById(sessionId),
-      active: active === undefined ? undefined : { stopping: active.stopping },
+      active:
+        active === undefined
+          ? undefined
+          : { stopping: active.stopping, startedAtMs: active.startedAtMs },
       lastError: this.deps.sessions.readLastError(sessionId),
     });
   }

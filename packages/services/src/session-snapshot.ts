@@ -30,7 +30,7 @@ import {
 /** 控制面。`active` 是运行中 turn 的最小事实，不把编排对象 leak 进来。 */
 export function projectControl(input: {
   session: Session | null;
-  active: { stopping: boolean } | undefined;
+  active: { stopping: boolean; startedAtMs?: number } | undefined;
   lastError: SessionErrorInfo | null;
 }): SessionControl {
   const active = input.active;
@@ -46,6 +46,8 @@ export function projectControl(input: {
           : "stoppable",
     stopTargetKind: active === undefined ? "unknown" : "assistant",
     lastError: input.lastError,
+    // 结构化跑动起点：UI 计时直读（审计 A1），不再从展示行倒推。
+    runningStartedAt: active?.startedAtMs ?? null,
   };
 }
 

@@ -11,6 +11,15 @@ import { createServiceDescriptor } from "../descriptors.js";
  */
 export interface IProviderService {
   list(): Promise<ProviderView[]>;
+  /**
+   * 首选模型偏好（向导验证并选用后记住；审计 A2）。
+   *
+   * Host 持久化（settings KV），多窗口共享；无偏好返回 null，UI 回退首个可用模型。
+   * 形状用松散 JSON 字符串承载，Host 侧按 ModelSelection schema 校验，坏值即缺席。
+   */
+  getPreferredModel(): Promise<string | null>;
+  /** 记住首选模型（传入完整 ModelSelection JSON）；null = 清除偏好。 */
+  setPreferredModel(input: { value: string | null }): Promise<void>;
   connectCloudModel(input: CloudModelSetupInput): Promise<CloudModelSetupResult>;
   upsert(input: {
     id?: string;

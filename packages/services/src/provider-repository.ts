@@ -38,6 +38,9 @@ export interface ProviderConfigRecord {
 }
 
 
+/** settings KV 中首选模型的键（见 readPreferredModel）。 */
+const PREFERRED_MODEL_SETTING_KEY = "preferredModel";
+
 export class ProviderRepository {
   // Provider 视图的实时源（ZCode `useModelProviders` 的 onDidChange 双通道）。
   private readonly changes = new Emitter<ProviderChange>();
@@ -204,6 +207,36 @@ export class ProviderRepository {
   remove(providerId: string): void {
     this.sqlite.prepare("DELETE FROM providers WHERE id = ?").run(providerId);
     this.changes.fire({ kind: "removed", providerId });
+  }
+
+  /**
+   * 首选模型（向导验证后记住的偏好，审计 A2）。
+   *
+   * 落 `settings` KV 表（键 `preferredModel`，值 JSON）：多窗口共享、清浏览器
+   * 数据不丢、与 Host 侧 Provider 配置同源。读取侧必须 schema 校验，坏值按缺席处理。
+   */
+  readPreferredModel(): string | null {
+    const row = readRow<{ value: string }>(
+      this.sqlite,
+      "SELECT value FROM settings WHERE key = ?",
+      PREFERRED_MODEL_SETTING_KEY,
+    );
+    return row?.value ?? null;
+  }
+
+  /** 写入首选模型 JSON。`null` = 清除偏好（回到首个可用模型兜底）。 */
+  writePreferredModel(value: string | null): void {
+    if (value === null) {
+      this.sqlite
+        .prepare("DELETE FROM settings WHERE key = ?")
+        .run(PREFERRED_MODEL_SETTING_KEY);
+      return;
+    }
+    this.sqlite
+      .prepare(
+        "INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+      )
+      .run(PREFERRED_MODEL_SETTING_KEY, value, nowMs());
   }
 
   isEmpty(): boolean {

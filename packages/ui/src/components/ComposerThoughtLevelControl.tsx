@@ -22,10 +22,11 @@ export function ComposerThoughtLevelControl() {
   );
   const patchActiveSession = useVelaStore((state) => state.patchActiveSession);
   const draftModel = useVelaStore((state) => state.draftModel);
+  const preferredModel = useVelaStore((state) => state.preferredModel);
   const setDraftModel = useVelaStore((state) => state.setDraftModel);
 
   const selection: ModelSelection | null =
-    session ? session.model : pickDefaultModel(providers, draftModel);
+    session ? session.model : pickDefaultModel(providers, draftModel, null, preferredModel);
   if (!selection) return null;
 
   const option = resolveModelThoughtOption({

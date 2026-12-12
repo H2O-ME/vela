@@ -61,6 +61,8 @@ export interface WorkbenchState {
   displayedApproval: WorkbenchState["selectedApproval"];
   providers: ProviderView[];
   providersLoaded: boolean;
+  /** 首选模型偏好（Host 持久化，审计 A2）：向导选用后记住，草稿默认模型兜底源之一。 */
+  preferredModel: ModelSelection | null;
   activeProjectId: string | null;
   activeSessionId: string | null;
 
@@ -125,6 +127,8 @@ export interface WorkbenchActions {
 
   loadProjects(): Promise<void>;
   loadProviders(): Promise<void>;
+  /** 记住首选模型并落 Host 持久化（审计 A2；null = 清除偏好）。 */
+  rememberPreferredModel(model: ModelSelection | null): Promise<void>;
   /** 保存 Provider 配置。密钥为空字符串表示"保留现有密钥"。 */
   saveProvider(input: {
     /** 缺省表示新建自定义 Provider；由服务端派生唯一 id。 */

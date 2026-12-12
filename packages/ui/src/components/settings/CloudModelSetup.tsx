@@ -4,7 +4,7 @@ import type {
   ProviderKind,
   ProviderView,
 } from "@vela/shared";
-import { pickDefaultModel, rememberPreferredModel } from "../../lib/providerSelection.js";
+import { pickDefaultModel } from "../../lib/providerSelection.js";
 import { t } from "../../i18n/messages.js";
 import { useVelaServices, useVelaStore } from "../../store/StoreProvider.js";
 import { Button } from "../ui/button.js";
@@ -77,8 +77,9 @@ export function CloudModelSetupEntry({
 }) {
   const providers = useVelaStore((s) => s.providers);
   const loaded = useVelaStore((s) => s.providersLoaded);
+  const preferredModel = useVelaStore((s) => s.preferredModel);
   const [open, setOpen] = useState(false);
-  const showButton = !firstRun || (loaded && !pickDefaultModel(providers));
+  const showButton = !firstRun || (loaded && !pickDefaultModel(providers, null, null, preferredModel));
   return (
     <>
       {showButton &&
@@ -195,6 +196,7 @@ function CloudModelFields({
   const applyProvider = useVelaStore((s) => s.applyProviderChange);
   const applySession = useVelaStore((s) => s.applySessionChange);
   const setDraftModel = useVelaStore((s) => s.setDraftModel);
+  const rememberPreferred = useVelaStore((s) => s.rememberPreferredModel);
   const sessionId = useVelaStore((s) => s.activeSessionId);
   const projectId = useVelaStore((s) => s.activeProjectId);
   const existing = choice.provider;
@@ -230,7 +232,7 @@ function CloudModelFields({
       setKey("");
       applyProvider({ kind: "upserted", provider: result.provider });
       const model = { providerId: result.provider.id, modelId: modelId.trim() };
-      rememberPreferredModel(model);
+      void rememberPreferred(model);
       setDraftModel(model);
       if (sessionId) {
         try {

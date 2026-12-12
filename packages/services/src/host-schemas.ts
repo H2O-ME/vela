@@ -108,6 +108,10 @@ export const schemas = {
 
   providerUpsert: providerUpsertInputSchema,
   providerId: z.object({ providerId: id }).strict(),
+  // 首选模型偏好（审计 A2）：value 是 ModelSelection JSON 字符串或 null（清除）。
+  preferredModel: z
+    .object({ value: z.string().min(1).max(4096).nullable() })
+    .strict(),
 
   fileReaddir: z
     .object({
