@@ -5,6 +5,7 @@ import {
   normalizeSlashCommandName,
   type WorkspaceSlashCommand,
 } from "@vela/shared";
+import { join } from "node:path";
 import { listCustomCommands } from "./custom-commands.js";
 import { createServiceLogger } from "./service-logger.js";
 
@@ -100,13 +101,8 @@ export function resolveBuiltinPromptCommand(input: {
   if (name !== INIT_COMMAND_NAME) return undefined;
   const args = match?.[2]?.trim() ?? "";
   const { workingDirectory } = input;
-  const targetPath = joinPath(workingDirectory, "AGENTS.md");
+  const targetPath = join(workingDirectory, "AGENTS.md");
   return buildInitAgentsPrompt(args, workingDirectory, targetPath);
-}
-
-function joinPath(base: string, ...parts: string[]): string {
-  const sep = base.includes("\\") && !base.includes("/") ? "\\" : "/";
-  return [base.replace(/[\\/]+$/, ""), ...parts].join(sep);
 }
 
 function buildInitAgentsPrompt(
@@ -132,7 +128,7 @@ function buildInitAgentsPrompt(
     "Target:",
     `- Workspace directory: ${workingDirectory}`,
     `- Instruction file: ${targetPath}`,
-    `- Existing hidden instruction candidates: ${joinPath(workingDirectory, ".zcode", "AGENTS.md")} and ${joinPath(workingDirectory, ".agents", "AGENTS.md")}`,
+    `- Existing hidden instruction candidates: ${join(workingDirectory, ".zcode", "AGENTS.md")} and ${join(workingDirectory, ".agents", "AGENTS.md")}`,
     "- File name must be exactly AGENTS.md.",
     "- This command targets the current workspace only. Do not write ~/.zcode/AGENTS.md.",
     additionalInstructions,

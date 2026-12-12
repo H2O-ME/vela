@@ -15,6 +15,10 @@
  *   domain-io          domain 层禁止 IO / 定时器 / electron
  *   browser-safe-root  services 根入口禁止 node:* 与原生依赖
  *   max-file-lines     文件行数上限
+ *   ui-implementation-import
+ *                      ui 层禁止直连 services/node 与相对路径直连实现文件
+ *   undeclared-layer-file
+ *                      managed 模块根下文件必须落在已声明 layers 路径内
  *
  * 用法：
  *   node scripts/check-architecture.mjs            # 全量
@@ -508,7 +512,64 @@ function check() {
     const targets = edges.get(module.id) ?? new Set();
     edges.set(module.id, targets);
 
+    // 未声明层门禁（堵「新目录天然逃逸」）：在 managed roots 下、不是 barrel、
+    // 也不是 .d.ts 声明文件，却落在任何已声明 layers 路径之外的源文件直接违规。
+    // 这样新增目录必须先在 policy 登记层归属（补 layers 路径），绕不开检查。
+    // layerOf 对未声明路径返回 null；contract 层文件本身是合法归属（lib 等只拦 null）。
+    const isBarrel = module.roots.some((root) => relativeFile === `${root}/index.ts`);
+    if (!isBarrel && !relativeFile.endsWith(".d.ts") && !importerLayer) {
+      const exception = findException(policy, "undeclared-layer-file", relativeFile);
+      if (!exception || isExpired(exception, new Date())) {
+        violations.push({
+          rule: "undeclared-layer-file",
+          file: relativeFile,
+          detail: module.id,
+          message: `文件未落在模块 ${module.id} 的任何已声明 layers 路径内；请将新目录先登记进 architecture-policy.yaml 的 layers，再写代码${exception ? `（例外 ${exception.id} 已于 ${exception.expires} 到期）` : ""}`,
+        });
+      }
+    }
+
     for (const specifier of importSpecifiers(source)) {
+      // ui 实现导入门禁：ui 模块（以及 desktop 的 renderer 入口）只能经契约与
+      // client 代理消费服务，禁止 import @vela/services/node（Host 实现入口）或用
+      // 相对路径直连 services/client 的实现文件。这是 deep-import 之外再补的一道：
+      // deep-import 只拦未声明公开入口的深导入，而 @vela/services/node 本就在
+      // services 的 publicEntrypoints 里（供 Host 侧导入），ui 误用它不会被 deep-import 拦住。
+      const isUiFile =
+        module.id === "ui" || relativeFile.startsWith("apps/desktop/src/renderer/");
+      if (isUiFile) {
+        const isServicesNode = specifier === "@vela/services/node";
+        // 相对导入解析到目标文件的绝对路径后，只要落在其它模块 roots 内且非本模块，
+        // 就视为直连实现（夹具里 alpha/beta、真实仓里 services/client 同理）。
+        // 判定口径比「只匹配 services/client 字面」宽，是为了让门禁对夹具与
+        // 将来新增的被依赖模块同样生效；合法的跨模块走公开入口会被 deep-import
+        // 规则放行，但 ui 层连公开入口的 node 实现也不应碰——这正是本规则的增量。
+        let resolvesToImpl = false;
+        if (specifier.startsWith(".")) {
+          const resolvedAbs = toPosix(resolve(dirname(file), specifier));
+          for (const m of policy.modules) {
+            if (m.id === module.id) continue;
+            for (const root of m.roots) {
+              if (resolvedAbs.includes(`/${root}/`) || resolvedAbs.endsWith(`/${root}`)) {
+                resolvesToImpl = true;
+              }
+            }
+          }
+          // 真实仓口径兜底：相对路径字面命中 services/client 源码目录。
+          if (/packages\/(services|client)\/src\//.test(resolvedAbs)) resolvesToImpl = true;
+        }
+        if (isServicesNode || resolvesToImpl) {
+          const exception = findException(policy, "ui-implementation-import", relativeFile);
+          if (!exception || isExpired(exception, new Date())) {
+            violations.push({
+              rule: "ui-implementation-import",
+              file: relativeFile,
+              detail: specifier,
+              message: "ui 层禁止直连 service/client 实现文件；请经 shared 契约与 client 代理消费",
+            });
+          }
+        }
+      }
       // domain 层禁止 IO / 定时器 / electron（type-only 导入放行）
       if (
         importerLayer === "domain" &&

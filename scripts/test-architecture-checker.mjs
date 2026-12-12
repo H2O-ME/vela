@@ -42,6 +42,17 @@ function runChecker(policyText) {
     writeFileSync(join(fixture, "packages/beta/src/deep.ts"), "export const betaDeep = 2;\n");
     writeFileSync(join(fixture, "packages/beta/src/consumer.ts"), 'import "@vela/alpha/deep";\n');
 
+    // 两个新规则的违规样本：
+    // - newdir/ 是 alpha 里未登记进 layers 的目录 → undeclared-layer-file
+    // - ui 层文件直连 service 实现（相对路径进 beta/src）→ ui-implementation-import
+    mkdirSync(join(fixture, "packages/alpha/src/newdir"), { recursive: true });
+    writeFileSync(join(fixture, "packages/alpha/src/newdir/rogue.ts"), "export const rogue = 1;\n");
+    mkdirSync(join(fixture, "packages/ui/src"), { recursive: true });
+    writeFileSync(
+      join(fixture, "packages/ui/src/bad.ts"),
+      'import { betaDeep } from "../../beta/src/deep.js";\nvoid betaDeep;\n',
+    );
+
     writeFileSync(join(fixture, "architecture-policy.yaml"), policyText.replaceAll("__ROOT__", fixture));
 
     try {
@@ -73,10 +84,11 @@ modules:
   - id: alpha
     roots: [packages/alpha/src]
     managed: true
-    requires: []
+    requires: [ui]
     publicEntrypoints:
       - packages/alpha/src/index.ts
-    layers: { contract: . }
+    layers:
+      contract: [index.ts, importer.ts, deep.ts, consumer.ts, long.ts]
     owner: test
 
   - id: beta
@@ -86,6 +98,16 @@ modules:
     publicEntrypoints:
       - packages/beta/src/index.ts
     layers: { contract: . }
+    owner: test
+
+  - id: ui
+    roots: [packages/ui/src]
+    managed: true
+    requires: [beta, alpha]
+    publicEntrypoints:
+      - packages/ui/src/index.ts
+    layers:
+      ui: [bad.ts]
     owner: test
 
 exceptions: []
@@ -119,6 +141,8 @@ expect("reports deep-import", /deep-import/.test(output));
 expect("resolves scoped package subpaths", output.includes('import "@vela/alpha/deep"'));
 expect("retains edges from different files and relative imports", /\[cycle\]/.test(output));
 expect("reports max-file-lines", /max-file-lines/.test(output));
+expect("reports undeclared-layer-file", /undeclared-layer-file/.test(output));
+expect("reports ui-implementation-import", /ui-implementation-import/.test(output));
 
 console.log("");
 if (failures.length > 0) {

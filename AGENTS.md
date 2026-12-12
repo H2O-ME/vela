@@ -44,3 +44,42 @@ Vela 是本地桌面 Agent 工作台。用户选定项目目录、配置模型�
 ## 参考 ZCode 的方法
 
 对齐某项体验时，记录 ZCode 的具体源码位置和用户动作，再检查 Vela 是否具备相同的状态、权限与数据来源。例如对齐「重开窗口后恢复会话」时，逐项看谁持有任务、谁重建投影、谁释放旧连接。验收使用 Vela 的桌面入口。两边的包名、启动命令和协议版本各自以本仓库为准。[ZCode 工程约定](https://github.com/zai-org/ZCode/blob/main/AGENTS.md) · [连接实现](https://github.com/zai-org/ZCode/blob/main/packages/client/src/messageport.ts) · [会话协议](https://github.com/zai-org/ZCode/blob/main/packages/shared/src/zcode-protocol-v4/snapshot.ts)
+
+## ZCode 对齐决策协议（动代码前）
+
+最高原则：**Vela 的架构、目录、协议、命名、校验方式一律对齐 `D:/web/zcode-ui-reference`。** 模型开发新功能最大的风险不是写错代码，而是在 Vela 里找一个「能跑的等效替代」绕过 ZCode 的真实分层——例如在 UI 组件里硬编码本该走 Host 服务的目录、用前端 `useState`/localStorage 冒充 Host 状态所有者、从渲染行倒推本该结构化下发的运行时事实、用正则猜后端已结构化的数据。动任何状态/跨层改动前，先回答这 8 个问题（对齐 ZCode `.agents/skills/architecture-governance` 的决策协议）：
+
+| 问题 | 要答什么 |
+| --- | --- |
+| 行为 | 哪个 ZCode 文件定义了这个行为？用户动作与验收用例是什么？先在 `D:/web/zcode-ui-reference` 找到同名概念的真实实现，再看 Vela 的对应链路缺哪一层 |
+| 所有者 | 哪一个模块/服务拥有这份可变状态并接受写入？其他层只读它的契约、发命令，不另存第二份队列/缓存/派生真相 |
+| 契约 | 最小的 typed 读/写/事件契约是什么、谁允许调用？新增跨进程能力必须四层同时落：shared 频道+schema → services contract+实现+Host 注册 → client 代理 → UI 消费 |
+| 层 | 新文件属于哪一层（contract < domain < app < adapters < ui）？导入只能向低层走公开入口；需要 `await` 就不是 domain，知道自己是 sqlite/MessagePort/timer 就是 adapters |
+| 复用 | 现有哪条命令/服务/hook/适配器已经表达了这件事？新路径必须先说明为什么不能复用已有路径 |
+| 时间 | 事件顺序、幂等键、stale-result 规则、重试边界、replay/resume 边界写清在动手前 |
+| 投递 | 桌面 continuous 直播与可恢复 replay 语义是否分别保住？快照与增量两条传输路径都要核 |
+| 上下文 | 哪些契约/spec/测试足以支撑实现而不通读整模块？证据不足时扩大阅读面，而不是猜 |
+
+有状态或跨边界的改动，动手前在计划或提交说明里写下：所有者、命令路径、派生视图来源、顺序/幂等、契约与测试集合。
+
+出现「Vela 没有 ZCode 有的架构」时，结论不是在 Vela 里找替代品，而是按 ZCode 分层补齐链路；若一期明确不做，在 [docs/zcode-deviations.md](docs/zcode-deviations.md) 登记偏离并写清边界（禁止自创的范围），登记前禁止在 UI 里先做局部交互冒充已实现。
+
+## 反模式（设计阶段拒绝）
+
+- 渲染进程/UI 组件写持久化、运行时状态或第二套队列（偏好类状态必须经 shared 契约落 Host 服务，见偏离清单登记项）；
+- 两个服务接受同一命令、或两处都声称拥有同一状态字段；
+- 新建 cache、event-bus、轮询、定时器调度去重复已有路径（时间/草稿/滚动记忆已有 `secondClock`/`composerDrafts`/`chatSessionScrollMemory` 等共享机制，先查再造）；
+- domain 对象直接 import 文件系统/进程/网络/timer/平台 API；
+- 跨模块深导入只是为了躲开定义契约（跨模块只能走 policy 的 `publicEntrypoints`）；
+- 从展示数据倒推运行时事实（渲染行、文本内容），而 Host 协议已有结构化字段时必须消费结构化字段；
+- 拼字符串/猜分隔符/正则解析去代替已有的结构化工具与协议解析；
+- 没有显式迁移边界就跨多个模块做大范围重构。
+
+## 扩容护栏
+
+- 单文件 600 行上限由 `architecture:check` 机械执行；450 行以上文件动手前先评估按关注点拆分，禁止「再塞一把」顶格（当前 450–599 行高危清单见偏离清单末尾的膨胀基线）；
+- 例外（`architecture-policy.yaml` 的 `exceptions`）必须有 `reason` 与到期日，到期三选一：续期写明理由、按关注点拆分、或删除；
+- 类公共方法超过 24 个即拆类或引入 facade；单函数体超过约 150 行应拆为按关注点命名的私有方法或独立模块；
+- 新增源文件必须落在 policy 已声明 `roots`/`layers` 的目录内；需要新目录时先在 policy 登记模块与层，再写代码（检查器对未声明层文件报 `undeclared-layer-file`）；
+- UI 层禁止直连 service 实现（`@vela/services/node`、相对路径进 services 实现文件），只能经契约与 client 代理（检查器规则 `ui-implementation-import`）；
+- 已知未机械执行的 policy 声明（`maxPublicMethods`）动手修改 policy 时必须同步检查器实现或删除声明，禁止长期保留纸面规则误导评审。
