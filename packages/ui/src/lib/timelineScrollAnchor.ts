@@ -183,3 +183,76 @@ export function shouldTriggerLoadOlder(input: {
     input.scrollTop <= (input.triggerPx ?? LOAD_OLDER_TRIGGER_PX)
   );
 }
+
+// ── 虚拟化补偿（照 ZCode `timelineScrollAnchor.ts` 后半段） ──
+
+/**
+ * virtualizer 动态测高后的滚动补偿裁决。
+ * 宽度 resize 会让多条消息在相邻帧分批测高；此时逐条补偿 scrollTop 会形成可见抖动。
+ */
+export function shouldAdjustVirtualizerForItemSizeChange(input: {
+  following: boolean;
+  suppressAdjustment: boolean;
+  contentWidthChanging: boolean;
+  itemEnd: number;
+  scrollTop: number;
+}): boolean {
+  if (
+    input.suppressAdjustment ||
+    input.following ||
+    input.contentWidthChanging
+  ) {
+    return false;
+  }
+  return input.itemEnd <= input.scrollTop;
+}
+
+export interface PrependVirtualAnchor {
+  key: string;
+  /** 锚点 measurement 起点相对视口顶部的偏移。 */
+  offsetTop: number;
+  start: number;
+}
+
+/**
+ * 同一稳定 key 在 prepend 后需要施加的 scrollTop 修正量。
+ * 以触发瞬间保存的视口偏移计算绝对目标，再减实时 scrollTop，
+ * 避免把中间位移重复计入。
+ */
+export function prependVirtualAnchorAdjustment(
+  previous: PrependVirtualAnchor,
+  next: PrependVirtualAnchor,
+  currentScrollTop: number,
+): number | null {
+  if (previous.key !== next.key) return null;
+  if (
+    !Number.isFinite(previous.offsetTop) ||
+    !Number.isFinite(next.start) ||
+    !Number.isFinite(currentScrollTop)
+  ) {
+    return null;
+  }
+  return next.start - previous.offsetTop - currentScrollTop;
+}
+
+export interface PrependAnchorInput {
+  prevFirstRowId: number | null;
+  nextFirstRowId: number | null;
+  prevTotalSize: number;
+  nextTotalSize: number;
+}
+
+/**
+ * 前插后的 scrollTop 平移量。仅当「首行 rowId 变小」（真前插）时返回正平移；
+ * 追加/替换/清空/首帧一律 null（不动滚动位置，交给底部锚定逻辑）。
+ */
+export function prependScrollAdjustment(
+  input: PrependAnchorInput,
+): number | null {
+  if (input.prevFirstRowId === null || input.nextFirstRowId === null) {
+    return null;
+  }
+  if (input.nextFirstRowId >= input.prevFirstRowId) return null;
+  const delta = input.nextTotalSize - input.prevTotalSize;
+  return delta > 0 ? delta : null;
+}

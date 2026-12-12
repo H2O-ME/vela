@@ -91,6 +91,10 @@ export const conversationMessages = {
   "chat.attachments.preview.loadingText": "正在加载文本预览…",
   "chat.attachments.preview.unavailable": "这张图片已无法预览。",
   "chat.attachments.preview.unavailableText": "这个附件已无法预览。",
+  "markdownImage.previous": "上一张图片",
+  "markdownImage.next": "下一张图片",
+  "chat.message.expand": "展开",
+  "chat.message.collapse": "收起",
   // 助手正文操作行（ZCode ConversationAssistantTextActions 的 Vela 子集：复制 + 时间）。
   "chat.message.copy": "复制",
   // Git 变更胶囊（照 ZCode `StatusCapsule id="git"`）。

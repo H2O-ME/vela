@@ -4,20 +4,19 @@ import { FileText, ImageIcon, LoaderCircle } from "lucide-react";
 import type { ChatAttachmentRef } from "@vela/shared";
 import { useDismissOnApprovalNavigation, useVelaServices } from "../store/StoreProvider.js";
 import { t } from "../i18n/messages.js";
+import { ImageGalleryDialog } from "./ImageGalleryDialog.js";
 
 /**
  * 用户消息附件（照 ZCode `ConversationRowView` 的 `UserInputAttachmentList`）。
  *
- * - 图片：80×80 缩略图卡（size-20 / rounded-xl / 内描边），点击打开大图预览；
+ * - 图片：80×80 缩略图卡（size-20 / rounded-xl / 内描边），点击打开多图画廊
+ *   （ImageGalleryDialog：初始索引 + 左右切换 + 键盘，照 ZCode
+ *   `ImagePreviewDialog` 导航子集；无视频/pdf 分支因 Vela 一期无此类型）；
  * - 文本文件：圆角 pill（图标 + 文件名），点击按需读取并预览正文；
  * - 行里只有引用元数据，字节在打开时才经附件服务读取。
- *
- * 与 ZCode 的差异：Vela 一期只有图片与文本附件，因此没有视频首帧、PDF、
- * 音频与左右切换的 gallery；预览是单张 lightbox，不是媒体画廊。
  */
 
 type PreviewState =
-  | { kind: "image"; name: string; url: string }
   | { kind: "text"; name: string; status: "loading" | "error" }
   | { kind: "text"; name: string; status: "ready"; content: string };
 
@@ -29,8 +28,11 @@ export function UserInputAttachments({
   const { attachmentService } = useVelaServices();
   const [thumbnails, setThumbnails] = useState<Record<string, string>>({});
   const [preview, setPreview] = useState<PreviewState | null>(null);
-  useDismissOnApprovalNavigation(preview !== null, () => setPreview(null));
-  const [imageError, setImageError] = useState(false);
+  const [galleryIndex, setGalleryIndex] = useState<number | null>(null);
+  useDismissOnApprovalNavigation(preview !== null || galleryIndex !== null, () => {
+    setPreview(null);
+    setGalleryIndex(null);
+  });
 
   const imageAttachments = attachments.filter(
     (attachment) => attachment.kind === "image",
@@ -107,13 +109,10 @@ export function UserInputAttachments({
                 title={attachment.name}
                 aria-label={t("chat.attachments.preview.open")}
                 onClick={() => {
-                  if (!thumbnail) return;
-                  setImageError(false);
-                  setPreview({
-                    kind: "image",
-                    name: attachment.name,
-                    url: thumbnail,
-                  });
+                  const idx = imageAttachments.findIndex(
+                    (a) => a.id === attachment.id,
+                  );
+                  if (idx >= 0) setGalleryIndex(idx);
                 }}
                 className="relative size-20 cursor-pointer overflow-hidden rounded-xl bg-[var(--color-surface)] p-0 transition-colors after:pointer-events-none after:absolute after:inset-0 after:rounded-xl after:border after:border-[var(--color-border)] after:content-[''] hover:bg-[var(--color-surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-input-border-focused)]"
               >
@@ -166,26 +165,7 @@ export function UserInputAttachments({
                 if (event.target === event.currentTarget) setPreview(null);
               }}
             >
-              {preview.kind === "image" ? (
-                <div className="flex max-h-full max-w-full flex-col items-center gap-2">
-                  {imageError ? (
-                    <span className="rounded-lg bg-[var(--color-panel)] px-3 py-2 text-ui-base text-[var(--color-foreground-subtle)]">
-                      {t("chat.attachments.preview.unavailable")}
-                    </span>
-                  ) : (
-                    <img
-                      src={preview.url}
-                      alt={preview.name}
-                      onError={() => setImageError(true)}
-                      className="max-h-[82vh] max-w-[92vw] rounded-lg object-contain shadow-[var(--shadow-menu)]"
-                    />
-                  )}
-                  <span className="max-w-[80vw] truncate text-ui-sm text-white/80">
-                    {preview.name}
-                  </span>
-                </div>
-              ) : (
-                <div className="flex max-h-[82vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-[var(--color-border)] bg-[var(--color-panel)] shadow-[var(--shadow-menu)]">
+              <div className="flex max-h-[82vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-[var(--color-border)] bg-[var(--color-panel)] shadow-[var(--shadow-menu)]">
                   <div className="flex h-10 flex-none items-center gap-2 border-b border-[var(--color-border)] px-3">
                     <FileText
                       className="size-4 shrink-0 text-[var(--color-foreground-subtle)]"
@@ -214,12 +194,23 @@ export function UserInputAttachments({
                       </pre>
                     )}
                   </div>
-                </div>
-              )}
+              </div>
             </div>,
             document.body,
           )
         : null}
+
+      <ImageGalleryDialog
+        items={imageAttachments.flatMap((a) => {
+          const url = thumbnails[a.id];
+          return url ? [{ name: a.name, url }] : [];
+        })}
+        initialIndex={galleryIndex ?? 0}
+        open={galleryIndex !== null}
+        onOpenChange={(open) => {
+          if (!open) setGalleryIndex(null);
+        }}
+      />
     </div>
   );
 }

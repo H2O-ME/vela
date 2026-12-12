@@ -14,11 +14,19 @@ import type { ConversationRow } from "@vela/shared";
 export interface TurnNavigatorItem {
   key: string;
   turnId: string;
+  /** 所在轮在 renderUnits 中的下标（虚拟几何判 active 用）。 */
+  unitIndex: number;
   rowId: number;
   userPreview: string;
   assistantPreview: string;
   assistantPreviewKind: "text" | "running" | "empty";
   isRunning: boolean;
+}
+
+export interface TurnNavigatorVirtualItem {
+  index: number;
+  start: number;
+  size: number;
 }
 
 export interface TurnNavigatorLabels {
@@ -132,7 +140,7 @@ export function buildTurnNavigatorItems(
     }
   }
 
-  return buckets.flatMap((bucket) => {
+  return buckets.flatMap((bucket, unitIndex) => {
     if (bucket.queries.length === 0) return [];
     const hasAssistantText = bucket.assistantTexts.length > 0;
     const assistantPreview = hasAssistantText
@@ -149,6 +157,7 @@ export function buildTurnNavigatorItems(
     return bucket.queries.map((query, queryIndex) => ({
       key: `${bucket.turnId}:query:${query.rowId}`,
       turnId: bucket.turnId,
+      unitIndex,
       rowId: query.rowId,
       userPreview: buildPreviewText([query.text], labels.userFallback),
       assistantPreview,
@@ -224,4 +233,65 @@ export function resolveActiveQueryRowId(
   }
 
   return (nearest ?? before ?? after)?.rowId;
+}
+
+/**
+ * 虚拟几何下的 active 单元（照 ZCode
+ * `resolveConversationTurnNavigatorActiveUnitIndex`）：视口内可见单元里
+ * 距视口顶部最近者；无可见交集时退到顶部附近单元。
+ * items 按 unitIndex 升序（同轮多 query 共享 unitIndex），二分定位首项。
+ */
+export function resolveActiveUnitIndex(input: {
+  items: readonly TurnNavigatorItem[];
+  virtualItems: readonly TurnNavigatorVirtualItem[];
+  scrollOffsetPx: number;
+  viewportHeightPx: number;
+}): number | undefined {
+  const { items, virtualItems } = input;
+  if (items.length === 0) return undefined;
+
+  const lowerBound = (unitIndex: number) => {
+    let low = 0;
+    let high = items.length;
+    while (low < high) {
+      const middle = (low + high) >>> 1;
+      if (items[middle]!.unitIndex < unitIndex) low = middle + 1;
+      else high = middle;
+    }
+    return low;
+  };
+  const viewportStart = nonNegative(input.scrollOffsetPx);
+  const viewportEnd =
+    viewportStart + Math.max(1, nonNegative(input.viewportHeightPx));
+
+  let activeUnitIndex: number | undefined;
+  let activeDistance = Number.POSITIVE_INFINITY;
+  for (const virtualItem of virtualItems) {
+    const item = items[lowerBound(virtualItem.index)];
+    if (item?.unitIndex !== virtualItem.index) continue;
+    const rowStart = nonNegative(virtualItem.start);
+    const rowEnd = rowStart + Math.max(1, nonNegative(virtualItem.size));
+    if (rowEnd < viewportStart || rowStart > viewportEnd) continue;
+    const distanceToViewportStart =
+      rowStart <= viewportStart ? 0 : rowStart - viewportStart;
+    if (distanceToViewportStart < activeDistance) {
+      activeUnitIndex = item.unitIndex;
+      activeDistance = distanceToViewportStart;
+    }
+  }
+
+  if (activeUnitIndex !== undefined) return activeUnitIndex;
+
+  const topVirtualIndex = virtualItems.find((item) => {
+    const rowStart = nonNegative(item.start);
+    const rowEnd = rowStart + Math.max(1, nonNegative(item.size));
+    return rowEnd >= viewportStart && rowStart <= viewportEnd;
+  })?.index;
+  if (topVirtualIndex === undefined) return items[0]?.unitIndex;
+
+  return (
+    items[lowerBound(topVirtualIndex)]?.unitIndex ??
+    items.at(-1)?.unitIndex ??
+    items[0]?.unitIndex
+  );
 }

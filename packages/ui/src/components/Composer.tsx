@@ -1,14 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ArrowUp,
-  FileText,
-  LoaderCircle,
   Pencil,
   Plus,
   Square,
   X,
 } from "lucide-react";
-import { formatAttachmentSize } from "@vela/shared";
 import { useVelaStore } from "../store/StoreProvider.js";
 import { selectComposerText, selectQueueEditing } from "../store/selectors.js";
 import { composerScopeKey } from "../lib/composerDrafts.js";
@@ -38,6 +35,8 @@ import { ComposerContextUsage } from "./ComposerContextUsage.js";
 import { useComposerAssist } from "./ComposerAssist.js";
 import { useAppSlashCommands } from "./useAppSlashCommands.js";
 import { useComposerAttachments } from "./useComposerAttachments.js";
+import { ComposerAttachmentsBar } from "./ComposerAttachmentsBar.js";
+import { ImageGalleryDialog } from "./ImageGalleryDialog.js";
 import { useToolbarShortcuts } from "./useToolbarShortcuts.js";
 
 /**
@@ -148,6 +147,7 @@ export function Composer({
   // 添加上上下文 / @ 文件 / / 斜杠命令共用一套建议面板（ZCode PromptActionMenu + MentionPanel）。
   // 「附件」是 + 菜单「添加」分区的动作项：选中后打开文件选择，上传走附件服务。
   const attachments = useComposerAttachments({ disabled });
+  const [attachmentPreviewIndex, setAttachmentPreviewIndex] = useState<number | null>(null);
   const assist = useComposerAssist({
     setText,
     textareaRef,
@@ -299,71 +299,27 @@ export function Composer({
           accept="image/png,image/jpeg,image/webp,image/gif,text/*,.md,.json,.yaml,.yml,.ts,.tsx,.js,.jsx,.mjs,.cjs,.py,.rs,.go,.java,.kt,.c,.cc,.cpp,.h,.hpp,.cs,.swift,.php,.css,.scss,.html,.htm,.vue,.svelte,.sql,.sh,.bash,.ps1,.bat,.log,.csv,.toml,.ini,.conf,.env,.xml,.graphql,.proto,.lua,.dart"
         />
 
-        {/* 附件 chips（ZCode ChatPromptEditor topContent）：图片显示本地缩略图，
-          上传中显示进度态，失败项保留在原地供移除。 */}
+        {/* 附件条（ZCode v4 ConversationComposer 的 <Attachment> 分型）：
+          媒体 48px grid 方卡、文件 inline 横卡，见 ComposerAttachmentsBar。 */}
         {attachments.items.length > 0 ? (
-          <div className="flex flex-wrap gap-2">
-            {attachments.items.map((item) => (
-              <div
-                key={item.localId}
-                title={item.error ?? item.name}
-                className={cn(
-                  "relative flex max-w-[240px] items-center gap-2 rounded-xl border bg-[var(--color-surface)] py-1 pl-1 pr-7",
-                  item.status === "error"
-                    ? "border-[var(--color-danger)]/40"
-                    : "border-[var(--color-border)]",
-                )}
-              >
-                {item.kind === "image" && item.previewUrl ? (
-                  <img
-                    src={item.previewUrl}
-                    alt={item.name}
-                    className="size-8 shrink-0 rounded-lg object-cover"
-                  />
-                ) : (
-                  <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-[var(--color-surface-hover)] text-[var(--color-foreground-subtle)]">
-                    {item.status === "uploading" ? (
-                      <LoaderCircle
-                        className="size-4 animate-spin"
-                        strokeWidth={1.8}
-                      />
-                    ) : (
-                      <FileText className="size-4" strokeWidth={1.8} />
-                    )}
-                  </span>
-                )}
-                <span className="min-w-0">
-                  <span className="block truncate text-ui-sm text-[var(--color-foreground)]">
-                    {item.name}
-                  </span>
-                  <span
-                    className={cn(
-                      "block truncate text-ui-xs",
-                      item.status === "error"
-                        ? "text-[var(--color-danger)]"
-                        : "text-[var(--color-foreground-subtlest)]",
-                    )}
-                  >
-                    {item.status === "error"
-                      ? item.error
-                      : item.status === "uploading"
-                        ? t("chat.attachments.uploading")
-                        : formatAttachmentSize(item.sizeBytes)}
-                  </span>
-                </span>
-                <button
-                  type="button"
-                  aria-label={t("chat.attachments.remove")}
-                  title={t("chat.attachments.remove")}
-                  onClick={() => attachments.remove(item.localId)}
-                  className="absolute right-1.5 top-1.5 flex size-4 items-center justify-center rounded text-[var(--color-foreground-subtle)] transition-colors hover:text-[var(--color-foreground)]"
-                >
-                  <X className="size-3" strokeWidth={2} />
-                </button>
-              </div>
-            ))}
-          </div>
+          <ComposerAttachmentsBar
+            items={attachments.items}
+            onRemove={(localId) => attachments.remove(localId)}
+            onOpenMedia={(index) => setAttachmentPreviewIndex(index)}
+          />
         ) : null}
+        <ImageGalleryDialog
+          items={attachments.items.flatMap((item) =>
+            item.kind === "image" && item.previewUrl
+              ? [{ name: item.name, url: item.previewUrl }]
+              : [],
+          )}
+          initialIndex={attachmentPreviewIndex ?? 0}
+          open={attachmentPreviewIndex !== null}
+          onOpenChange={(open) => {
+            if (!open) setAttachmentPreviewIndex(null);
+          }}
+        />
 
         {/* 队列编辑态横幅：此时发送不会新建 turn，而是原地替换被编辑的队列项。 */}
         {queueEditing ? (

@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 import {
   buildFileMentionMarkdown,
   buildSkillMentionMarkdown,
+  formatSkillMentionDisplayLabel,
   mentionTextParts,
   parseMentionMarkdown,
 } from "../src/lib/mentionMarkdown.js";
@@ -48,6 +49,15 @@ describe("mention markdown roundtrip", () => {
     assert.deepEqual(parseMentionMarkdown("普通文本"), [
       { type: "text", text: "普通文本" },
     ]);
+  });
+
+  it("skill display label humanizes hyphen/underscore names (ZCode formatSkillMentionDisplayLabel)", () => {
+    assert.equal(formatSkillMentionDisplayLabel("code-review"), "Code Review");
+    assert.equal(formatSkillMentionDisplayLabel("my_skill_name"), "My Skill Name");
+    assert.equal(formatSkillMentionDisplayLabel("Already Readable"), "Already Readable");
+    assert.equal(formatSkillMentionDisplayLabel("single"), "Single");
+    assert.equal(formatSkillMentionDisplayLabel(""), "");
+    assert.equal(formatSkillMentionDisplayLabel("  padded  "), "Padded");
   });
 
   it("inline @ and / tokens map to mention/command", () => {

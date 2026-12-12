@@ -13,8 +13,10 @@ import { cn } from "../lib/cn.js";
 import {
   buildTurnNavigatorItems,
   resolveActiveQueryRowId,
+  resolveActiveUnitIndex,
   type TurnNavigatorItem,
 } from "../lib/turnNavigator.js";
+import type { TurnGroup } from "../lib/turnGroups.js";
 import { t } from "../i18n/messages.js";
 
 /**
@@ -64,18 +66,38 @@ function barVisualState(visualDistance: number | undefined): {
   return { colorTone: "muted", opacity: 0.58, scaleX: 1 };
 }
 
+export interface TurnNavigatorVirtualItemGeometry {
+  index: number;
+  start: number;
+  size: number;
+}
+
 export function ConversationTurnNavigator({
   rows,
   scrollerRef,
   onReleaseFollowing,
   enabled = true,
+  virtualItems,
+  units,
+  onJumpToQuery,
 }: {
   rows: ConversationRow[];
   scrollerRef: RefObject<HTMLDivElement | null>;
   /** 跳转前解除贴底，避免流式正文下一次提交把视口拽回底部。 */
   onReleaseFollowing?: () => void;
   enabled?: boolean;
+  /**
+   * 虚拟几何（ZCode `virtualItems` 同职责）：有值时 active 用
+   * `resolveActiveUnitIndex` 二分判定，不再 querySelectorAll 全部锚点；
+   * 跳转走 `onJumpToQuery`（scrollToIndex），DOM 不在场也能定位。
+   */
+  virtualItems?: TurnNavigatorVirtualItemGeometry[];
+  /** 全部轮（unitIndex 来源校验；items 已带 unitIndex 时可缺席）。 */
+  units?: TurnGroup[];
+  /** 虚拟跳转入口；缺席时回退 DOM 锚点跳转（非虚拟路径）。 */
+  onJumpToQuery?: (rowId: number, behavior: ScrollBehavior) => void;
 }) {
+  void units;
   const items = useMemo(
     () =>
       buildTurnNavigatorItems(rows, {
@@ -131,9 +153,27 @@ export function ConversationTurnNavigator({
 
   useEffect(() => clearTimers, [clearTimers]);
 
+  const virtualMode = Boolean(virtualItems && virtualItems.length > 0);
+
   const syncActive = useCallback(() => {
     const element = scrollerRef.current;
     if (!element) return;
+    // 虚拟几何模式：用 virtualItems 二分判 active 单元，再映射到该单元首个 query。
+    if (virtualMode && virtualItems) {
+      const unitIndex = resolveActiveUnitIndex({
+        items,
+        virtualItems,
+        scrollOffsetPx: element.scrollTop,
+        viewportHeightPx: element.clientHeight,
+      });
+      if (unitIndex === undefined) return;
+      const nextItem = items.find((item) => item.unitIndex === unitIndex);
+      if (!nextItem) return;
+      setActiveRowId((current) =>
+        current === nextItem.rowId ? current : nextItem.rowId,
+      );
+      return;
+    }
     let anchors = anchorsRef.current;
     if (
       !anchors ||
@@ -163,7 +203,7 @@ export function ConversationTurnNavigator({
       element.clientHeight,
     );
     setActiveRowId((current) => (current === next ? current : next));
-  }, [queryIds, scrollerRef]);
+  }, [items, queryIds, scrollerRef, virtualItems, virtualMode]);
 
   // 行内容与结构都可能改变 query 的纵向位置（折叠/展开、正文增长、附件加载），
   // 因此每次 rows 变化都重测一次；滚动期间只读缓存节点，不重复 querySelectorAll。
@@ -233,6 +273,13 @@ export function ConversationTurnNavigator({
 
   const jumpToItem = useCallback(
     (item: TurnNavigatorItem, behavior: ScrollBehavior) => {
+      // 虚拟模式：走 scrollToIndex（DOM 不在场也能定位）；否则回退锚点几何。
+      if (onJumpToQuery) {
+        onJumpToQuery(item.rowId, behavior);
+        setActiveRowId(item.rowId);
+        closeCard();
+        return;
+      }
       const element = scrollerRef.current;
       if (!element) return;
       onReleaseFollowing?.();
@@ -249,7 +296,7 @@ export function ConversationTurnNavigator({
       setActiveRowId(item.rowId);
       closeCard();
     },
-    [closeCard, onReleaseFollowing, scrollerRef],
+    [closeCard, onJumpToQuery, onReleaseFollowing, scrollerRef],
   );
 
   if (!enabled || items.length < 2) return null;

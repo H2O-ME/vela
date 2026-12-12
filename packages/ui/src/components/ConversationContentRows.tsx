@@ -5,19 +5,33 @@ import {
   useState,
   type CSSProperties,
 } from "react";
-import { Archive, Brain, Check, ChevronRight, Copy } from "lucide-react";
+import {
+  Archive,
+  Bot,
+  Brain,
+  Check,
+  ChevronRight,
+  Copy,
+  Goal,
+  ScrollText,
+  SquareSlash,
+  WandSparkles,
+} from "lucide-react";
 import type { ConversationRowOf } from "@vela/shared";
 import { cn } from "../lib/cn.js";
 import { formatMessageTimeLabel } from "../lib/messageTimeLabel.js";
 import { useSecondClock } from "../lib/secondClock.js";
 import {
+  formatSkillMentionDisplayLabel,
   mentionTextParts,
   type MentionTextPart,
 } from "../lib/mentionMarkdown.js";
+import { FileDisplayInline } from "../lib/fileDisplay.js";
 import { t } from "../i18n/messages.js";
 import { CollapsiblePanel } from "./ui/collapsible.js";
 import { MarkdownMessage } from "./MarkdownMessage.js";
 import { UserInputAttachments } from "./UserInputAttachments.js";
+import { UserInputBody } from "./UserInputBody.js";
 
 /**
  * 对话流的内容行（用户气泡 / 助手正文 / 思考 / 时间线标记）。
@@ -39,7 +53,9 @@ export function UserMessage({ row }: { row: ConversationRowOf<"userInput"> }) {
         ) : null}
         {row.text.length > 0 ? (
           <div className="flex max-w-full flex-col gap-2 rounded-xl rounded-tr-xs border border-[var(--color-border)] bg-[var(--color-surface)] px-4 py-3 text-ui-base leading-relaxed whitespace-pre-wrap break-words text-[var(--color-foreground)] select-text @min-[624px]/conversation:max-w-xl">
-            <UserMessageText text={row.text} />
+            <UserInputBody contentText={row.text} rowId={row.rowId}>
+              <UserMessageText text={row.text} />
+            </UserInputBody>
           </div>
         ) : null}
       </div>
@@ -74,6 +90,10 @@ function mentionChipClassName(part: MentionTextPart): string {
   }
 }
 
+function normalizeCommandMentionLabel(label: string): string {
+  return label.trim().replace(/^\/+/, "").toLowerCase();
+}
+
 function UserMessageText({ text }: { text: string }) {
   const parts = mentionTextParts(text);
   if (parts.length === 1 && parts[0]?.type === "text") return <>{text}</>;
@@ -83,21 +103,70 @@ function UserMessageText({ text }: { text: string }) {
         if (part.type === "text") {
           return <span key={index}>{part.text}</span>;
         }
-        const label =
-          part.type === "skill"
-            ? `$${part.label}`
-            : part.type === "command"
-              ? `/${part.label}`
-              : part.type === "mention"
-                ? `@${part.label}`
-                : part.label;
+        if (part.type === "file" || part.type === "directory") {
+          return (
+            <span
+              key={index}
+              data-mention-chip={part.type}
+              className={cn(MENTION_CHIP_CLASS, mentionChipClassName(part))}
+            >
+              <FileDisplayInline
+                path={part.label}
+                options={{
+                  className:
+                    "inline-flex min-w-0 max-w-full items-center gap-1 align-middle",
+                  iconSize: 16,
+                  kind: part.type === "directory" ? "directory" : "file",
+                  fileNameClassName:
+                    "truncate text-ui-base leading-[inherit] font-medium text-current",
+                }}
+              />
+            </span>
+          );
+        }
+        if (part.type === "skill") {
+          return (
+            <span
+              key={index}
+              data-mention-chip={part.type}
+              className={cn(MENTION_CHIP_CLASS, mentionChipClassName(part))}
+            >
+              <WandSparkles aria-hidden="true" className="size-4 shrink-0" />
+              {formatSkillMentionDisplayLabel(part.label)}
+            </span>
+          );
+        }
+        if (part.type === "mention") {
+          return (
+            <span
+              key={index}
+              data-mention-chip={part.type}
+              className={cn(MENTION_CHIP_CLASS, mentionChipClassName(part))}
+            >
+              <Bot
+                aria-hidden="true"
+                className="size-4 shrink-0"
+                strokeWidth={1.5}
+              />
+              {part.label}
+            </span>
+          );
+        }
+        const commandName = normalizeCommandMentionLabel(part.label);
         return (
           <span
             key={index}
             data-mention-chip={part.type}
             className={cn(MENTION_CHIP_CLASS, mentionChipClassName(part))}
           >
-            {label}
+            {commandName === "goal" || commandName === "target" ? (
+              <Goal aria-hidden="true" className="size-4 shrink-0" />
+            ) : commandName === "compact" ? (
+              <ScrollText aria-hidden="true" className="size-4 shrink-0" />
+            ) : (
+              <SquareSlash aria-hidden="true" className="size-4 shrink-0" />
+            )}
+            {part.label}
           </span>
         );
       })}

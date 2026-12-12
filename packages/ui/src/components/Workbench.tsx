@@ -398,6 +398,7 @@ export function Workbench() {
                         <ConversationTimeline
                           rows={rows}
                           sessionId={activeSessionId}
+                          workspacePath={activeProject?.rootPath ?? null}
                           running={control.phase === "running"}
                           waitingForPermission={pendingInteractions.length > 0}
                           hasOlder={hasOlder}

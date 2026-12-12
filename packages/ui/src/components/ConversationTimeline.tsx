@@ -1,39 +1,34 @@
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import { ArrowDown, LoaderCircle } from "lucide-react";
-import {
-  isSubagentDispatchToolName,
-  type ConversationRow,
-  type ConversationRowOf,
-  type TurnHeaderRow,
-} from "@vela/shared";
+import type { ConversationRow } from "@vela/shared";
 import { cn } from "../lib/cn.js";
 import type { OpenSubagentSideTabRequest } from "../lib/sidePaneTabs.js";
-import { pairSubagentRows } from "../lib/subagentRowPairing.js";
-import { splitPinnedAgentRows } from "../lib/agentRowPinning.js";
-import { PinnedAgentRowsView } from "./PinnedAgentRowsView.js";
 import { CONVERSATION_CONTENT_WIDTH_CLASS_NAME } from "../lib/conversationLayout.js";
-import { isRowRunning, isVisibleWorkRow } from "../lib/conversationRowVisibility.js";
 import { useStickToBottom } from "../lib/useStickToBottom.js";
 import { usePrependHistory } from "../lib/usePrependHistory.js";
 import { timelineScrollRequests } from "../lib/timelineScrollRequests.js";
 import { groupIntoTurns, type TurnGroup } from "../lib/turnGroups.js";
-import { t } from "../i18n/messages.js";
+import { TurnSection } from "./ConversationTurnSection.js";
 import {
-  AssistantTextActions,
-  BackgroundResultMessage,
-  ConversationRowView,
-  ToolCallRow,
-  ToolGroupRow,
-  type ToolGroupRowItem,
-} from "./ConversationRows.js";
-import { CollapsiblePanel } from "./ui/collapsible.js";
+  getConversationRowsPartition,
+  splitConversationTimelineLiveTail,
+} from "../lib/conversationRowsPartition.js";
+import {
+  TimelineRowHeightCache,
+  scopedHeightKey,
+} from "../lib/timelineRowHeightCache.js";
+import {
+  prependScrollAdjustment,
+  shouldAdjustVirtualizerForItemSizeChange,
+} from "../lib/timelineScrollAnchor.js";
+import { t } from "../i18n/messages.js";
+import { buildChatSessionScrollMemoryKey } from "../lib/chatSessionScrollMemory.js";
+import { WorkingIndicator } from "./ConversationTurnStatus.js";
+
 import { Button } from "./ui/button.js";
 import { ConversationTurnNavigator } from "./ConversationTurnNavigator.js";
-import { ConversationFileSummary } from "./ConversationFileSummary.js";
-import {
-  TurnHistoryStatus,
-  WorkingIndicator,
-} from "./ConversationTurnStatus.js";
+
 
 /**
  * 会话时间线。
@@ -49,20 +44,6 @@ import {
  * 旧实现把它画成居中分隔线并显示 token 数，是自造样式，这里移除。
  */
 
-type WorkRow = Exclude<
-  ConversationRow,
-  | ConversationRowOf<"turnHeader">
-  | ConversationRowOf<"userInput">
-  // 系统提醒只在模型历史里可见（ZCode `uiVisibility: hidden` 同语义），
-  // 不进工作项分组：它会被当成一条"工作行"撑出间距。
-  | ConversationRowOf<"systemReminder">
->;
-
-
-type WorkEntry =
-  | { kind: "row"; row: WorkRow }
-  | { kind: "toolGroup"; key: string; rows: ToolGroupRowItem[] };
-
 /** 距顶部多近算"到顶"（阈值定义在 timelineScrollAnchor，这里只做触发）。 */
 
 export function ConversationTimeline({
@@ -70,6 +51,7 @@ export function ConversationTimeline({
   emptyState,
   bottomDock,
   sessionId = null,
+  workspacePath = null,
   running = false,
   waitingForPermission = false,
   hasOlder = false,
@@ -80,6 +62,8 @@ export function ConversationTimeline({
   centeredEmptyLayout = false,
 }: {
   rows: ConversationRow[];
+  /** 工作区根路径（滚动记忆键的 workspace 段）；缺席退化为 session 键。 */
+  workspacePath?: string | null;
   /** 仅在 rows 为空时渲染，可为 null。 */
   emptyState?: React.ReactNode;
   /** 草稿空态：emptyState 与 dock 整体居中（ZCode responsiveCenteredEmptyLayout），只摆位不重挂 composer。 */
@@ -106,12 +90,22 @@ export function ConversationTimeline({
   /** Agent/Task 行 → 打开子会话只读时间线（ZCode agentSummaryAction 同职责）。 */
   onOpenChildSession?: (request: OpenSubagentSideTabRequest) => void;
 }) {
+  // 滚动记忆键（照 ZCode buildChatSessionScrollMemoryKey）：workspace+session。
+  // 无 workspacePath 时退化为 session 键；草稿（无 session）为 null 不记忆。
+  const scrollMemoryKey = useMemo(
+    () =>
+      buildChatSessionScrollMemoryKey({
+        workspacePath: workspacePath ?? "",
+        sessionId,
+      }),
+    [sessionId, workspacePath],
+  );
   const {
     ref: scroller,
     following,
     scrollToBottom,
     releaseFollowing,
-  } = useStickToBottom(rows, sessionId);
+  } = useStickToBottom(rows, scrollMemoryKey);
   const dockRef = useRef<HTMLDivElement>(null);
   const hasBottomDock = Boolean(bottomDock);
   const turns = useMemo(() => groupIntoTurns(rows), [rows]);
@@ -125,6 +119,167 @@ export function ConversationTimeline({
     [rows],
   );
   const showWorking = running && !waitingForPermission;
+
+  // ── 虚拟化（照 ZCode ConversationTimeline 装配） ──
+  // 历史轮进虚拟列表（overscan 2 轮），最后一轮留 normal-flow live tail：
+  // 流式长高时 live tail 不经 ResizeObserver 滞后回填，底部不跳。
+  // centeredEmptyLayout（草稿居中）不进虚拟化——轮数通常为 0/1 且布局依赖
+  // flex 居中 spacer，虚拟偏移会打乱居中（ZCode 同样在空态走非虚拟分支）。
+  const useVirtualHistory = !centeredEmptyLayout && turns.length > 1;
+  const partition = useMemo(
+    () => getConversationRowsPartition(turns),
+    [turns],
+  );
+  const { virtualizedUnits, liveUnit } = useMemo(
+    () =>
+      useVirtualHistory
+        ? splitConversationTimelineLiveTail(partition, turns)
+        : { virtualizedUnits: [] as TurnGroup[], liveUnit: null as TurnGroup | null },
+    [partition, turns, useVirtualHistory],
+  );
+  const sessionKey = sessionId ?? "draft";
+  const heightCacheRef = useRef<TimelineRowHeightCache | null>(null);
+  if (heightCacheRef.current === null) {
+    heightCacheRef.current = new TimelineRowHeightCache();
+  }
+  const virtualizedUnitsRef = useRef(virtualizedUnits);
+  virtualizedUnitsRef.current = virtualizedUnits;
+  const getItemKey = useCallback(
+    (index: number) => virtualizedUnitsRef.current[index]?.key ?? index,
+    [],
+  );
+  const estimateSize = useCallback(
+    (index: number) =>
+      heightCacheRef.current?.estimate(
+        scopedHeightKey(sessionKey, virtualizedUnitsRef.current[index]?.key),
+        scroller.current?.clientHeight || 72,
+      ) ?? 72,
+    [sessionKey, scroller],
+  );
+  const measureElement = useCallback(
+    (element: Element, entry: ResizeObserverEntry | undefined) => {
+      const height =
+        entry?.borderBoxSize?.[0]?.blockSize ??
+        entry?.contentRect.height ??
+        element.getBoundingClientRect().height;
+      const indexAttr = element.getAttribute("data-index");
+      const unit =
+        indexAttr === null
+          ? undefined
+          : virtualizedUnitsRef.current[Number(indexAttr)];
+      const cacheKey = scopedHeightKey(sessionKey, unit?.key);
+      if (cacheKey !== undefined) {
+        heightCacheRef.current?.set(cacheKey, Math.round(height));
+      }
+      return Math.round(height);
+    },
+    [sessionKey],
+  );
+  const virtualizer = useVirtualizer({
+    count: virtualizedUnits.length,
+    getScrollElement: () => scroller.current,
+    estimateSize,
+    overscan: 2,
+    getItemKey,
+    measureElement,
+    enabled: useVirtualHistory,
+  });
+  // following 的同步镜像（测高补偿裁决要在事件回调里读同步值）。
+  const followingRefProxy = useRef(following);
+  followingRefProxy.current = following;
+  virtualizer.shouldAdjustScrollPositionOnItemSizeChange = (item) => {
+    return shouldAdjustVirtualizerForItemSizeChange({
+      suppressAdjustment: false,
+      following: followingRefProxy.current,
+      contentWidthChanging: false,
+      itemEnd: item.end,
+      scrollTop: virtualizer.scrollOffset ?? scroller.current?.scrollTop ?? 0,
+    });
+  };
+  const virtualRows = virtualizer.getVirtualItems();
+  const totalVirtualSize = virtualizer.getTotalSize();
+
+  // Navigator 几何（照 ZCode turnNavigatorVirtualItems 同形）：
+  // 虚拟行 start/size + live tail 的覆盖区间。live tail 不进 virtualizer
+  // 测高，size 给剩余滚动区（MAX_SAFE_INTEGER 截断总量），足够目录判定当前轮。
+  const navigatorVirtualItems = useMemo(() => {
+    const historyItems = virtualRows.map((row) => ({
+      index: row.index,
+      size: row.size,
+      start: row.start,
+    }));
+    if (!liveUnit) return historyItems;
+    return [
+      ...historyItems,
+      {
+        index: virtualizedUnits.length,
+        start: totalVirtualSize,
+        size: Number.MAX_SAFE_INTEGER - totalVirtualSize,
+      },
+    ];
+  }, [liveUnit, totalVirtualSize, virtualRows, virtualizedUnits.length]);
+
+  // query 行号 → 虚拟单元索引（跳转时 scrollToIndex 定位；live tail 索引为末尾）。
+  const queryToUnitIndex = useMemo(() => {
+    const map = new Map<number, number>();
+    virtualizedUnits.forEach((unit, index) => {
+      for (const row of unit.rows) {
+        if (row.kind === "userInput") map.set(row.rowId, index);
+      }
+    });
+    if (liveUnit) {
+      for (const row of liveUnit.rows) {
+        if (row.kind === "userInput") {
+          map.set(row.rowId, virtualizedUnits.length);
+        }
+      }
+    }
+    return map;
+  }, [liveUnit, virtualizedUnits]);
+
+  const jumpToQuery = useCallback(
+    (rowId: number, behavior: ScrollBehavior) => {
+      releaseFollowing();
+      const targetIndex = queryToUnitIndex.get(rowId);
+      const element = scroller.current;
+      if (targetIndex === undefined || !element) return;
+      if (targetIndex >= virtualizedUnits.length) {
+        // live tail：在普通流里，直接滚到底部即定位到尾轮。
+        element.scrollTop = element.scrollHeight;
+        return;
+      }
+      virtualizer.scrollToIndex(targetIndex, {
+        align: "start",
+        behavior: behavior === "smooth" ? "smooth" : "auto",
+      });
+    },
+    [queryToUnitIndex, releaseFollowing, scroller, virtualizedUnits.length, virtualizer],
+  );
+
+  // 前插补偿（虚拟化版）：首行 rowId 变小才平移，按虚拟总高差。
+  // 既有轮按 turn key 缓存测量不重挂，前插只把总高撑高 delta。
+  const prependBaselineRef = useRef<{ firstRowId: number | null; totalSize: number }>({
+    firstRowId: null,
+    totalSize: 0,
+  });
+  useLayoutEffect(() => {
+    if (!useVirtualHistory) return;
+    const element = scroller.current;
+    const prev = prependBaselineRef.current;
+    const nextFirstRowId = rows[0]?.rowId ?? null;
+    const nextTotalSize = virtualizer.getTotalSize();
+    const adjustment = prependScrollAdjustment({
+      prevFirstRowId: prev.firstRowId,
+      nextFirstRowId,
+      prevTotalSize: prev.totalSize,
+      nextTotalSize,
+    });
+    if (adjustment !== null && element) {
+      element.scrollTop += adjustment;
+    }
+    prependBaselineRef.current = { firstRowId: nextFirstRowId, totalSize: nextTotalSize };
+  });
+
   const triggerLoadOlder = usePrependHistory({
     rows,
     scroller,
@@ -220,15 +375,58 @@ export function ConversationTimeline({
                 </Button>
               </div>
             ) : null}
-            {turns.map((turn, index) => (
-              <TurnSection
-                key={turn.key}
-                turn={turn}
-                sessionId={sessionId}
-                showWorking={showWorking && index === turns.length - 1}
-                onOpenFilePreview={onOpenFilePreview}
-              />
-            ))}
+            {useVirtualHistory ? (
+              <>
+                <div
+                  className="relative w-full shrink-0"
+                  style={{ height: totalVirtualSize }}
+                >
+                  {virtualRows.map((virtualRow) => {
+                    const unit = virtualizedUnits[virtualRow.index];
+                    if (!unit) return null;
+                    return (
+                      <div
+                        key={unit.key}
+                        ref={virtualizer.measureElement}
+                        data-index={virtualRow.index}
+                        className="absolute left-0 top-0 w-full"
+                        style={{
+                          transform: `translateY(${virtualRow.start}px)`,
+                        }}
+                      >
+                        <TurnSection
+                          turn={unit}
+                          sessionId={sessionId}
+                          showWorking={false}
+                          onOpenFilePreview={onOpenFilePreview}
+                          onOpenChildSession={onOpenChildSession}
+                        />
+                      </div>
+                    );
+                  })}
+                </div>
+                {liveUnit ? (
+                  <TurnSection
+                    turn={liveUnit}
+                    sessionId={sessionId}
+                    showWorking={showWorking}
+                    onOpenFilePreview={onOpenFilePreview}
+                    onOpenChildSession={onOpenChildSession}
+                  />
+                ) : null}
+              </>
+            ) : (
+              turns.map((turn, index) => (
+                <TurnSection
+                  key={turn.key}
+                  turn={turn}
+                  sessionId={sessionId}
+                  showWorking={showWorking && index === turns.length - 1}
+                  onOpenFilePreview={onOpenFilePreview}
+                  onOpenChildSession={onOpenChildSession}
+                />
+              ))
+            )}
           </div>
 
           {hasBottomDock ? (
@@ -259,316 +457,12 @@ export function ConversationTimeline({
         rows={rows}
         scrollerRef={scroller}
         onReleaseFollowing={releaseFollowing}
+        virtualItems={useVirtualHistory ? navigatorVirtualItems : undefined}
+        units={useVirtualHistory ? turns : undefined}
+        onJumpToQuery={useVirtualHistory ? jumpToQuery : undefined}
       />
     </div>
   );
 }
 
 
-/** 轮区块。流式帧只替换 delta 触及的行；逐项比对行引用后整轮 bail out
- * （ZCode ConversationTurnGroup 的 memo 边界），让每帧派生与轮数解耦。 */
-const TurnSection = memo(
-  function TurnSection({
-    turn,
-    sessionId,
-    showWorking,
-    onOpenFilePreview,
-    onOpenChildSession,
-  }: {
-    turn: TurnGroup;
-    sessionId: string | null;
-    showWorking: boolean;
-    onOpenFilePreview?: (
-    relativePath: string,
-    previewPatch?: { beforeContent: string | null; afterContent: string | null } | null,
-  ) => void;
-    onOpenChildSession?: (request: OpenSubagentSideTabRequest) => void;
-  }) {
-    const header = turn.header;
-    const userRows = turn.rows.filter(
-      (row): row is ConversationRowOf<"userInput"> => row.kind === "userInput",
-    );
-    const workRows = turn.rows.filter(
-      (row): row is WorkRow =>
-        row.kind !== "userInput" && row.kind !== "turnHeader",
-    );
-    // 压缩标记是轮边界，不随「历史折叠」隐藏：收起历史后仍要能看到
-    // "上下文已压缩"这条事实（ZCode 的分隔线同样独立于折叠区）。
-    const markerRows = workRows.filter(
-      (row): row is ConversationRowOf<"timelineMarker"> =>
-        row.kind === "timelineMarker",
-    );
-    const contentRows = workRows.filter((row) => row.kind !== "timelineMarker");
-    // provider 的空白正文段（只有换行）在协议里是真实行，但不可见：
-    // 渲染与分组都必须跳过，否则会撑出多余间距并切断工具组（见 lib 注释）。
-    const visibleRows = contentRows.filter(isVisibleWorkRow);
-    const running =
-      header?.state === "running" || contentRows.some(isRowRunning);
-    // 轮末正文才算最终正文（工具行结尾时 ZCode 默认展开整轮）。
-    const lastWorkRow = visibleRows.at(-1);
-    const finalText =
-      !running && lastWorkRow?.kind === "assistantText" ? lastWorkRow : undefined;
-    // 复制按钮复制整轮正文，而不是最后一段（ZCode `resolveAssistantCopyText`）：
-    // 模型常在同一轮里「文字 → 工具 → 文字」，只取最后一段会丢前半段回答。
-    const turnCopyText = visibleRows
-      .filter(
-        (row): row is ConversationRowOf<"assistantText"> =>
-          row.kind === "assistantText",
-      )
-      .map((row) => row.text)
-      .join("\n\n");
-    // Agent 工具行 pin 到折叠区外（ZCode 独立 render item），始终可见。
-    const { pinned: pinnedAgentItems, history: historyRows } = splitPinnedAgentRows(visibleRows, finalText);
-    // forced-open 轮（无最终正文 / 运行中 / 异常终态）不允许收起（ZCode assistantHistoryDefaultOpen）。
-    const forcedOpen =
-      header === undefined ||
-      running ||
-      header.state === "completedInterrupted" ||
-      header.state === "failed" ||
-      (finalText === undefined && visibleRows.length > 0);
-    const defaultOpen = forcedOpen;
-
-    const [historyOpen, setHistoryOpen] = useState(defaultOpen);
-    useEffect(() => {
-      setHistoryOpen(defaultOpen);
-    }, [defaultOpen, turn.key]);
-
-    // forcedOpen 必须直接进可见性判定，不能只依赖 historyOpen 的初始值：
-    // 收起后转异常态或 HMR 保活旧 state 时，必须让 forcedOpen 直接生效。
-    const showHistory = running || forcedOpen || historyOpen;
-    // ZCode 按 workStatus 显示：只有耗时没有可渲染行时也给"已工作 N"。
-    const showStatus =
-      !running &&
-      header !== undefined &&
-      (contentRows.length > 0 ||
-        (header.endedAt !== undefined && header.endedAt > header.startedAt));
-    const canToggleHistory = historyRows.length > 0 && !forcedOpen;
-    // 轮尚在运行且没有可见工作行时，也要有进度反馈；否则隐藏 turnHeader 后
-    // 用户第一次看到的是空白（ZCode 在轮尾渲染 ChatLoading）。
-    const showIndicator = showWorking && running;
-
-    return (
-      <section
-        className={cn(
-          // ZCode ConversationTurnGroup：轮内容自带 px-4 / @md:px-6，宽度由时间线内容列决定。
-          // 没有用户气泡的轮（冷快照从轮中段开始）不再留 pt-14，否则会叠出 56px 空白。
-          "relative mx-auto flex w-full flex-col gap-5 px-4 pb-5 @md/conversation:px-6",
-          userRows.length > 0 ? "pt-14" : "pt-0",
-        )}
-      >
-        {userRows.map((row) =>
-          // 后台结果轮的输入行是 `<task-notification>` XML，不是用户写的消息：
-          // 渲染为中性结果卡（ZCode ConversationBackgroundResultWork 同判据：
-          // header.origin === "backgroundResult"）。直接画成右对齐气泡会让
-          // 人以为是自己发的。
-          header?.origin === "backgroundResult" ? (
-            <BackgroundResultMessage key={row.rowId} row={row} />
-          ) : (
-            <ConversationRowView
-              key={row.rowId}
-              row={row}
-              onOpenChildSession={onOpenChildSession}
-            />
-          ),
-        )}
-
-        {workRows.length > 0 || header || showIndicator ? (
-          <div className="group/assistant-turn flex w-full flex-col">
-            {showStatus && header ? (
-              <TurnHistoryStatus
-                header={header}
-                open={historyOpen}
-                collapsible={canToggleHistory}
-                onToggle={() => setHistoryOpen((value) => !value)}
-              />
-            ) : null}
-
-            {historyRows.length > 0 ? (
-              // 间距放进动画层（ZCode 同款）：折叠到 0 后元素仍在，
-              // 若用外层 gap，收起末帧卸载时会再少一个 gap，状态行↔正文跳 20px。
-              <CollapsiblePanel open={showHistory} contentClassName="pt-5">
-                <WorkItems
-                  rows={historyRows}
-                  onOpenChildSession={onOpenChildSession}
-                />
-              </CollapsiblePanel>
-            ) : null}
-            <PinnedAgentRowsView
-              rows={pinnedAgentItems}
-              hasLeadingContent={showStatus || historyRows.length > 0}
-              onOpenChildSession={onOpenChildSession}
-            />
-            {finalText ? (
-              <div
-                className={cn(
-                  "group/text-actions flex flex-col",
-                  (showStatus || historyRows.length > 0 || pinnedAgentItems.length > 0) && "mt-5",
-                )}
-              >
-                <ConversationRowView
-                  row={finalText}
-                  onOpenChildSession={onOpenChildSession}
-                />
-                {/* 操作行只挂完成轮的最终正文（ZCode state=complete 才渲染、挂轮尾）；
-                  流式中的正文不显示，避免复制到半截内容。 */}
-                {!running && finalText.state !== "streaming" ? (
-                  <div className="mt-1">
-                    <AssistantTextActions row={finalText} copyText={turnCopyText} />
-                  </div>
-                ) : null}
-              </div>
-            ) : null}
-            {/* 轮尾文件变更卡（ZCode ConversationFileSummaryPanel 挂载位置：
-              轮内容之后、工作指示之前）。运行中 header 还没有汇总值，
-              这里只在终态出现。 */}
-            {!running && header?.fileChanges && sessionId ? (
-              <div className="mt-5">
-                <ConversationFileSummary
-                  key={sessionId + "/" + header.turnId}
-                  sessionId={sessionId}
-                  header={header}
-                  onOpenFilePreview={onOpenFilePreview}
-                />
-              </div>
-            ) : null}
-            {showIndicator ? (
-              <div
-                className={cn(
-                  "flex",
-                  (showStatus ||
-                    historyRows.length > 0 ||
-                    finalText !== undefined) &&
-                    "mt-3",
-                )}
-              >
-                <WorkingIndicator startedAt={header?.startedAt ?? null} />
-              </div>
-            ) : null}
-          </div>
-        ) : null}
-
-        {/* 压缩 marker 按行序渲染在轮尾（ZCode `case "timelineMarker"` 同职责：
-          行分发按 rows 顺序，不提升）。运行时把 marker 追加到上一轮末尾
-          （session-compactor「marker 属于上一轮」），提升到用户气泡后会让
-          分隔线插进轮中间，看起来像把上一条消息和它的回答隔开。 */}
-        {markerRows.map((row) => (
-          <ConversationRowView
-            key={row.rowId}
-            row={row}
-            onOpenChildSession={onOpenChildSession}
-          />
-        ))}
-      </section>
-    );
-  },
-  // memo 比较器：行对象由 store 不可变更新（delta 只换被触的行），
-  // 引用逐项相等即整轮未变。header/回调/运行态任一变化都要重渲。
-  (prev, next) =>
-    prev.sessionId === next.sessionId &&
-    prev.showWorking === next.showWorking &&
-    prev.onOpenFilePreview === next.onOpenFilePreview &&
-    prev.onOpenChildSession === next.onOpenChildSession &&
-    prev.turn.header === next.turn.header &&
-    prev.turn.rows.length === next.turn.rows.length &&
-    prev.turn.rows.every((row, index) => row === next.turn.rows[index]),
-);
-
-function WorkItems({
-  rows,
-  onOpenChildSession,
-}: {
-  rows: WorkRow[];
-  onOpenChildSession?: (request: OpenSubagentSideTabRequest) => void;
-}) {
-  // 按 parentToolCallId 精确配对（ZCode buildAssistantWorkRenderItems），配对行合并进工具行。
-  const pairing = useMemo(() => pairSubagentRows(rows), [rows]);
-  const visibleRows = useMemo(
-    () => rows.filter((row) => !(row.kind === "subagent" && pairing.claimedRowIds.has(row.rowId))),
-    [rows, pairing],
-  );
-  // Agent 工具行始终独立成行（ZCode）：subagent 行只增强信息，不决定可见性。
-  const agentToolRowIds = useMemo(
-    () =>
-      new Set(
-        visibleRows
-          .filter((row) => row.kind === "toolCall" && isSubagentDispatchToolName(row.toolName))
-          .map((row) => row.rowId),
-      ),
-    [visibleRows],
-  );
-  const entries = useMemo(
-    () => groupWorkRows(visibleRows, agentToolRowIds),
-    [visibleRows, agentToolRowIds],
-  );
-  return (
-    <div className="flex w-full flex-col gap-1" data-conversation-work-items="">
-      {entries.map((entry) =>
-        entry.kind === "toolGroup" ? (
-          <ToolGroupRow
-            key={entry.key}
-            rows={entry.rows}
-            onOpenChildSession={onOpenChildSession}
-          />
-        ) : (
-          <ConversationRowView
-            key={entry.row.rowId}
-            row={entry.row}
-            onOpenChildSession={onOpenChildSession}
-            subagentRow={
-              entry.row.kind === "toolCall"
-                ? pairing.byToolRowId.get(entry.row.rowId)
-                : undefined
-            }
-          />
-        ),
-      )}
-    </div>
-  );
-}
-
-/** 连续工具调用折叠成统计行（ZCode `ConsecutiveSummaryGroup` 同构）。 */
-function groupWorkRows(rows: WorkRow[], agentToolRowIds: ReadonlySet<number> = new Set()): WorkEntry[] {
-  const entries: WorkEntry[] = [];
-  let pending: ToolGroupRowItem[] = [];
-
-  const flush = () => {
-    if (pending.length === 0) return;
-    if (pending.length === 1) {
-      const only = pending[0];
-      if (only) entries.push({ kind: "row", row: only });
-    } else {
-      const first = pending[0];
-      // key 用 rowId：补页/前插不会改变行身份（toolCallId 只在工具行上存在）。
-      entries.push({
-        kind: "toolGroup",
-        key: "grp_" + String(first?.rowId ?? 0),
-        rows: pending,
-      });
-    }
-    pending = [];
-  };
-
-  for (const row of rows) {
-    // Agent 工具行是分组边界（ZCode），不折叠进统计组。
-    if (row.rowId !== undefined && agentToolRowIds.has(row.rowId)) {
-      flush();
-      entries.push({ kind: "row", row });
-      continue;
-    }
-    // 组成员 = reasoning + 可归类工具（ZCode `groupConsecutiveAssistantSummaries`）；
-    // 思考-工具交替时只有一个组，模型"想一下调一下"不再被拆散。
-    // 审批中的工具不进组、单独提行——审批是关键交互，不能被折叠进统计组。
-    if (
-      row.kind === "reasoning" ||
-      (row.kind === "toolCall" && row.status !== "pendingApproval")
-    ) {
-      pending.push(row);
-      continue;
-    }
-    flush();
-    entries.push({ kind: "row", row });
-  }
-  flush();
-
-  return entries;
-}

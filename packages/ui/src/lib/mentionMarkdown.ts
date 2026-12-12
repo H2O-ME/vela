@@ -153,6 +153,25 @@ export function parseMentionMarkdown(content: string): MentionTextPart[] {
   return parts;
 }
 
+/** 技能可读标题（照 ZCode `formatSkillMentionDisplayLabel`）：连字符/下划线
+ * 切词后首字母大写，如 `code-review` → `Code Review`；已含空格的可读名原样保留。 */
+export function formatSkillMentionDisplayLabel(label: string): string {
+  const trimmed = label.trim();
+  if (!trimmed) {
+    return label;
+  }
+  if (trimmed.includes(" ") && !trimmed.includes("-") && !trimmed.includes("_")) {
+    return trimmed;
+  }
+  const words = trimmed.split(/[-_]/).filter(Boolean);
+  if (words.length === 0) {
+    return label;
+  }
+  return words
+    .map((word) => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase())
+    .join(" ");
+}
+
 /**
  * 把纯文本模板里的 mention 占位还原为结构化 part 序列。
  * 无 mention 时返回单 text part（调用方直接渲染原文本）。

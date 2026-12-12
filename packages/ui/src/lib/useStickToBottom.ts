@@ -15,6 +15,11 @@ import {
   timelineWheelScrollIntent,
   type TimelineUserScrollIntent,
 } from "./timelineScrollAnchor.js";
+import {
+  readChatSessionScrollMemoryState,
+  resolveChatSessionScrollRestoreTop,
+  saveChatSessionScrollMemoryState,
+} from "./chatSessionScrollMemory.js";
 
 /**
  * 时间线贴底跟随（照 ZCode `v4/ConversationTimeline.tsx` + `timelineScrollAnchor.ts`）。
@@ -27,10 +32,9 @@ import {
  * - 内容 commit 贴底前先对账（`reconcileFollowingForContentAnchor`），
  *   未观察的上滚同样解除跟随。
  *
- * 会话级滚动记忆：`scrollTop` + 是否贴底，切会话不继承上一个会话的阅读位置。
+ * 会话级滚动记忆（`chatSessionScrollMemory`，workspace+session 键，200 LRU）：
+ * `scrollTop` + 是否贴底，切会话不继承上一个会话的阅读位置。旧本地 Map 已退役。
  */
-
-const scrollMemory = new Map<string, { top: number; stick: boolean }>();
 
 /** 内容宽度过渡的 settle 窗口（ZCode `CONTENT_WIDTH_RESIZE_SETTLE_MS` 同值）。 */
 const CONTENT_WIDTH_RESIZE_SETTLE_MS = 120;
@@ -38,6 +42,7 @@ const CONTENT_WIDTH_RESIZE_SETTLE_MS = 120;
 export function useStickToBottom(
   /** 内容 commit 依赖（行数组或行数）：每次变化都视作一次内容增长。 */
   dependency: unknown,
+  /** 滚动记忆键：workspace+session 组合键（见 Timeline 的 build）；null = 不记忆。 */
   memoryKey: string | null,
 ) {
   const ref = useRef<HTMLDivElement>(null);
@@ -62,9 +67,12 @@ export function useStickToBottom(
 
   const saveScrollMemory = useCallback((element: HTMLElement) => {
     if (!keyRef.current) return;
-    scrollMemory.set(keyRef.current, {
-      top: element.scrollTop,
-      stick: stickRef.current,
+    saveChatSessionScrollMemoryState(keyRef.current, {
+      scrollTop: element.scrollTop,
+      scrollHeight: element.scrollHeight,
+      clientHeight: element.clientHeight,
+      wasPinnedToBottom: stickRef.current,
+      updatedAt: Date.now(),
     });
   }, []);
 
@@ -170,11 +178,19 @@ export function useStickToBottom(
     if (!element) return;
     keyRef.current = memoryKey;
     intentRef.current = "none";
-    const saved = memoryKey ? scrollMemory.get(memoryKey) : undefined;
-    stickRef.current = saved ? saved.stick : initialFollowing();
+    const saved = memoryKey
+      ? readChatSessionScrollMemoryState(memoryKey)
+      : null;
+    const stick = saved ? (saved.wasPinnedToBottom ?? true) : initialFollowing();
+    stickRef.current = stick;
     setFollowing(stickRef.current);
     element.scrollTop =
-      saved && !saved.stick ? saved.top : element.scrollHeight;
+      saved && !stick
+        ? resolveChatSessionScrollRestoreTop(saved, {
+            clientHeight: element.clientHeight,
+            scrollHeight: element.scrollHeight,
+          })
+        : element.scrollHeight;
     lastObservedScrollTopRef.current = element.scrollTop;
   }, [memoryKey]);
 
