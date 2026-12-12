@@ -121,6 +121,11 @@ export interface StartTurnOptions {
   allowToolNames?: readonly string[];
   disallowToolNames?: readonly string[];
   /**
+   * 本轮最多模型往返次数（ZCode `profile.maxTurns`）：子代理 profile 声明后
+   * 透传给 runTurn.maxSteps；普通轮缺席不限。超限以 AgentStepLimitError 收口。
+   */
+  maxSteps?: number;
+  /**
    * 子代理会话的对外交互归属（ZCode `ChildClientPortsContext` 的 Vela 子集）。
    *
    * 只有 auxiliary 会话才允许出现：`parentSessionId` 刻意**不在**这里——

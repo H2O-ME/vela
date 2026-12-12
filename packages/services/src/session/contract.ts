@@ -40,6 +40,7 @@ export interface ISessionService {
     sessionId: string;
     title?: string;
     archived?: boolean;
+    pinned?: boolean;
     model?: ModelSelection | null;
     /** 权限轴三档（ZCode `ZCODE_AGENT_MODE_OPTIONS` 的 build/guarded/yolo）。 */
     permissionMode?: SessionPermissionMode;

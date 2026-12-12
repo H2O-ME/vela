@@ -67,9 +67,17 @@ export async function selectSessionAction(
     if (previous && previous !== sessionId) releaseSession(previous);
     // 会话、准确的卡片和投影同时公布；只有这一刻才能收起设置/输入对话框。
     // 同时记住目标桶的 activeTaskId（ZCode workspace 分桶）：切项目回来一步到位。
+    // 未读清除与投影同帧（审计 C5：分两个 set 会留一帧未读残留）。
     set({
       ...(target ? { activeProjectId: target.projectId } : {}),
       activeSessionId: sessionId, selectedApproval: approval ?? null,
+      ...(target?.unreadAt != null
+        ? {
+            sessions: get().sessions.map((session) =>
+              session.id === sessionId ? { ...session, unreadAt: null } : session,
+            ),
+          }
+        : {}),
       ...(target
         ? {
             activeSessionByProject: {
@@ -83,7 +91,6 @@ export async function selectSessionAction(
       sessionLoadError: entry.error ? describeError(entry.error) : null,
     });
     if (target?.unreadAt != null) {
-      set({ sessions: get().sessions.map((session) => session.id === sessionId ? { ...session, unreadAt: null } : session) });
       void services.sessionService.patch({ sessionId, unread: false }).catch(() => undefined);
     }
     return "selected";

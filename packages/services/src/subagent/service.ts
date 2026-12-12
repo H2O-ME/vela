@@ -118,6 +118,8 @@ interface TaskRecord {
    */
   toolAllowlist: readonly string[] | null;
   disallowedTools?: readonly string[];
+  /** 启动时定格的单轮往返上限（profile.maxTurns；ZCode `maxTurns ?? config ?? 4`）。 */
+  maxTurns?: number;
   parentSessionId: string;
   parentToolCallId: string;
   agentOutputDir: string;
@@ -204,15 +206,15 @@ export class SubagentService implements SubagentPort {
 
     // child 是真实 session：标题 = description。模型优先用 profile 的覆盖
     // （ZCode childSelection：子智能体可指定自己的模型），缺席才继承父会话；
-    // 权限模式恒继承父行——request.permissionMode 只是工具层提示值，
-    // 父行才是权威（工具层看不到会话仓储）。
+    // 权限模式优先 profile 声明（设置页「权限模式」项，审计 TOP 2 已接通），
+    // 缺席继承父行——request.permissionMode 只是工具层提示值，父行/profile 才是权威。
     const child = this.deps.sessions.create({
       projectId: parent.projectId,
       title: request.description,
       model: profile.modelSelection ?? parent.model,
       sessionKind: "subagent_child",
       parentSessionId: parent.id,
-      permissionMode: parent.permissionMode,
+      permissionMode: profile.permissionMode ?? parent.permissionMode,
     });
     mkdirSync(agentOutputDir, { recursive: true });
 
@@ -235,6 +237,7 @@ export class SubagentService implements SubagentPort {
       profileName: profile.name,
       toolAllowlist: profileToolAllowlist(profile),
       disallowedTools: profile.disallowedTools,
+      ...(profile.maxTurns ? { maxTurns: profile.maxTurns } : {}),
       agentOutputDir,
       metadataFile,
       waiters: new Set(),
@@ -316,6 +319,7 @@ export class SubagentService implements SubagentPort {
         systemPromptAppend: systemPrompt,
         ...(allow ? { allowToolNames: allow } : {}),
         disallowToolNames: record.disallowedTools,
+        ...(record.maxTurns ? { maxSteps: record.maxTurns } : {}),
         // 审批代理到父会话时需要的归属信息（ZCode `deriveChildClientPorts`
         // 的 context）：parentSessionId 由 runtime 从会话行读，这里只给
         // "是谁派的、派的哪次调用"。

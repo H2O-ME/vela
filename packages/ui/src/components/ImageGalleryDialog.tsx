@@ -120,7 +120,7 @@ export function ImageGalleryDialog({
           </button>
         </>
       ) : null}
-      <div className="flex max-h-full max-w-full flex-col items-center gap-2">
+      <div className="flex max-h-full max-w-full flex-col items-center gap-2 animate-in zoom-in-95 duration-100 motion-reduce:animate-none">
         {imageError ? (
           <span className="rounded-lg bg-[var(--color-panel)] px-3 py-2 text-ui-base text-[var(--color-foreground-subtle)]">
             {t("chat.attachments.preview.unavailable")}

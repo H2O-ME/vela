@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Project, Session } from "@vela/shared";
-import { Blocks, FolderPlus, Loader2, MessageCirclePlus, Settings } from "lucide-react";
+import { Blocks, MessageCirclePlus, Plus, Settings } from "lucide-react";
 import { useVelaStore } from "../store/StoreProvider.js";
 import { useAddProject } from "../lib/useAddProject.js";
 import {
@@ -84,6 +84,7 @@ export function ProjectSidebar({
   const activeSessionId = useVelaStore((state) => state.activeSessionId);
   const loadingSessions = useVelaStore((state) => state.loadingSessions);
   const approvalInbox = useVelaStore((state) => state.approvalInbox);
+  const highlightedSession = useVelaStore((state) => state.highlightedSession);
   const selectApproval = useVelaStore((state) => state.selectApproval);
 
   const selectSession = useVelaStore((state) => state.selectSession);
@@ -297,12 +298,21 @@ export function ProjectSidebar({
       ) ?? [];
     return (
       <SidebarTaskRow
-        key={session.id}
+        key={
+          highlightedSession?.sessionId === session.id
+            ? `${session.id}:${highlightedSession.nonce}`
+            : session.id
+        }
         title={sessionTitle(session)}
+        highlighted={highlightedSession?.sessionId === session.id}
         workspaceLabel={workspaceLabel}
         timeLabel={formatSidebarRelativeTime(session.updatedAt)}
         variant={variant}
         active={session.id === activeSessionId}
+        pinned={session.pinned}
+        onTogglePin={() =>
+          void patchSession({ sessionId: session.id, pinned: !session.pinned })
+        }
         attentionBadge={
           pendingForSession.length > 0
             ? {
@@ -368,24 +378,8 @@ export function ProjectSidebar({
             </span>
           </span>
         </button>
-        <button
-          type="button"
-          disabled={adding}
-          onClick={() => void handleAddProject()}
-          className="inline-flex h-8 w-full shrink-0 cursor-pointer items-center gap-2 overflow-hidden rounded-lg px-2.5 text-left text-[var(--color-foreground-subtle)] transition-colors hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-foreground)] disabled:cursor-not-allowed disabled:opacity-60"
-        >
-          {adding ? (
-            <Loader2
-              className="size-4 shrink-0 animate-spin"
-              strokeWidth={1.8}
-            />
-          ) : (
-            <FolderPlus className="size-4 shrink-0" strokeWidth={1.8} />
-          )}
-          <span className="min-w-0 truncate text-ui-base">
-            {t("workspaceSidebar.addProject")}
-          </span>
-        </button>
+        {/* 「添加项目」不是导航行：照 ZCode 放进项目分区标题的 action（见下方分区头），
+            导航块只剩新建任务 + 插件市场（自动化子系统一期无，据实裁剪）。 */}
         <button
           type="button"
           aria-pressed={pluginStoreOpen}
@@ -417,6 +411,8 @@ export function ProjectSidebar({
           canToggleProjects={projects.length > 0}
           onToggleAllProjects={toggleAllProjects}
           onOpenSearch={() => onOpenCommandCenter?.()}
+          onAddProject={() => void handleAddProject()}
+          addingProject={adding}
         />
 
         <div className="flex min-h-0 flex-1 flex-col">
@@ -483,6 +479,13 @@ export function ProjectSidebar({
               });
               setRenameOpen(true);
               closeContextMenu();
+            }}
+            onTogglePin={() => {
+              closeContextMenu();
+              void patchSession({
+                sessionId: contextTarget.session.id,
+                pinned: !contextTarget.session.pinned,
+              });
             }}
             onArchive={() => void archiveTask(contextTarget.session)}
             onMarkUnread={() => {

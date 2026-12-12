@@ -96,7 +96,12 @@ export function SidebarProjectRow({
   );
 }
 
-/** 日期段标题，文案与样式照 ZCode `ProjectTaskRows` 标题行。 */
+/**
+ * 日期段标题，文案与样式照 ZCode `ProjectTaskRows` 标题行。
+ *
+ * 上留白加大（审计截图对照）：分组标题与上一组最后一行之间要有呼吸感，
+ * 旧 pt-2/pb-1 会让分组标题紧贴上一组，列表读起来像一整块。
+ */
 export function SessionDateHeading({
   heading,
 }: {
@@ -110,7 +115,7 @@ export function SessionDateHeading({
   return (
     <h3
       data-sidebar-timeline-date-heading={heading.key}
-      className="px-2.5 pb-1 pt-2 text-ui-base font-medium text-[var(--color-foreground-subtle)]"
+      className="px-2.5 pb-1.5 pt-3.5 text-ui-base font-medium text-[var(--color-foreground-subtle)]"
     >
       {label}
     </h3>

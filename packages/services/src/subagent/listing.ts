@@ -15,8 +15,13 @@ import type { ServiceLogger } from "../service-logger.js";
  */
 
 export interface AgentListingAnnouncerDeps {
-  /** 当前可用的 agent 类型（Host 的内建 profile 清单）。 */
-  listProfiles(): readonly AgentListingProfile[];
+  /**
+   * 当前可用的 agent 类型（运行期快照：内置 + 用户 + 项目，只含启用项）。
+   *
+   * 可返回 Promise：公告在开轮收集阶段 await 它（ZCode 同为快照读）；
+   * 读盘失败按空清单处理并 warn，不阻塞用户消息（与技能公告同一容忍度）。
+   */
+  listProfiles(workspacePath: string | null): Promise<readonly AgentListingProfile[]> | readonly AgentListingProfile[];
   logger: ServiceLogger;
 }
 
@@ -60,7 +65,12 @@ export type AgentListingAnnouncer = (
   turnId: string,
   rows: readonly WireConversationRow[],
   hasAgentTool: boolean,
-) => void;
+  /**
+   * 当前会话的工作区根路径（动态 profile 按项目发现所需）。
+   * 缺席（旧调用方/测试）时按 null 读盘，只含内置 + 用户 profile。
+   */
+  workspacePath?: string | null,
+) => Promise<void>;
 
 export type AgentListingAnnouncerFactory = (
   append: AgentListingAppend,
@@ -75,15 +85,16 @@ export type AgentListingAnnouncerFactory = (
  */
 export function createRuntimeAgentListingAnnouncer(input: {
   subagentEnabled: boolean;
-  listProfiles: () => readonly AgentListingProfile[];
+  listProfiles: AgentListingAnnouncerDeps["listProfiles"];
   logger: ServiceLogger;
 }): AgentListingAnnouncerFactory | undefined {
   if (!input.subagentEnabled) return undefined;
-  return (append) => (sessionId, turnId, rows, hasAgentTool) => {
+  return (append) => async (sessionId, turnId, rows, hasAgentTool, workspacePath) => {
     try {
+      const profiles = await input.listProfiles(workspacePath ?? null);
       const announcement = buildAgentListingAnnouncement({
         rows,
-        profiles: input.listProfiles(),
+        profiles,
         hasAgentTool,
       });
       if (announcement) append(sessionId, turnId, announcement);

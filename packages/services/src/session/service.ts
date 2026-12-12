@@ -70,6 +70,7 @@ export class SessionService implements ISessionService {
     sessionId: string;
     title?: string;
     archived?: boolean;
+    pinned?: boolean;
     model?: ModelSelection | null;
     permissionMode?: SessionPermissionMode;
     unread?: boolean;
@@ -78,6 +79,7 @@ export class SessionService implements ISessionService {
     return this.sessions.patch(input.sessionId, {
       ...(input.title !== undefined ? { title: input.title } : {}),
       ...(input.archived !== undefined ? { archived: input.archived } : {}),
+      ...(input.pinned !== undefined ? { pinned: input.pinned } : {}),
       ...(input.model !== undefined ? { model: input.model } : {}),
       ...(input.permissionMode !== undefined
         ? { permissionMode: input.permissionMode }

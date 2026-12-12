@@ -21,7 +21,8 @@ export function WorkingIndicator({ startedAt }: { startedAt: number | null }) {
   return (
     <div
       role="status"
-      className="inline-flex w-fit animate-in items-center gap-2 text-ui-base text-[var(--color-foreground-subtle)] fade-in-0 duration-200 motion-reduce:animate-none"
+      data-zcode-chat-loading-animate=""
+      className="inline-flex w-fit items-center gap-2 text-ui-base text-[var(--color-foreground-subtle)]"
     >
       <LoaderCircle
         className="size-4 shrink-0 animate-spin"

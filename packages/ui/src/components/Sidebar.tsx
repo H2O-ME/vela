@@ -154,14 +154,19 @@ export function SidebarRow({
 /** 列表头 icon 动作：与 ZCode `Button variant="ghost" size="icon-sm"` 的尺寸一致。 */
 export function SidebarIconButton({
   label,
+  title,
   onClick,
   active = false,
+  disabled = false,
   buttonRef,
   children,
 }: {
   label: string;
+  /** 悬停提示（缺省同 label）；搜索钮用来显示 Ctrl/Cmd+K 键帽（审计 A1）。 */
+  title?: string;
   onClick(event: React.MouseEvent<HTMLButtonElement>): void;
   active?: boolean;
+  disabled?: boolean;
   buttonRef?: React.Ref<HTMLButtonElement>;
   children: ReactNode;
 }) {
@@ -169,7 +174,8 @@ export function SidebarIconButton({
     <button
       ref={buttonRef}
       type="button"
-      title={label}
+      disabled={disabled}
+      title={title ?? label}
       aria-label={label}
       onClick={onClick}
       className={cn(
@@ -177,6 +183,7 @@ export function SidebarIconButton({
         active
           ? "bg-[var(--color-selected)] text-[var(--color-foreground)]"
           : "text-[var(--color-foreground-subtle)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-foreground)]",
+        disabled && "cursor-not-allowed opacity-50 hover:bg-transparent",
       )}
     >
       {children}

@@ -61,9 +61,14 @@ export interface AgentBackgroundedOutput {
   canReadOutputFile: boolean;
 }
 
-/** 任务完成通知的 XML（ZCode `formatLocalAgentTaskNotification` 原文结构）。 */
+/** 任务完成通知的 XML（ZCode `formatLocalAgentTaskNotification` 原文结构）。
+ *
+ * Vela 无 SendMessage 续接（偏离 #22），原文「resume it / may notify more
+ * than once」在 Vela 不成立，改为据实措辞避免模型按不存在的能力行动
+ * （审计：note 文案残留）。
+ */
 export const LOCAL_AGENT_NOTIFICATION_NOTE =
-  "A task-notification fires each time this agent stops with no live background children of its own. The user can send it another message and resume it, so the same task-id may notify more than once.";
+  "A task-notification fires when this agent stops with no live background children of its own. This task-id will not notify again.";
 
 export interface FormatTaskNotificationInput {
   taskId: string;
@@ -113,7 +118,7 @@ export function formatLocalAgentOutcome(input: {
 }): string {
   if (input.status === "completed") return "finished";
   if (input.status === "failed") return `failed: ${input.error?.trim() || "Unknown error"}`;
-  if (input.stoppedBy === "model") return "was stopped by ZCode";
+  if (input.stoppedBy === "model") return "was stopped by Vela";
   if (input.stoppedBy === "user") return "was stopped by user";
   return "was stopped";
 }

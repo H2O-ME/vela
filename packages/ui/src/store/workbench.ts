@@ -121,6 +121,15 @@ export const useWorkbench = create<WorkbenchState & WorkbenchActions>(
     draftPermissionMode: null,
     draftFocusVersion: 0,
     sidePaneCollapseRequestVersion: 0,
+    highlightedSession: null,
+
+    highlightSession: (sessionId) =>
+      set((state) => ({
+        highlightedSession: {
+          sessionId,
+          nonce: (state.highlightedSession?.nonce ?? 0) + 1,
+        },
+      })),
 
     setConnected: (connected) => set({ connected }),
 

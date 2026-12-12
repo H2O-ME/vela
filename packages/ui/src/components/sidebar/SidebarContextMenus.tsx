@@ -15,18 +15,20 @@ import { t } from "../../i18n/messages.js";
  * 侧栏右键菜单内容。
  *
  * 与 ZCode `TaskActionMenuContent` / `ProjectNodeContent` 的菜单分组一致：
- * 高频编辑在上，破坏性操作隔一条线放在最后。
- * Vela 的会话没有 pin 字段，因此任务菜单不提供置顶（ZCode 有）。
+ * 高频编辑在上，破坏性操作隔一条线放在最后。任务置顶（迁移 0013 起有字段）
+ * 照 ZCode 放在重命名之后。
  */
 export function TaskContextItems({
   session,
   onRename,
+  onTogglePin,
   onArchive,
   onMarkUnread,
   onDelete,
 }: {
   session: Session;
   onRename(): void;
+  onTogglePin(): void;
   onArchive(): void;
   onMarkUnread(): void;
   onDelete(): void;
@@ -36,6 +38,12 @@ export function TaskContextItems({
     <>
       <MenuItem icon={<Pencil />} onSelect={onRename}>
         {t("taskList.rename")}
+      </MenuItem>
+      <MenuItem
+        icon={session.pinned ? <PinOff /> : <Pin />}
+        onSelect={onTogglePin}
+      >
+        {session.pinned ? t("taskList.unpin") : t("taskList.pin")}
       </MenuItem>
       <MenuItem
         icon={<Archive />}

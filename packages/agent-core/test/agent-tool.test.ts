@@ -112,5 +112,5 @@ test("formatLocalAgentOutcome 三种终态措辞", () => {
   assert.equal(formatLocalAgentOutcome({ status: "completed" }), "finished");
   assert.equal(formatLocalAgentOutcome({ status: "failed", error: "boom" }), "failed: boom");
   assert.equal(formatLocalAgentOutcome({ status: "killed", stoppedBy: "user" }), "was stopped by user");
-  assert.equal(formatLocalAgentOutcome({ status: "killed", stoppedBy: "model" }), "was stopped by ZCode");
+  assert.equal(formatLocalAgentOutcome({ status: "killed", stoppedBy: "model" }), "was stopped by Vela");
 });

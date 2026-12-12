@@ -290,4 +290,17 @@ export const migrations: readonly SqliteMigration[] = [
       )`,
     ],
   },
+  {
+    id: "0013_session_pinned",
+    appVersion: "0.1.0",
+    /**
+     * 会话置顶（侧栏任务置顶分区，照 ZCode task meta 的 pinned 位）。
+     *
+     * 旧行默认 0（未置顶）；置顶分区只在侧栏「按项目」视图渲染，
+     * timeline 视图不分段（ZCode 同语义）。
+     */
+    statements: [
+      `ALTER TABLE sessions ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0`,
+    ],
+  },
 ];

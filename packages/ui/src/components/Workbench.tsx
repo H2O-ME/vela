@@ -39,6 +39,7 @@ import {
 } from "./ui/resizable.js";
 import { useSettingsOverlay } from "../lib/useSettingsOverlay.js";
 import { useScrollbarReveal } from "../lib/useScrollbarReveal.js";
+import { useAnimatedPanel } from "../lib/useAnimatedPanel.js";
 import { useSidebarResize } from "./useSidebarResize.js";
 import { hasOlderRows } from "../store/projection.js";
 import { t } from "../i18n/messages.js";
@@ -82,6 +83,7 @@ export function Workbench() {
   const loadingOlder = useVelaStore((state) => state.loadingOlder);
   const loadOlder = useVelaStore((state) => state.loadOlder);
   const selectSession = useVelaStore((state) => state.selectSession);
+  const highlightSession = useVelaStore((state) => state.highlightSession);
   // 快照尾部窗口之上还有更早历史（ZCode hasOlderRows 的 firstRowId 判定）。
   const hasOlder = hasOlderRows(rows, firstRowId);
   // 子智能体投影：活动胶囊与右侧 tab 回收共用（ZCode SessionPane 取
@@ -199,19 +201,10 @@ export function Workbench() {
   // 用户感知是「切过去先回欢迎页、再蹦回来」（修复3）。
   const centeredEmptyLayout = activeSessionId === null && rows.length === 0;
 
-  useEffect(() => {
-    const panel = terminalPanelRef.current;
-    if (!panel) return;
-    if (terminalOpen) panel.expand();
-    else panel.collapse();
-  }, [terminalOpen, terminalPanelRef]);
-
-  useEffect(() => {
-    const panel = sidePanePanelRef.current;
-    if (!panel) return;
-    if (sidePane.open) panel.expand();
-    else panel.collapse();
-  }, [sidePane.open, sidePanePanelRef]);
+  // 终端/侧边面板开关走宽度过渡（照 ZCode useAnimatedResizablePanel）：
+  // 只在 open 变化时临时加 flex-grow 过渡，拖拽/resize 不触发，主区宽度平滑动画。
+  const terminalPanelElementRef = useAnimatedPanel(terminalPanelRef, terminalOpen);
+  const sidePanePanelElementRef = useAnimatedPanel(sidePanePanelRef, sidePane.open);
 
   // 新建任务时收起侧边面板（照 ZCode `setIsSidePaneCollapsed(true)`）：
   // 草稿页不需要旧任务的文件/子会话 tab 占位；tab 状态保留，切回任务仍在。
@@ -468,6 +461,7 @@ export function Workbench() {
 
               <ResizablePanel
                 id="terminal"
+                elementRef={terminalPanelElementRef}
                 panelRef={terminalPanelRef}
                 collapsible
                 collapsedSize="0px"
@@ -505,6 +499,7 @@ export function Workbench() {
 
           <ResizablePanel
             id="files"
+            elementRef={sidePanePanelElementRef}
             panelRef={sidePanePanelRef}
             collapsible
             collapsedSize="0px"
@@ -586,7 +581,11 @@ export function Workbench() {
         commands={commandCenter.commands}
         activeSessionId={activeSessionId}
         latestChangedTurnId={commandCenter.latestChangedTurnId}
-        onSelectSession={selectSession}
+        onSelectSession={(sessionId) => {
+          // 搜索定位高亮（审计 C4）：先选中再写高亮 nonce，侧栏目标行闪 1.2s。
+          void selectSession(sessionId);
+          highlightSession(sessionId);
+        }}
         onOpenFilePreview={openFilePreview}
       />
     </div>

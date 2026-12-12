@@ -9,7 +9,8 @@ import { SessionDateHeading, SidebarProjectRow } from "./SidebarParts.js";
  * 侧栏任务区的三种视图（从 ProjectSidebar 拆出，行数上限）。
  *
  * 只负责排版；选择、重命名、右键、展开状态都由宿主以回调注入。
- * - projects：项目分组，展开后显示项目内任务；
+ * - projects：项目分组，展开后显示项目内任务；置顶项目单独提升到最上方
+ *   （照 ZCode pinned 项目分区，审计确认的「置顶点了不动」修复）；
  * - timeline：跨项目按更新时间倒序，带日期分组标题；
  * - unread：跨项目按 unreadAt 倒序，不分组（与 ZCode chronological 一致）。
  */
@@ -47,9 +48,14 @@ export function SidebarSessionViews({
   ): ReactNode;
 }) {
   if (view === "projects") {
+    // 置顶项目分区在前（position 排序沿用 store 返回序），其余项目在后——
+    // 置顶动作必须有可见效果，否则点击等同于没有反应。
+    const pinnedProjects = projects.filter((project) => project.pinned);
+    const regularProjects = projects.filter((project) => !project.pinned);
+    const orderedProjects = [...pinnedProjects, ...regularProjects];
     return (
       <div className="flex flex-col gap-1">
-        {projects.map((project) => {
+        {orderedProjects.map((project) => {
           const projectSessions = sessionsByProject.get(project.id) ?? [];
           const open = isProjectExpanded(project.id);
           // ZCode `projectHasUnread`：项目下任一任务 unreadAt 非空即算未读；
@@ -76,8 +82,32 @@ export function SidebarSessionViews({
                   </div>
                 ) : (
                   <div className="mt-0.5 flex flex-col gap-0.5 pl-3 pr-2">
-                    {projectSessions.map((session) =>
-                      renderSessionRow(session, project.name, "default"),
+                    {/* 项目内已置顶分区（照 ZCode `ProjectTaskRows` 的置顶段）：
+                        置顶任务单独成段在前，其余按排序在后，行本体不重复渲染。 */}
+                    {projectSessions.some((s) => s.pinned) ? (
+                      <>
+                        <div className="px-1 pb-0.5 pt-1 text-ui-xs font-medium text-[var(--color-foreground-subtlest)]">
+                          {t("taskList.pinnedSection")}
+                        </div>
+                        {projectSessions
+                          .filter((s) => s.pinned)
+                          .map((session) =>
+                            renderSessionRow(session, project.name, "default"),
+                          )}
+                        {projectSessions.some((s) => !s.pinned) ? (
+                          <div className="mt-1 flex flex-col gap-0.5">
+                            {projectSessions
+                              .filter((s) => !s.pinned)
+                              .map((session) =>
+                                renderSessionRow(session, project.name, "default"),
+                              )}
+                          </div>
+                        ) : null}
+                      </>
+                    ) : (
+                      projectSessions.map((session) =>
+                        renderSessionRow(session, project.name, "default"),
+                      )
                     )}
                   </div>
                 )

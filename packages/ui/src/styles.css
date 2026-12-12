@@ -403,6 +403,94 @@
   }
 }
 
+/* ── 工具进度扫光（照 ZCode styles.css tool-call-progress-indeterminate）────
+ * 无 fraction 时的 indeterminate 分支：1.2s ease-in-out 从左扫到右。
+ * reduced-motion 时停满条（不是隐藏——进度感保留、动效去掉）。 */
+.tool-call-progress-indeterminate {
+  animation: tool-call-progress-indeterminate 1.2s ease-in-out infinite;
+}
+
+/* 触发器内容进入（照 ZCode ComposerTriggerTransition：y 0.75em→0 + opacity，
+ * 200ms [0.4,0,0.2,1]；reduced-motion 直接切换）。 */
+@keyframes composer-trigger-enter {
+  from { transform: translateY(0.75em); opacity: 0; }
+  to { transform: translateY(0); opacity: 1; }
+}
+
+.composer-trigger-enter {
+  animation: composer-trigger-enter 200ms cubic-bezier(0.4, 0, 0.2, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .composer-trigger-enter { animation: none; }
+}
+
+/* 搜索定位高亮（照 ZCode styles.css task-search-result-highlight）：
+ * 命令中心跳到任务后行内闪 1.2s brand 色，用户看清「跳到了哪」。 */
+@keyframes task-search-result-highlight {
+  0% {
+    background-color: color-mix(in oklab, var(--color-brand) 20%, transparent);
+    box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--color-brand) 28%, transparent);
+  }
+  45% {
+    background-color: color-mix(in oklab, var(--color-brand) 14%, transparent);
+    box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--color-brand) 20%, transparent);
+  }
+  100% {
+    background-color: transparent;
+    box-shadow: inset 0 0 0 1px transparent;
+  }
+}
+
+.task-search-result-highlight {
+  animation: task-search-result-highlight 1.2s ease-out both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .task-search-result-highlight { animation: none; }
+}
+
+@keyframes tool-call-progress-indeterminate {
+  0% { left: -33%; }
+  100% { left: 100%; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tool-call-progress-indeterminate {
+    animation: none;
+    left: 0;
+    width: 100%;
+  }
+}
+
+/* ── 整块入场 / 加载指示（照 ZCode styles.css enter 变量 + stream-animate）──
+ * 工作指示区与整块内容入场统一走 260ms + cubic-bezier(0.16,1,0.3,1)，
+ * 替代散落的 animate-in fade-in duration-200 近似值（审计 B2）。 */
+:root {
+  --zcode-enter-duration: 260ms;
+  --zcode-enter-ease: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes zcode-stream-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+[data-zcode-stream-animate] {
+  animation: zcode-stream-in var(--zcode-enter-duration) var(--zcode-enter-ease) both;
+}
+
+[data-zcode-chat-loading-animate] {
+  animation: zcode-stream-in var(--zcode-enter-duration) var(--zcode-enter-ease) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-zcode-stream-animate],
+  [data-zcode-chat-loading-animate] {
+    animation: none;
+  }
+}
+
 /* 排版与间距由 MarkdownElements.tsx 的组件类承担（照 ZCode）：段落间距来自
  * Streamdown 根部的 `space-y-4`，首尾间距来自 `[&>*:first-child]:mt-0`。
  * 这里不再写未分层的元素选择器——unlayered 会压过所有 @layer 的 utilities。 */

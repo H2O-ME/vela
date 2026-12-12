@@ -30,6 +30,7 @@ import {
   SubagentToolCallRow,
 } from "./SubagentToolCallRow.js";
 import {
+  ToolCallProgressIndicator,
   ToolElapsedTime,
   isRunningStatus,
   type ToolRow,
@@ -303,7 +304,10 @@ function ExpandableToolCallRow({ row }: { row: ToolRow }) {
           </code>
         ) : null}
         {running && !failed ? (
-          <ToolElapsedTime startedAt={row.startedAt} />
+          <>
+            <ToolCallProgressIndicator />
+            <ToolElapsedTime startedAt={row.startedAt} />
+          </>
         ) : null}
         {failed ? (
           <span className="shrink-0 text-ui-sm text-[var(--color-danger)]">

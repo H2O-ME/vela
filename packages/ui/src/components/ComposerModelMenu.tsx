@@ -6,6 +6,7 @@ import { t } from "../i18n/messages.js";
 import { isModelAvailable, pickDefaultModel } from "../lib/providerSelection.js";
 import { resolveModelThoughtOption } from "../lib/modelThoughtOption.js";
 import { MenuPopover } from "./ui/menu-popover.js";
+import { ComposerTriggerTransition } from "./ComposerTriggerTransition.js";
 
 /**
  * composer 右下角的模型切换菜单。
@@ -102,8 +103,16 @@ export function ComposerModelMenu({
             : "text-[var(--color-foreground-subtlest)] hover:text-[var(--color-foreground-subtle)]",
         )}
       >
-        <span className="min-w-0 truncate">{modelLabel ?? t("chat.toolbar.model.label")}</span>
-        <ChevronDown className="size-3.5 shrink-0" strokeWidth={1.8} />
+        {/* 打开时触发文案切回「选择模型」（照 ZCode showSelectionLabel），
+            开合之间走 ComposerTriggerTransition 的新旧帧交叉过渡。 */}
+        <ComposerTriggerTransition open={open && Boolean(selection)}>
+          <span className="min-w-0 truncate">
+            {open && selection
+              ? t("chat.toolbar.model.label")
+              : (modelLabel ?? t("chat.toolbar.model.label"))}
+          </span>
+          <ChevronDown className="size-3.5 shrink-0" strokeWidth={1.8} />
+        </ComposerTriggerTransition>
       </button>
 
       <MenuPopover

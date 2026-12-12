@@ -128,6 +128,14 @@ export interface WorkbenchState {
    * Workbench 的 side-pane hook，store 只发意图信号，不持有面板状态。
    */
   sidePaneCollapseRequestVersion: number;
+  /**
+   * 命令中心定位高亮（照 ZCode `task-search-result-highlight`）：命令中心选中会话后
+   * 侧栏目标行闪 1.2s；结构是 {sessionId, nonce}，nonce 递增保证同会话重复定位也重播。
+   * 侧栏点选不写此值（只有搜索定位写），普通切换无高亮。
+   */
+  highlightedSession: { sessionId: string; nonce: number } | null;
+  /** 命令中心定位后写高亮意图（nonce 递增）；普通侧栏点击不写。 */
+  highlightSession(sessionId: string): void;
   /** 会话订阅失败 / 首帧超时；非空时替换内容区并给重试入口。 */
   sessionLoadError: string | null;
   /** 草稿页（尚无会话）选中的模型；首次发送建会话时消费。 */
@@ -195,11 +203,12 @@ export interface WorkbenchActions {
   /** 重新订阅当前会话并重新拉快照（会话加载失败面板的「重试」）。 */
   retrySessionSubscription(): Promise<void>;
   removeSession(sessionId: string): Promise<void>;
-  /** 重命名 / 归档 / 标记未读；归档后从侧栏列表移除，当前会话被归档时自动选下一条。 */
+  /** 重命名 / 归档 / 置顶 / 标记未读；归档后从侧栏列表移除，当前会话被归档时自动选下一条。 */
   patchSession(input: {
     sessionId: string;
     title?: string;
     archived?: boolean;
+    pinned?: boolean;
     /** 完整选择（含 options.reasoningLevel）；与服务契约 `ModelSelection` 同形。 */
     model?: ModelSelection | null;
     permissionMode?: SessionPermissionMode;

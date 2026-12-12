@@ -1,4 +1,4 @@
-import { AGENT_TYPE, type AgentSummary, type ModelSelection } from "@vela/shared";
+import { AGENT_TYPE, toSessionPermissionMode, type AgentSummary, type ModelSelection } from "@vela/shared";
 
 /**
  * 内建子代理 profile（逐字对齐 ZCode `core/src/subagent/profile.ts` +
@@ -21,6 +21,16 @@ export interface AgentProfile {
   /** 工具面：`["*"]` 全部，或显式 allowlist（ZCode `AgentProfile.tools`）。 */
   tools: readonly string[];
   disallowedTools?: readonly string[];
+  /**
+   * 子会话权限模式（ZCode `profile.permissionMode`）：建 child 会话时以此为准，
+   * 缺席继承父会话。设置页表单「权限模式」项写盘后经此生效（审计 TOP 2）。
+   */
+  permissionMode?: "build" | "guarded" | "yolo";
+  /**
+   * 单轮最多模型往返次数（ZCode `profile.maxTurns ?? config ?? 4`）：
+   * 写进 StartTurnOptions.maxSteps 透传 runTurn。
+   */
+  maxTurns?: number;
   /**
    * child 会话使用的模型选择（ZCode `AgentProfile.modelSelection`）。
    * 缺席 = 继承父会话模型；内置项的覆盖来自 `agents-state.json`，
@@ -188,18 +198,14 @@ export function toRuntimeAgentProfile(
     systemPrompt: agent.systemPrompt.trim() || (PROFILES.get(agent.name)?.systemPrompt ?? ""),
     tools: agent.tools ?? ["*"],
     disallowedTools: agent.disallowedTools,
+    // agent 权限词（acceptEdits 等）→ Vela 会话三档（映射表在 shared）；映射不出则缺席继承父。
+    ...(toSessionPermissionMode(agent.permissionMode)
+      ? { permissionMode: toSessionPermissionMode(agent.permissionMode)! }
+      : {}),
+    ...(agent.maxTurns ? { maxTurns: agent.maxTurns } : {}),
     ...(agent.modelSelection ? { modelSelection: agent.modelSelection } : {}),
   };
 }
 
-/** 给模型看的可用类型清单（ZCode `formatAgentProfilesForPrompt` 同职责，
- * 含 `(Tools: ...)` 后缀）。 */
-export function formatAgentProfilesForPrompt(): string {
-  return [
-    "Available agent types and the tools they have access to:",
-    ...[...PROFILES.values()].map(
-      (profile) =>
-        `- ${profile.name}: ${profile.description} (Tools: ${profile.tools.join(", ")})`,
-    ),
-  ].join("\n");
-}
+// 给模型看的可用类型清单走 listing.ts 的 collectAgentListing 公告链路
+// （运行期快照，含用户/项目 profile）；旧 formatAgentProfilesForPrompt 是死代码已删。

@@ -25,6 +25,7 @@ import { readRow, readRows, transaction } from "./sqlite-util.js";
 import { decodeStoredRow, displayRowColumns, type StoredDisplayRow } from "./stored-conversation-row.js";
 export type { SessionRowRecord } from "./stored-conversation-row.js";
 import { resetInterruptedStatuses } from "./session-startup-repair.js";
+import { toSession, type SessionDbRow } from "./session-row-map.js";
 import { TurnFileCheckpointRepository } from "./turn-file-checkpoint-repository.js";
 import { SessionQueueRepository } from "./session-queue-repository.js";
 import { SessionGoalRepository } from "./session-goal-repository.js";
@@ -134,6 +135,7 @@ export class SessionRepository {
       // 普通会话保持 build。
       permissionMode: input.permissionMode ?? "build",
       archived: false,
+      pinned: false,
       unreadAt: null,
       sessionKind: input.sessionKind ?? "interactive",
       parentSessionId: input.parentSessionId ?? null,
@@ -186,6 +188,7 @@ export class SessionRepository {
     patch: {
       title?: string;
       archived?: boolean;
+      pinned?: boolean;
       model?: ModelSelection | null;
       permissionMode?: SessionPermissionMode;
       /** true = 标记未读；false = 清除。不传保持原值。 */
@@ -200,6 +203,7 @@ export class SessionRepository {
     const titleSource: SessionMetaState["titleSource"] =
       patch.title !== undefined ? "custom" : current.titleSource;
     const archived = patch.archived ?? current.archived;
+    const pinned = patch.pinned ?? current.pinned;
     const model = patch.model !== undefined ? patch.model : current.model;
     const permissionMode = patch.permissionMode ?? current.permissionMode;
     // 重复「标记未读」不刷新时间戳（ZCode `baseTaskMeta?.unreadAt ?? Date.now()`）：
@@ -219,13 +223,14 @@ export class SessionRepository {
 
     this.sqlite
       .prepare(
-        "UPDATE sessions SET title = ?, title_locked = ?, title_source = ?, archived = ?, provider_id = ?, model_id = ?, reasoning_level = ?, permission_mode = ?, unread_at = ?, updated_at = ? WHERE id = ?",
+        "UPDATE sessions SET title = ?, title_locked = ?, title_source = ?, archived = ?, pinned = ?, provider_id = ?, model_id = ?, reasoning_level = ?, permission_mode = ?, unread_at = ?, updated_at = ? WHERE id = ?",
       )
       .run(
         title,
         titleSource === "custom" ? 1 : 0,
         titleSource,
         archived ? 1 : 0,
+        pinned ? 1 : 0,
         model?.providerId ?? null,
         model?.modelId ?? null,
         model?.options?.reasoningLevel ?? null,
@@ -241,6 +246,7 @@ export class SessionRepository {
       title,
       titleSource,
       archived,
+      pinned,
       model,
       permissionMode,
       unreadAt,
@@ -543,57 +549,4 @@ export class SessionRepository {
   }
 }
 
-interface SessionDbRow {
-  id: string;
-  project_id: string;
-  title: string;
-  title_source: string;
-  status: string;
-  provider_id: string | null;
-  model_id: string | null;
-  reasoning_level: string | null;
-  permission_mode: string;
-  archived: number;
-  unread_at: number | null;
-  deleted_at: number | null;
-  session_kind: string | null;
-  parent_session_id: string | null;
-  seq: number;
-  created_at: number;
-  updated_at: number;
-}
-
-/** 库里的 session_kind 只写封闭枚举；脏值按 interactive 处理（旧行 NULL 同语义）。 */
-function toSessionKind(value: string | null): SessionKind {
-  return value === "subagent_child" || value === "workflow_child"
-    ? value
-    : "interactive";
-}
-
-function toSession(row: SessionDbRow): Session {
-  const phase = row.status as SessionPhase;
-  return {
-    id: row.id,
-    projectId: row.project_id,
-    title: row.title,
-    titleSource: row.title_source as SessionMetaState["titleSource"],
-    phase,
-    sessionEnded: isSessionEnded(phase),
-    model:
-      row.provider_id && row.model_id
-        ? {
-            providerId: row.provider_id,
-            modelId: row.model_id,
-            // 档位随会话持久化（照 ZCode options.reasoningLevel）；旧会话缺值省略 options。
-            ...(row.reasoning_level ? { options: { reasoningLevel: row.reasoning_level } } : {}),
-          }
-        : null,
-    permissionMode: row.permission_mode as SessionPermissionMode,
-    archived: row.archived === 1,
-    unreadAt: row.unread_at,
-    sessionKind: toSessionKind(row.session_kind),
-    parentSessionId: row.parent_session_id,
-    createdAt: row.created_at,
-    updatedAt: row.updated_at,
-  };
-}
+// 行映射在 session-row-map.ts（单文件行数上限）。

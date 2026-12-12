@@ -7,6 +7,7 @@ import {
   ListChevronsUpDown,
   ListFilter,
   Loader2,
+  Plus,
   Search,
 } from "lucide-react";
 import { SidebarIconButton, SidebarListHeader } from "../Sidebar.js";
@@ -28,6 +29,10 @@ import type { ProjectSidebarView } from "../../lib/sidebarPreferences.js";
  *
  * 四项图标照 ZCode：`Folder` / `Hash` / `Clock` / `Bell`。Vela 没有任务分组
  * 数据源，所以不提供 grouped 视图；其余三项与 ZCode 同名同图标。
+ *
+ * 「添加项目 +」钮（照 ZCode `PurposeSections` 的项目分区 action）：
+ * 分区标题在「按项目」视图时即列表头本身，加号钮放标题右侧动作区首位，
+ * 不再占一整行导航（审计：导航行自创问题）。
  */
 export function ProjectSidebarHeader({
   view,
@@ -37,6 +42,8 @@ export function ProjectSidebarHeader({
   canToggleProjects,
   onToggleAllProjects,
   onOpenSearch,
+  onAddProject,
+  addingProject = false,
 }: {
   view: ProjectSidebarView;
   onChangeView(view: ProjectSidebarView): void;
@@ -45,6 +52,8 @@ export function ProjectSidebarHeader({
   canToggleProjects: boolean;
   onToggleAllProjects(): void;
   onOpenSearch(): void;
+  onAddProject(): void;
+  addingProject?: boolean;
 }) {
   const viewButtonRef = useRef<HTMLButtonElement | null>(null);
   const [viewMenuOpen, setViewMenuOpen] = useState(false);
@@ -62,7 +71,19 @@ export function ProjectSidebarHeader({
               />
             ) : null}
             <SidebarIconButton
-              label={t("vela.sidebar.searchTitle")}
+              label={t("workspaceSidebar.addProject")}
+              disabled={addingProject}
+              onClick={onAddProject}
+            >
+              {addingProject ? (
+                <Loader2 className="animate-spin" />
+              ) : (
+                <Plus />
+              )}
+            </SidebarIconButton>
+            <SidebarIconButton
+              label={`${t("vela.sidebar.searchTitle")}（${window.vela?.platform === "darwin" ? "⌘K" : "Ctrl+K"}）`}
+              title={`${t("vela.sidebar.searchTitle")}（${window.vela?.platform === "darwin" ? "⌘K" : "Ctrl+K"}）`}
               onClick={onOpenSearch}
             >
               <Search />

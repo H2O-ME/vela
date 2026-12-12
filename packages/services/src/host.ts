@@ -61,7 +61,6 @@ import { ISkillsService } from "#src/skills/contract.js";
 import { createSkillsService } from "#src/skills/service.js";
 import { createRuntimeSkillsAnnouncer } from "#src/skills/announcement.js";
 import { createRuntimeAgentListingAnnouncer } from "#src/subagent/listing.js";
-import { listAgentProfiles } from "#src/subagent/profiles.js";
 import { ISubagentsService } from "#src/subagent/contract.js";
 import { createSubagentWiring } from "#src/subagent/wiring.js";
 import { SubagentService } from "#src/subagent/service.js";
@@ -264,14 +263,13 @@ export async function createHost(
   });
   // Agent 类型清单公告（ZCode subagent/listing.ts 的装配侧）。
   //
-  // 清单是**内建常量**，与 ZCode 的差异已记入 AGENTS.md：ZCode 的公告来自
-  // 运行期 `AgentDefinitionsSnapshot.activeAgents`（含用户/插件 profile），
-  // 而公告发生在每轮请求收集阶段的**同步**路径上；Vela 的 profile 在磁盘上，
-  // 同步读盘会阻塞开轮。用户自定义 profile 仍可被 `subagent_type` 选中
-  // （runner 走异步 list），只是不会出现在这条"可用类型"公告里。
+  // 公告源是运行期动态快照（内置 + 用户 + 项目 profile，审计 TOP 1 已修复）：
+  // 与 SubagentService 的 runner 解析同源（listRuntimeProfiles），
+  // 用户在设置页新建的自定义 profile 开轮即公告、模型立刻可派。此前用内建
+  // 常量两项，自定义 profile「建了用不了」。
   const agentListingAnnouncer = createRuntimeAgentListingAnnouncer({
     subagentEnabled: true,
-    listProfiles: listAgentProfiles,
+    listProfiles: (workspacePath) => subagentWiring.listRuntimeProfiles(workspacePath),
     logger: createServiceLogger("vela-subagent"),
   });
   const runtime = new SessionRuntime({

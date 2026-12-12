@@ -54,9 +54,10 @@ export class SessionSkillsAnnouncer {
 /**
  * Agent 类型清单公告的运行时所有者（ZCode `subagent/listing.ts` 的调用侧）。
  *
- * 与技能公告同一时机、同一落行形状（`systemReminder` 行），但**同步**：
- * profile 清单是内存常量，没有 IO（ZCode 的 `collectAgentListingAttachment`
- * 同样在请求收集阶段同步跑）。
+ * 与技能公告同一时机、同一落行形状（`systemReminder` 行）。
+ * profile 清单是运行期快照（内置 + 用户 + 项目，含读盘）：快照在开轮收集阶段
+ * 异步读（ZCode `AgentDefinitionsSnapshot.activeAgents` 同思路），审计 TOP 1
+ * 修复前只用内建常量，用户自定义 profile 模型看不到、建了用不了。
  */
 export class SessionAgentListingAnnouncer {
   private readonly announcer: AgentListingAnnouncer | undefined;
@@ -73,12 +74,13 @@ export class SessionAgentListingAnnouncer {
     void logger;
   }
 
-  afterHistoryCaptured(
+  async afterHistoryCaptured(
     sessionId: string,
     turnId: string,
     rows: readonly WireConversationRow[],
     hasAgentTool: boolean,
-  ): void {
-    this.announcer?.(sessionId, turnId, rows, hasAgentTool);
+    workspacePath: string | null,
+  ): Promise<void> {
+    await this.announcer?.(sessionId, turnId, rows, hasAgentTool, workspacePath);
   }
 }

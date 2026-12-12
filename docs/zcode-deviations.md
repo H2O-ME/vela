@@ -126,6 +126,15 @@
 32. **附件 staging 状态所有权**（低，审计 A4，已于 2026-12-12 修复）：状态收口到
     `store/composerAttachmentsStore` 按 `scopeKey` 分桶，hook 只做采集与上传编排；
     切会话自动换桶，手写 `clearAll()` 已删除（发送成功走 `clearSent` 显式清理）。
+34. **子代理已结束目录与后台进度段**（中，审计新增）：ZCode 有
+    `SubagentDirectorySidePane`（运行中 + 已结束分组、分页 cursor）与工具行内的
+    `BackgroundAgentProcessSection`（启动状态/后台同步输出/outputFile）。
+    Vela ended 投影只有内存尾部窗口（32 条）、工具行启动即置 success 无后台段。
+    注册为二期；禁止在胶囊里堆成功日志冒充目录。
+35. **工具进度 fraction**（低，审计 B1 登记）：ZCode `ToolProgress.fraction`
+    驱动 determinate 进度条；Vela 协议无此字段，工具行恒走 indeterminate
+    扫光（本批已补）。接线需协议→投影→UI 三层，登记待办。
+
 33. **数据同步 / 对话分享 / OAuth 登录 / 语音输入 / 浏览器操作(CUA) / 远程连接 /
     生成式UI**（低，二期不做）：ZCode 均有对应子系统（data-sync、
     conversation-share、oauth、voice-input、cua-permission-broker、

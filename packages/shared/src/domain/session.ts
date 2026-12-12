@@ -237,6 +237,8 @@ export const sessionSchema = z
     /** 会话权限模式；旧会话由迁移回填为 `build`。 */
     permissionMode: sessionPermissionModeSchema,
     archived: z.boolean(),
+    /** 置顶（侧栏任务置顶分区；迁移 0013 旧行默认 false）。 */
+    pinned: z.boolean().default(false),
     /**
      * 未读标记时间（ZCode task meta `unreadAt`）：null = 已读。
      *
@@ -314,6 +316,7 @@ export const sessionPatchInputSchema = z
     sessionId: idSchema,
     title: z.string().min(1).optional(),
     archived: z.boolean().optional(),
+    pinned: z.boolean().optional(),
     model: modelSelectionSchema.nullable().optional(),
     permissionMode: sessionPermissionModeSchema.optional(),
     /** true = 标记未读（已有 unreadAt 不刷新），false = 打开会话后清除。 */

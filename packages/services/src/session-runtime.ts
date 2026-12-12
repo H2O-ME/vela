@@ -393,9 +393,10 @@ export class SessionRuntime {
           if (activated?.activatedSkillNames.length) textWithSkillContext = activated.prompt;
         }
         await this.skillsAnnouncer.afterHistoryCaptured(sessionId, turnId, rowsBeforeTurn);
-        this.agentListingAnnouncer.afterHistoryCaptured(
+        await this.agentListingAnnouncer.afterHistoryCaptured(
           sessionId, turnId, rowsBeforeTurn,
           this.deps.subagentPort !== undefined && !isAuxiliarySessionKind(session.sessionKind),
+          project.rootPath,
         );
       } finally {
         // 输入已接纳。即使公告、附件水合或压缩失败，用户仍能在历史中找到原文。
@@ -509,6 +510,7 @@ export class SessionRuntime {
         },
         signal: abort.signal,
         events: projection,
+        ...(turn?.maxSteps !== undefined ? { maxSteps: turn.maxSteps } : {}),
         ...this.compactor.microcompactTurnInput(model, sessionId),
       });
 

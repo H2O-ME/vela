@@ -1,4 +1,5 @@
-import { Archive, LoaderCircle } from "lucide-react";
+import { useState } from "react";
+import { Archive, LoaderCircle, Pin } from "lucide-react";
 import { cn } from "../lib/cn.js";
 import { t } from "../i18n/messages.js";
 
@@ -37,6 +38,9 @@ export function SidebarTaskRow({
   active,
   status = "none",
   variant = "timeline",
+  pinned = false,
+  highlighted = false,
+  onTogglePin,
   archiveConfirming = false,
   archiveDisabledReason,
   attentionBadge,
@@ -53,6 +57,12 @@ export function SidebarTaskRow({
   active?: boolean;
   status?: TaskStatus;
   variant?: "default" | "timeline";
+  /** 已置顶任务：左侧槽画 Pin 标记（与状态点互斥：状态优先，见 TaskStatusIndicator）。 */
+  pinned?: boolean;
+  /** 命令中心搜索定位高亮（1.2s 闪烁）；重复定位由宿主换 key 重播。 */
+  highlighted?: boolean;
+  /** 行内置顶切换（hover 时在左侧槽出现 Pin 钮，照 ZCode `TaskListItem`）。 */
+  onTogglePin?(): void;
   /** 已点过一次归档，等待二次确认。 */
   archiveConfirming?: boolean;
   /** 非空表示归档不可用（运行中 / 只读），同时作为按钮提示。 */
@@ -79,8 +89,11 @@ export function SidebarTaskRow({
 
   // 确认态时强制常显 metadata 之外的动作区（ZCode 用 `|| isArchiveConfirming`）。
   // hover 时隐藏时间、把位置让给动作钮 —— 两者同格替换，不并排挤压标题。
+  // timeline 元信息与第二行同为基字号（ZCode 第二行容器 text-ui-base，元信息 span
+  // 不降字号）；default 变体元信息是 text-ui-sm。字号分流见下方两处用法。
   const metaClassName = cn(
-    "flex shrink-0 items-center gap-1 text-ui-sm text-[var(--color-foreground-subtle)]",
+    "flex shrink-0 items-center gap-1 text-[var(--color-foreground-subtle)]",
+    variant === "timeline" ? "text-ui-base" : "text-ui-sm",
     !archiveConfirming &&
       "group-hover/task-row:hidden group-focus-within/task-row:hidden",
     archiveConfirming && "hidden",
@@ -88,6 +101,9 @@ export function SidebarTaskRow({
 
   const rowClassName = cn(
     "group/task-row relative flex w-full min-w-0 cursor-pointer rounded-lg text-left transition-[background-color]",
+    // 搜索定位高亮由宿主通过 highlighted prop 传入（动画类名在 styles.css）；
+    // key 变化时重挂载重播（nonce 递增），同会话重复定位也闪。
+    highlighted && "task-search-result-highlight",
     variant === "timeline"
       ? "items-start gap-2 py-1.5 pl-2.5 pr-1"
       : "h-8 items-center gap-2 pl-2.5 pr-1",
@@ -113,13 +129,48 @@ export function SidebarTaskRow({
       }}
       className={rowClassName}
     >
+      {/* leading 槽（照 ZCode `TaskListItem`）：状态指示与 Pin 钮同槽互斥——
+          hover/focus 时 Pin 钮替换状态指示（触屏端例外：状态优先，Pin 不接管），
+          已置顶任务常显 Pin。loading 转圈转的是外层 span 不是 SVG 本身。 */}
       <span
         className={cn(
           "relative flex size-4 shrink-0 items-center justify-center",
           variant === "timeline" && "mt-0.5",
         )}
       >
-        <TaskStatusIndicator status={status} />
+        <span
+          aria-hidden="true"
+          className={cn(
+            "flex size-4 items-center justify-center transition-opacity",
+            status === "loading" && "animate-spin",
+            onTogglePin &&
+              (pinned ? "hidden" : "group-hover/task-row:hidden group-focus-within/task-row:hidden [@media(hover:none)]:flex") &&
+              (pinned ? "group-focus-within/task-row:hidden" : ""),
+          )}
+        >
+          <TaskStatusIndicator status={status} />
+        </span>
+        {onTogglePin ? (
+          <button
+            type="button"
+            aria-label={pinned ? t("taskList.unpin") : t("taskList.pin")}
+            title={pinned ? t("taskList.unpin") : t("taskList.pin")}
+            onClick={(event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              onTogglePin();
+            }}
+            onMouseDown={(event) => event.stopPropagation()}
+            onDoubleClick={(event) => event.stopPropagation()}
+            className={cn(
+              "inline-flex size-4 min-w-0 items-center justify-center rounded-sm p-0 text-[var(--color-foreground-subtle)] transition-colors hover:text-[var(--color-foreground)]",
+              !pinned &&
+                "hidden group-hover/task-row:inline-flex group-focus-within/task-row:inline-flex [@media(hover:none)]:hidden",
+            )}
+          >
+            <Pin className="size-4" strokeWidth={1.8} />
+          </button>
+        ) : null}
       </span>
 
       {variant === "timeline" ? (
@@ -248,22 +299,32 @@ function AttentionBadge({ badge }: { badge: TaskAttentionBadge }) {
           count: String(badge.count),
         })
       : t("taskList.permissionTag");
+  const [navigating, setNavigating] = useState(false);
   return (
     <button
       type="button"
       data-slot="badge"
       aria-label={label}
       title={label}
+      aria-busy={navigating || undefined}
+      disabled={navigating}
       onClick={(event) => {
         event.preventDefault();
         event.stopPropagation();
+        setNavigating(true);
         badge.onOpen();
       }}
       onMouseDown={(event) => event.stopPropagation()}
       onDoubleClick={(event) => event.stopPropagation()}
-      className="relative inline-flex h-5 shrink-0 items-center justify-center overflow-hidden rounded-full border border-transparent bg-[var(--color-success-surface)] px-2 text-ui-sm font-medium text-[var(--color-success)]"
+      className="relative inline-flex h-5 shrink-0 items-center justify-center overflow-hidden rounded-full border border-transparent bg-[var(--color-success-surface)] px-2 text-ui-sm font-medium text-[var(--color-success)] disabled:opacity-60"
     >
       <span className="relative whitespace-nowrap">{label}</span>
+      {navigating ? (
+        <span
+          aria-hidden="true"
+          className="task-search-result-highlight pointer-events-none absolute inset-0 rounded-full"
+        />
+      ) : null}
     </button>
   );
 }
@@ -282,9 +343,10 @@ function TaskStatusIndicator({ status }: { status: TaskStatus }) {
     );
   }
   if (status === "loading") {
+    // 旋转由外层 span 的 animate-spin 合成（ZCode 同做法：SVG 自身旋转逐帧重算样式）。
     return (
       <LoaderCircle
-        className="size-4 animate-spin text-[var(--color-foreground-subtle)]"
+        className="size-4 text-[var(--color-foreground-subtle)]"
         strokeWidth={2}
       />
     );
