@@ -18,7 +18,7 @@ import { ConversationActivityCapsule } from "./ConversationActivityCapsule.js";
 import { ConversationGitCapsule } from "./ConversationGitCapsule.js";
 import { ComposerStatusRow } from "./ComposerStatusRow.js";
 import { ConversationQueuePanel } from "./ConversationQueuePanel.js";
-import { ConversationGoalBanner } from "./ConversationGoalBanner.js";
+import { ConversationGoalCapsule } from "./ConversationGoalCapsule.js";
 import { ScopedErrorBoundary } from "./ErrorBoundary.js";
 import { SessionErrorBanner } from "./SessionErrorBanner.js";
 import { SettingsPage } from "./settings/SettingsPage.js";
@@ -415,17 +415,17 @@ export function Workbench() {
                           emptyState={centeredEmptyLayout ? draftEmptyState : null}
                           bottomDock={
                             <>
-                              {goal && !goal.summaryHidden ? (
-                                <ConversationGoalBanner goal={goal} />
-                              ) : null}
                               {!centeredEmptyLayout ? (
                                 <ComposerStatusRow>
+                                  {/* 胶囊顺序照 ZCode ConversationStatusPanel：
+                                      goal → todo → git → activity。 */}
+                                  <ConversationGoalCapsule />
                                   <ConversationPlanCapsule />
-                                  <ConversationActivityCapsule
-                                    onOpenChildSession={openChildSession}
-                                  />
                                   <ConversationGitCapsule
                                     onOpenFilePreview={openFilePreview}
+                                  />
+                                  <ConversationActivityCapsule
+                                    onOpenChildSession={openChildSession}
                                   />
                                 </ComposerStatusRow>
                               ) : null}

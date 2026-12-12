@@ -412,6 +412,21 @@
 
 /* 触发器内容进入（照 ZCode ComposerTriggerTransition：y 0.75em→0 + opacity，
  * 200ms [0.4,0,0.2,1]；reduced-motion 直接切换）。 */
+/* 工具组翻滚摘要进入（照 ZCode QueuedSummaryContent 的上滑淡入语义）：
+ * 尾组在工具间隙换到新的动作摘要时，新文本从下方 0.4em 滑入。 */
+@keyframes queued-summary-in {
+  from { transform: translateY(0.4em); opacity: 0; }
+  to { transform: translateY(0); opacity: 1; }
+}
+
+.queued-summary-in {
+  animation: queued-summary-in 180ms cubic-bezier(0.4, 0, 0.2, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .queued-summary-in { animation: none; }
+}
+
 @keyframes composer-trigger-enter {
   from { transform: translateY(0.75em); opacity: 0; }
   to { transform: translateY(0); opacity: 1; }

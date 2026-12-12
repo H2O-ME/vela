@@ -440,6 +440,17 @@ export const useWorkbench = create<WorkbenchState & WorkbenchActions>(
       }
     },
 
+    async goalSession(action) {
+      const sessionId = get().activeSessionId;
+      if (!sessionId) return;
+      try {
+        // 状态由 Host 经 frames 广播 goal 键回写，这里不做乐观更新。
+        await requireServices().agentService.goal({ sessionId, action });
+      } catch (error) {
+        set({ errorMessage: describeError(error) });
+      }
+    },
+
     async compactSession() {
       const sessionId = get().activeSessionId;
       if (!sessionId) return false;

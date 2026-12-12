@@ -137,6 +137,18 @@ function toolIcon(toolName: string) {
   }
 }
 
+/**
+ * 组头「翻滚摘要」的单行预览文本（照 ZCode `QueuedSummaryContent` 的
+ * primaryText 形态）：运行中的尾组在工具间隙显示「正在读取 xxx」这类
+ * 当前动作摘要，而不是反复跳动的统计数字。
+ */
+export function toolRowPreviewText(row: ToolGroupRowItem): string {
+  if (row.kind === "reasoning") return t("chat.summaryGroup.reasoning");
+  const kind = toolKindLabel(row);
+  const summary = summarizeToolInput(row);
+  return summary.length > 0 ? `${kind} ${summary}` : kind;
+}
+
 /** 类别文案照 ZCode execute/read/edit/search renderer：进行时与完成时分开。 */
 function toolKindLabel(row: ToolRow): string {
   const running = isRunningStatus(row.status);
@@ -454,9 +466,16 @@ export type ToolGroupRowItem =
 export const ToolGroupRow = memo(
   function ToolGroupRow({
     rows,
+    groupRunning = false,
     onOpenChildSession,
   }: {
     rows: ToolGroupRowItem[];
+    /**
+     * 本组是运行中轮的尾组（照 ZCode `SummaryGroupBoundaryContext`：
+     * `boundary.taskRunning && boundary.tailRowId === lastRowId`）。
+     * 尾组在「无活动项」的间隙显示翻滚摘要；结构闭合后切回统计文案。
+     */
+    groupRunning?: boolean;
     onOpenChildSession?: (request: OpenSubagentSideTabRequest) => void;
   }) {
     const first = rows[0];
@@ -476,6 +495,15 @@ export const ToolGroupRow = memo(
     const running = rows.some(
       (row) => row.kind === "toolCall" && isRunningStatus(row.status),
     );
+    // 活动项（ZCode `getActiveAssistantSummaryItem`）：流式思考或运行中工具。
+    // 尾组「有活动项」时显示统计 + 扫光文字；只有间隙（无活动项）才翻滚预览。
+    const hasActiveItem = rows.some((row) =>
+      row.kind === "reasoning"
+        ? row.state === "streaming"
+        : isRunningStatus(row.status),
+    );
+    const showRollingPreview = groupRunning && !hasActiveItem && !open;
+    const previewRow = rows.at(-1);
 
     return (
       <div className="flex w-full min-w-0 flex-col">
@@ -491,15 +519,27 @@ export const ToolGroupRow = memo(
             strokeWidth={1.8}
             aria-hidden="true"
           />
-          <span
-            className={cn(
-              "min-w-0 truncate text-[var(--color-foreground-subtle)]",
-              running && "animated-gradient-text",
-            )}
-            title={statistics}
-          >
-            {statistics}
-          </span>
+          {showRollingPreview && previewRow ? (
+            // 翻滚预览：按当前行 key 重挂载播放上滑淡入（ZCode QueuedSummaryContent
+            // 的队列动画降级为 CSS 进入动画；文本仍是当前动作摘要）。
+            <span
+              key={previewRow.rowId}
+              className="queued-summary-in min-w-0 truncate text-[var(--color-foreground-subtle)]"
+              title={statistics}
+            >
+              {toolRowPreviewText(previewRow)}
+            </span>
+          ) : (
+            <span
+              className={cn(
+                "min-w-0 truncate text-[var(--color-foreground-subtle)]",
+                running && "animated-gradient-text",
+              )}
+              title={statistics}
+            >
+              {statistics}
+            </span>
+          )}
           <ChevronRight
             className={cn(
               "size-4 shrink-0 text-[var(--color-foreground-subtlest)] opacity-0 transition-transform duration-200 group-hover/tool-summary:opacity-100",

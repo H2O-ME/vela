@@ -216,6 +216,11 @@ export interface WorkbenchActions {
   }): Promise<void>;
   /** 手动压缩当前会话上下文（`/compact`）；返回是否真正执行。 */
   compactSession(): Promise<boolean>;
+  /**
+   * 目标控制（照 ZCode `session/goal` 的 pause/resume/clear 入口）：
+   * 目标胶囊的暂停/恢复/清除按钮走这里；运行中除 pause 外由 Host 拒绝。
+   */
+  goalSession(action: "pause" | "resume" | "clear"): Promise<void>;
   /** 修改当前会话的模型 / 权限模式；服务端返回的会话整体替换本地条目。 */
   patchActiveSession(patch: {
     /** 带 options.reasoningLevel 的完整选择（composer 推理档位控件写回）。 */

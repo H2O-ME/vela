@@ -167,6 +167,7 @@ export const TurnSection = memo(
               <CollapsiblePanel open={showHistory} contentClassName="pt-5">
                 <WorkItems
                   rows={historyRows}
+                  running={running}
                   onOpenChildSession={onOpenChildSession}
                 />
               </CollapsiblePanel>
@@ -253,9 +254,12 @@ export const TurnSection = memo(
 
 function WorkItems({
   rows,
+  running,
   onOpenChildSession,
 }: {
   rows: WorkRow[];
+  /** 本轮是否仍在运行（尾组翻滚摘要的边界条件，ZCode summaryBoundary.taskRunning）。 */
+  running: boolean;
   onOpenChildSession?: (request: OpenSubagentSideTabRequest) => void;
 }) {
   // 按 parentToolCallId 精确配对（ZCode buildAssistantWorkRenderItems），配对行合并进工具行。
@@ -278,6 +282,9 @@ function WorkItems({
     () => groupWorkRows(visibleRows, agentToolRowIds),
     [visibleRows, agentToolRowIds],
   );
+  // 尾行 id（ZCode `SummaryGroupBoundaryContext.tailRowId`）：只有包含尾行的组
+  // 在运行中轮里继续翻滚；后续边界出现即封闭前组，切回统计文案。
+  const tailRowId = visibleRows.at(-1)?.rowId;
   return (
     <div className="flex w-full flex-col gap-1" data-conversation-work-items="">
       {entries.map((entry) =>
@@ -285,6 +292,7 @@ function WorkItems({
           <ToolGroupRow
             key={entry.key}
             rows={entry.rows}
+            groupRunning={running && entry.rows.at(-1)?.rowId === tailRowId}
             onOpenChildSession={onOpenChildSession}
           />
         ) : (
