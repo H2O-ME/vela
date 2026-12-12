@@ -6,6 +6,7 @@ import { t } from "../../i18n/messages.js";
 import { useVelaServices } from "../../store/StoreProvider.js";
 import { useWorkbench } from "../../store/workbench.js";
 import { Button } from "../ui/button.js";
+import { toast } from "../ui/toast.js";
 import { ConfirmDialog } from "../ui/prompt-dialog.js";
 import { settingsInputClass } from "./SettingsControls.js";
 import { AgentGroup, SettingsPlaceholderCard } from "./SubagentsSettingsRows.js";
@@ -139,6 +140,7 @@ export function SubagentsSettingsSection() {
         await services.subagentsService.createAgent({ config, scope: "user" });
       }
       closeForm();
+      toast(t("settings.savedHint"), { variant: "success" });
       await load({ block: false });
     } catch (error) {
       setFormError(error instanceof Error ? error.message : String(error));

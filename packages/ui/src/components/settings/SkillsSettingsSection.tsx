@@ -19,6 +19,7 @@ import { t, type MessageId } from "../../i18n/messages.js";
 import { useVelaServices } from "../../store/StoreProvider.js";
 import { useWorkbench } from "../../store/workbench.js";
 import { Button } from "../ui/button.js";
+import { toast } from "../ui/toast.js";
 import { SettingsGroupCard, Toggle } from "./SettingsControls.js";
 
 /**
@@ -142,6 +143,7 @@ export function SkillsSettingsSection() {
       });
       // 成功后重拉：开关状态以服务端回包为准（无乐观更新）。
       await load({ block: false });
+      toast(t("settings.savedHint"), { variant: "success" });
     } catch (error) {
       setActionError(error instanceof Error ? error.message : String(error));
     } finally {

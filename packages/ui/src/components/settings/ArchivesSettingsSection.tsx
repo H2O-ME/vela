@@ -6,6 +6,7 @@ import { t } from "../../i18n/messages.js";
 import { describeError } from "../../lib/errors.js";
 import { formatSidebarRelativeTime } from "../../lib/sidebarTimeline.js";
 import { Button } from "../ui/button.js";
+import { toast } from "../ui/toast.js";
 import { ConfirmDialog } from "../ui/prompt-dialog.js";
 import { SettingsGroupCard } from "./SettingsControls.js";
 import { cn } from "../../lib/cn.js";
@@ -107,6 +108,7 @@ export function ArchivesSettingsSection() {
     await patchSession({ sessionId, archived: false });
     await loadSessions();
     await refresh();
+    toast(t("settings.savedHint"), { variant: "success" });
   }
 
   /** 打开确认框即开始预检（ZCode confirm prepare 同职责）：检查期间禁用确认键。 */
