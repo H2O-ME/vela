@@ -123,7 +123,8 @@ export function UserInputAttachments({
                     className="size-full object-cover"
                   />
                 ) : (
-                  <span className="flex size-full items-center justify-center text-[var(--color-foreground-subtlest)]">
+                  // 读取中微光（照 ZCode markdown-image-loading-shimmer）：附件字节未到时扫光占位。
+                  <span className="markdown-image-loading flex size-full items-center justify-center text-[var(--color-foreground-subtlest)]">
                     <ImageIcon className="size-5" strokeWidth={1.6} />
                   </span>
                 )}

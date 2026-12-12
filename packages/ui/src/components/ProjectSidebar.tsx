@@ -414,6 +414,17 @@ export function ProjectSidebar({
           onAddProject={() => void handleAddProject()}
           addingProject={adding}
         />
+        {/* 加载提示行（照 ZCode `TaskListLoadingHint`）：转圈 + 文案在列表流内，
+            不是只有列表头一个小转圈、列表主体还显示旧内容的含糊态。 */}
+        {loadingSessions ? (
+          <div
+            role="status"
+            className="flex items-center gap-2 px-4 pb-1.5 text-ui-sm text-[var(--color-foreground-subtlest)]"
+          >
+            <Loader2 className="size-3.5 animate-spin" strokeWidth={1.8} />
+            <span>{t("common.loading")}</span>
+          </div>
+        ) : null}
 
         <div className="flex min-h-0 flex-1 flex-col">
           {projects.length === 0 ? (

@@ -403,6 +403,28 @@
   }
 }
 
+/* ── 图片加载微光（照 ZCode markdown-image-loading-shimmer）──
+ * 1.8s 线性扫光；reduced-motion 时停动画保留底色。 */
+@keyframes markdown-image-loading-shimmer {
+  0% { background-position: -200% 0; }
+  100% { background-position: 200% 0; }
+}
+
+.markdown-image-loading {
+  background: linear-gradient(
+    100deg,
+    var(--color-surface) 40%,
+    var(--color-surface-hover) 50%,
+    var(--color-surface) 60%
+  );
+  background-size: 200% 100%;
+  animation: markdown-image-loading-shimmer 1.8s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .markdown-image-loading { animation: none; }
+}
+
 /* ── 工具进度扫光（照 ZCode styles.css tool-call-progress-indeterminate）────
  * 无 fraction 时的 indeterminate 分支：1.2s ease-in-out 从左扫到右。
  * reduced-motion 时停满条（不是隐藏——进度感保留、动效去掉）。 */
