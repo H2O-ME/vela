@@ -289,7 +289,9 @@
     min-width: 32px;
     border: 3px solid transparent;
     border-radius: 9999px;
-    background: var(--color-border);
+    /* 必须用长写：简写 background 会在层叠中盖掉 reveal 段的
+       background-color 长写，导致三面板滚动条常显（截图实测）。 */
+    background-color: var(--color-border);
     background-clip: padding-box;
   }
 
@@ -792,8 +794,9 @@
     [data-workspace-side-frame]
   )
   *::-webkit-scrollbar-thumb {
-  background-color: var(--vela-scrollbar-thumb);
-}
+    /* 与全局规则同为长写 background-color，层级（unlayered）即可压过 base。 */
+    background-color: var(--vela-scrollbar-thumb);
+  }
 [data-scrollbar-active] {
   --vela-scrollbar-thumb: var(--color-border);
 }
