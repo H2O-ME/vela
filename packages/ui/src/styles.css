@@ -458,8 +458,18 @@
   animation: composer-trigger-enter 200ms cubic-bezier(0.4, 0, 0.2, 1) both;
 }
 
+@keyframes composer-trigger-exit {
+  from { transform: translateY(0); opacity: 1; }
+  to { transform: translateY(-0.75em); opacity: 0; }
+}
+
+.composer-trigger-exit {
+  animation: composer-trigger-exit 200ms cubic-bezier(0.4, 0, 0.2, 1) both;
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .composer-trigger-enter { animation: none; }
+  .composer-trigger-enter,
+  .composer-trigger-exit { animation: none; }
 }
 
 /* 搜索定位高亮（照 ZCode styles.css task-search-result-highlight）：

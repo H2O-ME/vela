@@ -302,6 +302,8 @@ export const ToolGroupRow = memo(
     // 组数组每次分组都是新数组：逐项比对行引用（ZCode memo 边界同语义）。
     prev.rows.length === next.rows.length &&
     prev.rows.every((row, index) => row === next.rows[index]) &&
+    // 尾组边界切换（运行结束/新尾组出现）必须刷新组头形态，否则翻滚预览会残留。
+    prev.groupRunning === next.groupRunning &&
     // 回调由 Workbench 的 useCallback 稳定，引用变化即真实变化。
     prev.onOpenChildSession === next.onOpenChildSession,
 );
