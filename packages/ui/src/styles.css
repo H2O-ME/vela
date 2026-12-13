@@ -502,6 +502,14 @@
   .task-search-result-highlight { animation: none; }
 }
 
+/* 任务标题走马灯（照 ZCode styles.css L1566）：hover 滚动期间轨道合成层，
+   避免位移动画逐帧重排；走马灯本体由 WAAPI 驱动（TaskTitle）。 */
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .task-title-marquee:hover .task-title-marquee-track {
+    will-change: transform;
+  }
+}
+
 @keyframes tool-call-progress-indeterminate {
   0% { left: -33%; }
   100% { left: 100%; }
@@ -854,21 +862,6 @@
     transparent
   );
 }
-[data-scrollbar-active][data-scrollbar-hover] {
-  --vela-scrollbar-thumb: color-mix(
-    in oklab,
-    var(--color-foreground) 30%,
-    transparent
-  );
-}
-[data-scrollbar-active][data-scrollbar-dragging] {
-  --vela-scrollbar-thumb: color-mix(
-    in oklab,
-    var(--color-foreground) 45%,
-    transparent
-  );
-}
-
 [data-scrollbar-active][data-scrollbar-hover] {
   --vela-scrollbar-thumb: color-mix(
     in oklab,

@@ -1,11 +1,16 @@
 import {
+  ChevronDown,
+  ChevronRight,
   Ellipsis,
   Folder,
   FolderOpen,
   Folders,
+  ListChevronsDownUp,
+  ListChevronsUpDown,
   Loader2,
   MessageCirclePlus,
   Pin,
+  Plus,
 } from "lucide-react";
 import type { Project } from "@vela/shared";
 import { Button } from "../ui/button.js";
@@ -91,6 +96,74 @@ export function SidebarProjectRow({
         >
           <Ellipsis />
         </SidebarIconButton>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * 「项目」分区头（照 ZCode `WorkspacePurposeSection` + `PurposeSections`）。
+ *
+ * projects 视图顶部即分区头：标题「项目」+ hover 展开/折叠全部 +
+ * 添加项目（Plus）。ZCode 的「全部展开/折叠」与「添加项目」都在这里，
+ * 不在列表头。此前 Vela 把这两钮放在列表头，造成列表头三件套外的臃肿。
+ *
+ * 分区折叠语义照 ZCode `CollapsibleContent`：收起时只藏分区内容（项目行与
+ * 任务区），分区头本身常驻（标题 + chevron + action）。Vela 不做分区排序
+ * 拖拽（无 PurposeSections 层），标题钮只切换本分区开合。
+ */
+export function SidebarProjectsSectionHeader({
+  open,
+  hasExpandedProjects,
+  addingProject = false,
+  onToggle,
+  onToggleAllProjects,
+  onAddProject,
+}: {
+  open: boolean;
+  hasExpandedProjects: boolean;
+  addingProject?: boolean;
+  onToggle(): void;
+  onToggleAllProjects(): void;
+  onAddProject(): void;
+}) {
+  return (
+    <div className="group/purpose-section relative min-w-0">
+      <div className="ml-2 mr-1 flex h-7 min-w-0 items-center">
+        <button
+          type="button"
+          aria-expanded={open}
+          onClick={onToggle}
+          className="flex h-7 min-w-0 flex-1 touch-none items-center gap-1 px-2.5 text-left text-ui-base font-medium text-[var(--color-foreground-subtlest)] outline-none transition-colors hover:text-[var(--color-foreground)] focus-visible:text-[var(--color-foreground)]"
+        >
+          <span className="min-w-0 truncate">{t("project.projects")}</span>
+          {open ? (
+            <ChevronDown className="size-3.5 shrink-0 opacity-0 transition-opacity group-hover/purpose-section:opacity-100 group-focus-within/purpose-section:opacity-100 [@media(hover:none)]:opacity-100" />
+          ) : (
+            <ChevronRight className="size-3.5 shrink-0 opacity-0 transition-opacity group-hover/purpose-section:opacity-100 group-focus-within/purpose-section:opacity-100 [@media(hover:none)]:opacity-100" />
+          )}
+        </button>
+        <div className="flex shrink-0 items-center gap-1 opacity-0 transition-opacity group-hover/purpose-section:opacity-100 group-focus-within/purpose-section:opacity-100 [@media(hover:none)]:opacity-100">
+          <SidebarIconButton
+            label={t(
+              hasExpandedProjects ? "project.collapseAll" : "project.expandAll",
+            )}
+            onClick={onToggleAllProjects}
+          >
+            {hasExpandedProjects ? (
+              <ListChevronsDownUp />
+            ) : (
+              <ListChevronsUpDown />
+            )}
+          </SidebarIconButton>
+          <SidebarIconButton
+            label={t("workspaceSidebar.addProject")}
+            disabled={addingProject}
+            onClick={onAddProject}
+          >
+            {addingProject ? <Loader2 className="animate-spin" /> : <Plus />}
+          </SidebarIconButton>
+        </div>
       </div>
     </div>
   );

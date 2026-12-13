@@ -1,59 +1,34 @@
 import { useRef, useState } from "react";
-import {
-  Bell,
-  Clock,
-  Folder,
-  ListChevronsDownUp,
-  ListChevronsUpDown,
-  ListFilter,
-  Loader2,
-  Plus,
-  Search,
-} from "lucide-react";
+import { Bell, Clock, Folder, ListFilter, Loader2, Search } from "lucide-react";
 import { SidebarIconButton, SidebarListHeader } from "../Sidebar.js";
 import { MenuItem, MenuPopover } from "../ui/menu-popover.js";
 import { t } from "../../i18n/messages.js";
 import type { ProjectSidebarView } from "../../lib/sidebarPreferences.js";
 
 /**
- * 列表头 + 视图菜单。
+ * 列表头 + 视图菜单（照 ZCode `ProjectSidebarListHeader.tsx`）。
  *
- * 拆自 `ProjectSidebar`（对齐 ZCode 把 `ProjectSidebarListHeader` 独立成文件的做法），
- * 也让宿主保持在 600 行上限内。结构照 ZCode（`ProjectSidebarListHeader.tsx`）：
+ * 结构只保留 ZCode 的三件：标题、搜索（Ctrl/Cmd+K）、视图菜单
+ * （按项目 / 最近更新 / 按未读）。
  *
- *   标题（`text-ui-base font-medium foreground-subtle`）
- *   ├ 加载中转圈
- *   ├ 搜索（Ctrl/Cmd+K）
- *   ├ 全部展开 / 折叠（仅「按项目」视图）
- *   └ 视图菜单：按项目 / 最近更新 / 按未读
+ * 「添加项目 +」与「全部展开/折叠」不在这里：ZCode 把它们放在
+ * 「项目」分区的标题行 action 里（`PurposeSections`），
+ * Vela 无 PurposeSections 分区层，projects 视图顶部即分区头，
+ * 见 `SidebarSessionViews` 的分区头接线。此文件不再承载这两个动作。
  *
- * 四项图标照 ZCode：`Folder` / `Hash` / `Clock` / `Bell`。Vela 没有任务分组
- * 数据源，所以不提供 grouped 视图；其余三项与 ZCode 同名同图标。
- *
- * 「添加项目 +」钮（照 ZCode `PurposeSections` 的项目分区 action）：
- * 分区标题在「按项目」视图时即列表头本身，加号钮放标题右侧动作区首位，
- * 不再占一整行导航（审计：导航行自创问题）。
+ * Vela 没有任务分组数据源（grouped 视图），菜单只有三项；
+ * 其余图标照 ZCode：`Folder` / `Clock` / `Bell`。
  */
 export function ProjectSidebarHeader({
   view,
   onChangeView,
   loadingSessions,
-  hasExpandedProjects,
-  canToggleProjects,
-  onToggleAllProjects,
   onOpenSearch,
-  onAddProject,
-  addingProject = false,
 }: {
   view: ProjectSidebarView;
   onChangeView(view: ProjectSidebarView): void;
   loadingSessions: boolean;
-  hasExpandedProjects: boolean;
-  canToggleProjects: boolean;
-  onToggleAllProjects(): void;
   onOpenSearch(): void;
-  onAddProject(): void;
-  addingProject?: boolean;
 }) {
   const viewButtonRef = useRef<HTMLButtonElement | null>(null);
   const [viewMenuOpen, setViewMenuOpen] = useState(false);
@@ -71,42 +46,12 @@ export function ProjectSidebarHeader({
               />
             ) : null}
             <SidebarIconButton
-              label={t("workspaceSidebar.addProject")}
-              disabled={addingProject}
-              onClick={onAddProject}
-            >
-              {addingProject ? (
-                <Loader2 className="animate-spin" />
-              ) : (
-                <Plus />
-              )}
-            </SidebarIconButton>
-            <SidebarIconButton
               label={`${t("vela.sidebar.searchTitle")}（${window.vela?.platform === "darwin" ? "⌘K" : "Ctrl+K"}）`}
               title={`${t("vela.sidebar.searchTitle")}（${window.vela?.platform === "darwin" ? "⌘K" : "Ctrl+K"}）`}
               onClick={onOpenSearch}
             >
               <Search />
             </SidebarIconButton>
-            {/* 全部展开 / 折叠：ZCode 把它放在「项目」分区标题的 action 里
-                （`PurposeSections` 的 expandAll/collapseAll）；Vela 的列表头是
-                唯一的常驻动作区，放这里语义一致。只在「按项目」视图出现。 */}
-            {view === "projects" && canToggleProjects ? (
-              <SidebarIconButton
-                label={t(
-                  hasExpandedProjects
-                    ? "project.collapseAll"
-                    : "project.expandAll",
-                )}
-                onClick={onToggleAllProjects}
-              >
-                {hasExpandedProjects ? (
-                  <ListChevronsDownUp />
-                ) : (
-                  <ListChevronsUpDown />
-                )}
-              </SidebarIconButton>
-            ) : null}
             <SidebarIconButton
               buttonRef={viewButtonRef}
               label={t("project.view")}

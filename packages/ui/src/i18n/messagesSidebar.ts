@@ -13,6 +13,9 @@ export const sidebarMessages = {
   "taskList.pin": "置顶任务",
   "taskList.unpin": "取消置顶",
   "taskList.pinnedSection": "已置顶",
+  // 列表分页（照 ZCode zh-CN taskList.showMore / showLess）。
+  "taskList.showMore": "显示更多",
+  "taskList.showLess": "显示更少",
   // 设置保存反馈 toast（照 ZCode SavedHint 家族）。
   "settings.savedHint": "已保存",
   "workspace.openPluginsSettings": "插件市场",

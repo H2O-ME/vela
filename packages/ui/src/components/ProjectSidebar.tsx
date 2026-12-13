@@ -92,6 +92,12 @@ export function ProjectSidebar({
   const { adding, addProject: handleAddProject } = useAddProject();
   const [pluginStoreOpen, setPluginStoreOpen] = useState(false);
   const [view, setView] = useState<ProjectSidebarView>(readProjectSidebarView);
+  // 任务列表分页（照 ZCode `ProjectTaskRows` 的 pageSize 逻辑）：
+  // timeline/unread 每页 20 累增，pinned 视图前 20 与全量间切换。
+  // 状态住宿主、视图只渲染；切视图不重置（ZCode 按 kind 独立 state，
+  // 这里单值亦可表达，因为同一时刻只有一个视图在渲染）。
+  const [listLimit, setListLimit] = useState(20);
+  const [pinnedShowAll, setPinnedShowAll] = useState(false);
   const [expanded, setExpanded] =
     useState<Record<string, boolean>>(readProjectExpanded);
   const [contextTarget, setContextTarget] = useState<ContextTarget | null>(
@@ -113,18 +119,31 @@ export function ProjectSidebar({
     onSubmit: (sessionId) => patchSession({ sessionId, archived: true }),
   });
 
-  // 两层排序（ZCode `taskListOrdering`）：运行中置顶；非运行层按 updatedAt 降序。
+  // 排序口径照 ZCode `compareProjectTaskRows`：timeline/unread 是纯时间序
+  // （`compareTaskListItemsByTime`），projects/pinned 是运行优先两层序
+  // （`compareZCodeTaskListItems`）。宿主一次备好两套投影，视图只切片分页，
+  // 不在渲染时重排（headings 按 timeline 投影与可见行同序生成）。
   const sortedSessions = useMemo(
     () => [...sessions].sort(compareSessionListItemsWithRunningFirst),
+    [sessions],
+  );
+  const timelineSessions = useMemo(
+    () =>
+      [...sessions].sort(
+        (left, right) =>
+          right.updatedAt - left.updatedAt ||
+          right.createdAt - left.createdAt ||
+          right.id.localeCompare(left.id),
+      ),
     [sessions],
   );
   const headings = useMemo(
     () =>
       sidebarTimelineHeadings(
-        sortedSessions.map((session) => session.updatedAt),
+        timelineSessions.map((session) => session.updatedAt),
         Date.now(),
       ),
-    [sortedSessions],
+    [timelineSessions],
   );
   const sessionsByProject = useMemo(() => {
     const map = new Map<string, Session[]>(
@@ -134,17 +153,13 @@ export function ProjectSidebar({
       map.get(session.projectId)?.push(session);
     return map;
   }, [projects, sortedSessions]);
-  // 未读视图按 unreadAt 倒序（ZCode 把 unread 与 timeline 归为 chronological）。
+  // 未读视图同为 chronological：纯 updatedAt 时间序（ZCode `selectProjectRows`
+  // 的 unread 分支），不是按 unreadAt 排；行内蓝点仍读 unreadAt 本身。
+  // 归档会话已被 store 移出列表，这里不再重复过滤（与 ZCode selectProjectRows
+  // 的 `!task.archived` 在 Vela 数据侧等价）。
   const unreadSessions = useMemo(
-    () =>
-      sortedSessions
-        .filter((session) => session.unreadAt !== null)
-        .sort(
-          (left, right) =>
-            (right.unreadAt ?? 0) - (left.unreadAt ?? 0) ||
-            right.updatedAt - left.updatedAt,
-        ),
-    [sortedSessions],
+    () => timelineSessions.filter((session) => session.unreadAt !== null),
+    [timelineSessions],
   );
   const projectNames = useMemo(
     () => new Map(projects.map((project) => [project.id, project.name])),
@@ -176,7 +191,11 @@ export function ProjectSidebar({
   }, [activeProjectId, startNewTask, shortcutsEnabled]);
 
   function changeView(next: ProjectSidebarView): void {
+    if (next === view) return;
     setView(next);
+    // 分页回到首屏（ZCode 按 kind 独立 state，切视图不续上次 limit）。
+    setListLimit(20);
+    setPinnedShowAll(false);
     writeProjectSidebarView(next);
   }
 
@@ -346,7 +365,6 @@ export function ProjectSidebar({
         }}
         onContextMenu={(event) => openTaskContext(session, event)}
         onArchive={() => rowArchive.requestConfirm(session.id)}
-        onCancelArchiveConfirm={rowArchive.cancel}
       />
     );
   }
@@ -402,12 +420,7 @@ export function ProjectSidebar({
           view={view}
           onChangeView={changeView}
           loadingSessions={loadingSessions}
-          hasExpandedProjects={hasExpandedProjects}
-          canToggleProjects={projects.length > 0}
-          onToggleAllProjects={toggleAllProjects}
           onOpenSearch={() => onOpenCommandCenter?.()}
-          onAddProject={() => void handleAddProject()}
-          addingProject={adding}
         />
         {/* 加载提示行（照 ZCode `TaskListLoadingHint`）：转圈 + 文案在列表流内，
             不是只有列表头一个小转圈、列表主体还显示旧内容的含糊态。 */}
@@ -430,10 +443,11 @@ export function ProjectSidebar({
           ) : (
             <div key={view} className="flex min-h-0 flex-1 flex-col">
               {/* 边缘渐隐照 ZCode `ScrollFadeViewport`：内容比视口长时
-                  首尾 24px 才显示渐变，短列表不受影响。 */}
-              {/* data-project-sidebar-panel 必须落到滚动容器本体：CSS 变量链只
-                  向下继承，挂在外层宽度容器上时内层滚动条吃不到透明规则，
-                  会常显一条实色宽滚动条（ZCode 把标记放在 aside 内层同理）。 */}
+                  首尾 24px 才显示渐变，短列表不受影响。
+                  滚动条 reveal 作用域标记必须落到滚动容器本体（ZCode 把
+                  `data-project-sidebar-panel` 挂在 navigation 容器上，变量链
+                  向下覆盖真实滚动节点）：只挂外层宽度容器时内层滚动条吃不到
+                  透明规则，会常显实色宽条（红色诊断实测修正，见 e5cc8e1）。 */}
               <ScrollFadeViewport
                 data-project-sidebar-panel=""
                 className="overflow-x-hidden pb-3"
@@ -442,7 +456,7 @@ export function ProjectSidebar({
                   view={view}
                   projects={projects}
                   sessionsByProject={sessionsByProject}
-                  timelineSessions={sortedSessions}
+                  timelineSessions={timelineSessions}
                   unreadSessions={unreadSessions}
                   headings={headings}
                   projectNames={projectNames}
@@ -453,6 +467,14 @@ export function ProjectSidebar({
                     void createTaskInProject(projectId)
                   }
                   onOpenProjectMenu={openProjectMenu}
+                  onAddProject={() => void handleAddProject()}
+                  addingProject={adding}
+                  onToggleAllProjects={toggleAllProjects}
+                  hasExpandedProjects={hasExpandedProjects}
+                  listLimit={listLimit}
+                  onShowMore={() => setListLimit((n) => n + 20)}
+                  pinnedShowAll={pinnedShowAll}
+                  onTogglePinnedShowAll={() => setPinnedShowAll((v) => !v)}
                   renderSessionRow={renderSessionRow}
                 />
               </ScrollFadeViewport>

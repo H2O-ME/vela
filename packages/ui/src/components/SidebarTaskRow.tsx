@@ -48,7 +48,6 @@ export function SidebarTaskRow({
   onDoubleClick,
   onContextMenu,
   onArchive,
-  onCancelArchiveConfirm,
 }: {
   title: string;
   /** timeline 必需；default 变体不使用。 */
@@ -77,7 +76,6 @@ export function SidebarTaskRow({
   onDoubleClick?(): void;
   onContextMenu?(event: React.MouseEvent): void;
   onArchive?(): void;
-  onCancelArchiveConfirm?(): void;
 }) {
   const actionNode = onArchive ? (
     <TaskRowActions
@@ -91,22 +89,23 @@ export function SidebarTaskRow({
   // hover 时隐藏时间、把位置让给动作钮 —— 两者同格替换，不并排挤压标题。
   // timeline 元信息与第二行同为基字号（ZCode 第二行容器 text-ui-base，元信息 span
   // 不降字号）；default 变体元信息是 text-ui-sm。字号分流见下方两处用法。
+  // 元信息显隐照 ZCode `shouldSuppressWorkspaceTaskMetadata`：
+  // hover/focus 时隐藏（动作组顶替），归档确认态同样隐藏——
+  // 用 CSS 组合而非状态，行为等价且不随 hover 抖动重排。
   const metaClassName = cn(
-    "flex shrink-0 items-center gap-1 text-[var(--color-foreground-subtle)]",
-    variant === "timeline" ? "text-ui-base" : "text-ui-sm",
-    !archiveConfirming &&
-      "group-hover/task-row:hidden group-focus-within/task-row:hidden",
-    archiveConfirming && "hidden",
+    "flex shrink-0 items-center text-[var(--color-foreground-subtle)]",
+    variant === "timeline" ? "gap-1.5" : "gap-1",
+    "group-hover/task-row:hidden group-focus-within/task-row:hidden",
   );
 
   const rowClassName = cn(
-    "group/task-row relative flex w-full min-w-0 cursor-pointer rounded-lg text-left transition-[background-color]",
+    "group/task-row relative flex w-full min-w-0 cursor-pointer rounded-lg text-left transition-[background-color,border-color,box-shadow]",
     // 搜索定位高亮由宿主通过 highlighted prop 传入（动画类名在 styles.css）；
     // key 变化时重挂载重播（nonce 递增），同会话重复定位也闪。
     highlighted && "task-search-result-highlight",
     variant === "timeline"
-      ? "items-start gap-2 py-1 pl-2.5 pr-1"
-      : "h-8 items-center gap-2 pl-2.5 pr-1",
+      ? "items-start gap-2 py-1.5 pl-2.5 pr-1"
+      : "items-center gap-2 py-1 pl-2.5 pr-1",
     active
       ? "bg-[var(--color-selected)]"
       : "hover:bg-[var(--color-surface-hover)]",
@@ -114,6 +113,7 @@ export function SidebarTaskRow({
 
   return (
     <div
+      data-task-row-root=""
       role="button"
       tabIndex={0}
       title={title}
@@ -138,14 +138,18 @@ export function SidebarTaskRow({
           variant === "timeline" && "mt-0.5",
         )}
       >
+        {/* 状态指示与 Pin 同槽互斥（照 ZCode `shouldRenderPinAction`）：
+            置顶常显 Pin（状态优先仍画点）、hover/focus 时 Pin 钮顶替状态指示。
+            触屏端状态优先（ZCode `isHoverNone` 时不接管 leading 槽）。 */}
         <span
           aria-hidden="true"
           className={cn(
             "flex size-4 items-center justify-center transition-opacity",
             status === "loading" && "animate-spin",
             onTogglePin &&
-              (pinned ? "hidden" : "group-hover/task-row:hidden group-focus-within/task-row:hidden [@media(hover:none)]:flex") &&
-              (pinned ? "group-focus-within/task-row:hidden" : ""),
+              (pinned
+                ? "group-hover/task-row:hidden"
+                : "group-hover/task-row:hidden group-focus-within/task-row:hidden [@media(hover:none)]:flex"),
           )}
         >
           <TaskStatusIndicator status={status} />
@@ -166,6 +170,8 @@ export function SidebarTaskRow({
               "inline-flex size-4 min-w-0 items-center justify-center rounded-sm p-0 text-[var(--color-foreground-subtle)] transition-colors hover:text-[var(--color-foreground)]",
               !pinned &&
                 "hidden group-hover/task-row:inline-flex group-focus-within/task-row:inline-flex [@media(hover:none)]:hidden",
+              pinned &&
+                "group-hover/task-row:inline-flex group-focus-within/task-row:inline-flex",
             )}
           >
             <Pin className="size-4" strokeWidth={1.8} />
@@ -174,14 +180,16 @@ export function SidebarTaskRow({
       </span>
 
       {variant === "timeline" ? (
-        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span className="relative flex min-w-0 flex-1 flex-col gap-0.5">
           <span className="flex min-w-0 items-center gap-1.5">
             <TaskTitle title={title} />
             {attentionBadge ? <AttentionBadge badge={attentionBadge} /> : null}
           </span>
           {/* 第二行：左 workspace、右「时间 ⇄ 动作」同格替换。 */}
           <span className="flex h-6 min-w-0 items-center justify-between gap-2 text-ui-base text-[var(--color-foreground-subtle)]">
-            <span className="min-w-0 flex-1 truncate">{workspaceLabel}</span>
+            <span className="flex min-w-0 items-center gap-1.5">
+              <span className="min-w-0 flex-1 truncate">{workspaceLabel}</span>
+            </span>
             <span className="ml-auto flex shrink-0 items-center justify-end gap-1.5">
               {!attentionBadge ? (
                 <span data-task-row-metadata="" className={metaClassName}>
@@ -193,21 +201,23 @@ export function SidebarTaskRow({
           </span>
         </span>
       ) : (
-        <>
-          <span className="flex min-w-0 flex-1 items-center gap-1.5">
-            <TaskTitle title={title} />
-            {attentionBadge ? <AttentionBadge badge={attentionBadge} /> : null}
-          </span>
-          {!attentionBadge ? (
-            <span
-              data-task-row-metadata=""
-              className={cn("mr-0.5", metaClassName)}
-            >
-              {timeLabel}
+        <span className="flex min-w-0 flex-1 flex-col">
+          <span className="flex min-w-0 items-center gap-2">
+            <span className="relative flex h-6 min-w-0 flex-1 flex-wrap items-center gap-1.5">
+              <TaskTitle title={title} />
+              {attentionBadge ? <AttentionBadge badge={attentionBadge} /> : null}
             </span>
-          ) : null}
-          {actionNode}
-        </>
+            {!attentionBadge ? (
+              <span
+                data-task-row-metadata=""
+                className={cn("mr-0.5 text-ui-sm", metaClassName)}
+              >
+                {timeLabel}
+              </span>
+            ) : null}
+            {actionNode}
+          </span>
+        </span>
       )}
     </div>
   );
@@ -354,43 +364,204 @@ function TaskStatusIndicator({ status }: { status: TaskStatus }) {
   return null;
 }
 
+const MARQUEE_GAP_PX = 24;
+const MARQUEE_PIXELS_PER_SECOND = 40;
+const MARQUEE_MIN_DURATION_SECONDS = 6;
+const MARQUEE_PAUSE_SECONDS = 2;
+const MARQUEE_HOVER_DELAY_MS = 1000;
+const MARQUEE_MASK_FADE_IN_SECONDS = 0.15;
+const RIGHT_FADE_MASK =
+  "linear-gradient(to right, black 0, black calc(100% - 1.5rem), transparent 100%)";
+const BOTH_EDGES_FADE_MASK =
+  "linear-gradient(to right, transparent 0, black 1.5rem, black calc(100% - 1.5rem), transparent 100%)";
+
+function createMaskKeyframe(maskImage: string, offset: number): Keyframe {
+  return { maskImage, offset, webkitMaskImage: maskImage } as Keyframe;
+}
+
+/**
+ * 任务标题溢出走马灯（照 ZCode `TaskTitleOverflowText`）。
+ *
+ * 溢出以原文副本的真实排版宽度判定；静止时右侧渐隐；行 hover 满 1s 后
+ * 以 Web Animations 平移副本呈现全文（24px 间距、40px/s、尾部停 2s），
+ * mask 随位移在单/双渐隐间切换；reduced-motion 不滚动。
+ * 溢出以副本的 scrollWidth 为准，避免走马灯副本撑大后误判退出。
+ */
 function TaskTitle({ title }: { title: string }) {
   const viewportRef = useRef<HTMLSpanElement>(null);
-  const contentRef = useRef<HTMLSpanElement>(null);
-  const [overflowing, setOverflowing] = useState(false);
+  const originalRef = useRef<HTMLSpanElement>(null);
+  const trackRef = useRef<HTMLSpanElement>(null);
+  const [overflowState, setOverflowState] = useState({
+    distance: 0,
+    duration: MARQUEE_MIN_DURATION_SECONDS,
+    isOverflowing: false,
+  });
+  const { distance, duration, isOverflowing } = overflowState;
 
-  // 渐隐只在标题真的溢出时启用（照 ZCode `TaskTitleOverflowText`）：
-  // 无条件 mask 会让短标题末尾也发虚，看起来像被截断。溢出以副本的真实
-  // 排版宽度为准；走马灯本身不在此实现——Vela 标题靠截断 + title 还原，
-  // 不伪造 ZCode 的 hover 滚动（偏离见 docs/zcode-deviations.md）。
   useEffect(() => {
     const viewport = viewportRef.current;
-    const content = contentRef.current;
-    if (!viewport || !content) return;
+    const original = originalRef.current;
+    if (!viewport || !original) return;
+
     const update = () => {
-      setOverflowing((current) => {
-        const next = content.scrollWidth > viewport.clientWidth;
-        return next === current ? current : next;
-      });
+      // 以单份标题的真实排版宽度为准，避免走马灯副本撑大 scrollWidth 后无法退出溢出状态。
+      const contentWidth = original.scrollWidth;
+      const nextIsOverflowing = contentWidth > viewport.clientWidth;
+      const nextDistance = nextIsOverflowing ? contentWidth + MARQUEE_GAP_PX : 0;
+      const nextDuration = nextIsOverflowing
+        ? Math.max(
+            MARQUEE_MIN_DURATION_SECONDS,
+            nextDistance / MARQUEE_PIXELS_PER_SECOND,
+          )
+        : MARQUEE_MIN_DURATION_SECONDS;
+      setOverflowState((current) =>
+        current.isOverflowing === nextIsOverflowing &&
+        current.distance === nextDistance &&
+        current.duration === nextDuration
+          ? current
+          : {
+              distance: nextDistance,
+              duration: nextDuration,
+              isOverflowing: nextIsOverflowing,
+            },
+      );
     };
+
     update();
-    const observer = new ResizeObserver(update);
-    observer.observe(viewport);
-    observer.observe(content);
-    return () => observer.disconnect();
+
+    if (typeof ResizeObserver === "undefined") {
+      window.addEventListener("resize", update);
+      return () => window.removeEventListener("resize", update);
+    }
+
+    const resizeObserver = new ResizeObserver(update);
+    resizeObserver.observe(viewport);
+    resizeObserver.observe(original);
+    return () => resizeObserver.disconnect();
   }, [title]);
+
+  useEffect(() => {
+    const viewport = viewportRef.current;
+    const track = trackRef.current;
+    if (
+      !isOverflowing ||
+      !viewport ||
+      !track ||
+      typeof track.animate !== "function"
+    ) {
+      return;
+    }
+
+    const reducedMotionQuery =
+      typeof window.matchMedia === "function"
+        ? window.matchMedia("(prefers-reduced-motion: reduce)")
+        : null;
+    // 绑整行而非文字节点：鼠标在时间/操作区时同样滚动（照 ZCode）。
+    const hoverTarget =
+      viewport.closest<HTMLElement>("[data-task-row-root]") ?? viewport;
+    let animations: Animation[] = [];
+    let startTimer: number | null = null;
+
+    const stopMarquee = () => {
+      if (startTimer !== null) {
+        window.clearTimeout(startTimer);
+        startTimer = null;
+      }
+      animations.forEach((animation) => animation.cancel());
+      animations = [];
+    };
+    const startMarquee = () => {
+      if (reducedMotionQuery?.matches) return;
+
+      stopMarquee();
+      const totalDuration = duration + MARQUEE_PAUSE_SECONDS;
+      const movementEndOffset = duration / totalDuration;
+      const maskFadeInEndOffset = MARQUEE_MASK_FADE_IN_SECONDS / totalDuration;
+      const originalTailArrivalTime =
+        duration * ((distance - MARQUEE_GAP_PX) / distance);
+      const originalTailArrivalOffset = originalTailArrivalTime / totalDuration;
+      const animationOptions: KeyframeAnimationOptions = {
+        duration: totalDuration * 1000,
+        easing: "linear",
+        iterations: Infinity,
+      };
+      const trackAnimation = track.animate(
+        [
+          { offset: 0, transform: "translate3d(0, 0, 0)" },
+          {
+            offset: movementEndOffset,
+            transform: `translate3d(-${distance}px, 0, 0)`,
+          },
+          {
+            offset: 1,
+            transform: `translate3d(-${distance}px, 0, 0)`,
+          },
+        ],
+        animationOptions,
+      );
+      const maskAnimation = viewport.animate(
+        [
+          createMaskKeyframe(RIGHT_FADE_MASK, 0),
+          createMaskKeyframe(BOTH_EDGES_FADE_MASK, maskFadeInEndOffset),
+          createMaskKeyframe(BOTH_EDGES_FADE_MASK, originalTailArrivalOffset),
+          createMaskKeyframe(RIGHT_FADE_MASK, originalTailArrivalOffset),
+          createMaskKeyframe(RIGHT_FADE_MASK, 1),
+        ],
+        animationOptions,
+      );
+      animations = [trackAnimation, maskAnimation];
+    };
+    const scheduleMarquee = () => {
+      if (reducedMotionQuery?.matches) return;
+      stopMarquee();
+      // 短暂划过不应立即触发：停留满 1 秒才开始（照 ZCode）。
+      startTimer = window.setTimeout(() => {
+        startTimer = null;
+        startMarquee();
+      }, MARQUEE_HOVER_DELAY_MS);
+    };
+    const handleMotionPreferenceChange = (event: MediaQueryListEvent) => {
+      if (event.matches) stopMarquee();
+    };
+
+    hoverTarget.addEventListener("mouseenter", scheduleMarquee);
+    hoverTarget.addEventListener("mouseleave", stopMarquee);
+    reducedMotionQuery?.addEventListener("change", handleMotionPreferenceChange);
+
+    return () => {
+      hoverTarget.removeEventListener("mouseenter", scheduleMarquee);
+      hoverTarget.removeEventListener("mouseleave", stopMarquee);
+      reducedMotionQuery?.removeEventListener(
+        "change",
+        handleMotionPreferenceChange,
+      );
+      stopMarquee();
+    };
+  }, [distance, duration, isOverflowing]);
 
   return (
     <span
       ref={viewportRef}
       className={cn(
         "min-w-0 flex-1 overflow-hidden whitespace-nowrap text-ui-base text-[var(--color-foreground)]",
-        overflowing &&
+        isOverflowing &&
           "[mask-image:linear-gradient(to_right,black_calc(100%_-_1.5rem),transparent)] [-webkit-mask-image:linear-gradient(to_right,black_calc(100%_-_1.5rem),transparent)]",
+        isOverflowing && "task-title-marquee",
       )}
     >
-      <span ref={contentRef} className="inline-block whitespace-nowrap">
-        {title}
+      <span
+        ref={trackRef}
+        data-task-title-marquee-track="true"
+        className="task-title-marquee-track inline-flex w-max min-w-max items-center gap-6"
+      >
+        <span ref={originalRef} data-task-title-copy="original" className="shrink-0">
+          {title}
+        </span>
+        {isOverflowing ? (
+          <span aria-hidden="true" data-task-title-copy="duplicate" className="shrink-0">
+            {title}
+          </span>
+        ) : null}
       </span>
     </span>
   );
