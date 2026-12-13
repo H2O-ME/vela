@@ -891,7 +891,10 @@
   border: 0;
   border-radius: 0;
   background: transparent;
-  overflow-x: auto;
+  /* 横向滚动只交给外层单容器（ZCode CodeViewer 同为单一 overflow-auto 容器）：
+     body 若自带 overflow-x:auto，pre 的固有宽度会先把 body 撑过容器，
+     外层反而失效（内容被面板边缘裁掉、滚不到行尾）。 */
+  overflow: visible;
 }
 .vela-code-preview [data-streamdown="code-block-body"] pre,
 .vela-code-preview [data-streamdown="raw-code-block"] {

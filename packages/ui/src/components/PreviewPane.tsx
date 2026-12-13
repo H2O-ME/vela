@@ -521,7 +521,7 @@ export function PreviewPane({
               />
             </div>
           ) : (
-            <pre className="w-max min-w-full px-3 py-3 font-mono text-ui-sm leading-relaxed whitespace-pre text-[var(--color-foreground)] select-text">
+            <pre className="min-w-full px-3 py-3 font-mono text-ui-sm leading-relaxed whitespace-pre text-[var(--color-foreground)] select-text">
               {state.content}
             </pre>
           )}

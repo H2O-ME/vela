@@ -114,7 +114,8 @@ export function ConversationGitCapsule({
         anchorRef={triggerRef}
         align="center"
         side="top"
-        className="max-h-64 w-72 overflow-y-auto"
+        // 尺寸照 ZCode 状态胶囊 PopoverContent：w-80 + 视口宽上限 + 60dvh 高上限。
+        className="max-h-[min(60dvh,26rem)] w-80 max-w-[calc(100vw-1.5rem)] overflow-y-auto"
       >
         <div className="px-2 py-1 text-ui-sm text-[var(--color-foreground-subtle)]">
           {t("chat.capsule.gitTitle")}

@@ -2,6 +2,7 @@ import { useDismissOnApprovalNavigation } from "../../store/StoreProvider.js";
 import {
   useEffect,
   useLayoutEffect,
+  useRef,
   useState,
   type ReactNode,
   type RefObject,
@@ -53,6 +54,7 @@ export function MenuPopover({
   const { mounted, exiting } = usePresence(open, 100);
   useDismissOnApprovalNavigation(open, onClose);
   const [position, setPosition] = useState<Position | null>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
 
   useLayoutEffect(() => {
     if (!open) return;
@@ -61,13 +63,26 @@ export function MenuPopover({
       const anchor = anchorRef.current;
       if (!anchor) return;
       const rect = anchor.getBoundingClientRect();
-      // 8px 视口夹取：菜单贴近窗口边缘时也不能被裁掉。
+      // 12px 视口夹取（照 ZCode 状态胶囊 Popover 的 collisionPadding=12）：
+      // 居中对齐时先按锚点中心定位，再按浮层实测宽度把左右缘夹回视口，
+      // 否则面板贴近左缘的胶囊会把浮层推出屏幕（translateX(-50%) 后左半截看不到）。
+      const panel = panelRef.current;
+      const panelWidth = panel?.offsetWidth ?? 0;
+      const half = panelWidth / 2;
+      const centerLeft = rect.left + rect.width / 2;
+      const clampedLeft =
+        half > 0
+          ? Math.min(
+              Math.max(centerLeft, 12 + half),
+              Math.max(12 + half, window.innerWidth - 12 - half),
+            )
+          : centerLeft;
       const horizontal =
         align === "center"
-          ? { left: rect.left + rect.width / 2, transform: "translateX(-50%)" }
+          ? { left: clampedLeft, transform: "translateX(-50%)" }
           : align === "end"
-            ? { right: Math.max(8, window.innerWidth - rect.right) }
-            : { left: Math.max(8, rect.left) };
+            ? { right: Math.max(12, window.innerWidth - rect.right) }
+            : { left: Math.max(12, rect.left) };
       setPosition(
         side === "top"
           ? {
@@ -104,6 +119,7 @@ export function MenuPopover({
         aria-hidden="true"
       />
       <div
+        ref={panelRef}
         role="menu"
         style={position}
         className={cn(

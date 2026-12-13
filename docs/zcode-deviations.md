@@ -135,6 +135,11 @@
     驱动 determinate 进度条；Vela 协议无此字段，工具行恒走 indeterminate
     扫光（本批已补）。接线需协议→投影→UI 三层，登记待办。
 
+36. **任务标题走马灯**（低，截图审计登记）：ZCode `TaskTitleOverflowText`
+    在标题溢出且行 hover 满 1s 后以 Web Animation 滚动副本呈现全文（双侧
+    mask 随位移切换）。Vela 任务行只做条件渐隐 + 原生 title 还原，不滚字；
+    禁止在行内伪造滚动动画冒充——需要时按 ZCode 语义整移植该组件。
+
 33. **数据同步 / 对话分享 / OAuth 登录 / 语音输入 / 浏览器操作(CUA) / 远程连接 /
     生成式UI**（低，二期不做）：ZCode 均有对应子系统（data-sync、
     conversation-share、oauth、voice-input、cua-permission-broker、

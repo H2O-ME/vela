@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Archive, LoaderCircle, Pin } from "lucide-react";
 import { cn } from "../lib/cn.js";
 import { t } from "../i18n/messages.js";
@@ -181,7 +181,7 @@ export function SidebarTaskRow({
           </span>
           {/* 第二行：左 workspace、右「时间 ⇄ 动作」同格替换。 */}
           <span className="flex h-6 min-w-0 items-center justify-between gap-2 text-ui-base text-[var(--color-foreground-subtle)]">
-            <span className="min-w-0 truncate">{workspaceLabel}</span>
+            <span className="min-w-0 flex-1 truncate">{workspaceLabel}</span>
             <span className="ml-auto flex shrink-0 items-center justify-end gap-1.5">
               {!attentionBadge ? (
                 <span data-task-row-metadata="" className={metaClassName}>
@@ -355,9 +355,43 @@ function TaskStatusIndicator({ status }: { status: TaskStatus }) {
 }
 
 function TaskTitle({ title }: { title: string }) {
+  const viewportRef = useRef<HTMLSpanElement>(null);
+  const contentRef = useRef<HTMLSpanElement>(null);
+  const [overflowing, setOverflowing] = useState(false);
+
+  // 渐隐只在标题真的溢出时启用（照 ZCode `TaskTitleOverflowText`）：
+  // 无条件 mask 会让短标题末尾也发虚，看起来像被截断。溢出以副本的真实
+  // 排版宽度为准；走马灯本身不在此实现——Vela 标题靠截断 + title 还原，
+  // 不伪造 ZCode 的 hover 滚动（偏离见 docs/zcode-deviations.md）。
+  useEffect(() => {
+    const viewport = viewportRef.current;
+    const content = contentRef.current;
+    if (!viewport || !content) return;
+    const update = () => {
+      setOverflowing((current) => {
+        const next = content.scrollWidth > viewport.clientWidth;
+        return next === current ? current : next;
+      });
+    };
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(viewport);
+    observer.observe(content);
+    return () => observer.disconnect();
+  }, [title]);
+
   return (
-    <span className="min-w-0 flex-1 overflow-hidden whitespace-nowrap text-ui-base text-[var(--color-foreground)] [mask-image:linear-gradient(to_right,black_calc(100%_-_1.5rem),transparent)] [-webkit-mask-image:linear-gradient(to_right,black_calc(100%_-_1.5rem),transparent)]">
-      {title}
+    <span
+      ref={viewportRef}
+      className={cn(
+        "min-w-0 flex-1 overflow-hidden whitespace-nowrap text-ui-base text-[var(--color-foreground)]",
+        overflowing &&
+          "[mask-image:linear-gradient(to_right,black_calc(100%_-_1.5rem),transparent)] [-webkit-mask-image:linear-gradient(to_right,black_calc(100%_-_1.5rem),transparent)]",
+      )}
+    >
+      <span ref={contentRef} className="inline-block whitespace-nowrap">
+        {title}
+      </span>
     </span>
   );
 }

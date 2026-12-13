@@ -67,13 +67,16 @@ export interface ComposerAttachmentsApi {
 
 const NO_SESSION_SCOPE = "__no_session__";
 
+/** 空桶单例：选择器必须返回稳定引用，否则 useSyncExternalStore 每次渲染都判定快照变化、陷入嵌套更新。 */
+const EMPTY_STAGED_ITEMS: StagedAttachment[] = [];
+
 export function useComposerAttachments({ disabled }: { disabled: boolean }): ComposerAttachmentsApi {
   const { attachmentService } = useVelaServices();
   const inputRef = useRef<HTMLInputElement | null>(null);
   // 当前桶：与草稿同源的 scopeKey；无会话无项目时用哨兵桶（不跨会话继承）。
   const scopeKey = useVelaStore((state) => composerScopeKey(state) ?? NO_SESSION_SCOPE);
   const items = useComposerAttachmentsStore(
-    (state) => state.byScope[scopeKey] ?? [],
+    (state) => state.byScope[scopeKey] ?? EMPTY_STAGED_ITEMS,
   );
   const setScopeItems = useComposerAttachmentsStore((state) => state.setScopeItems);
   const patchItemInStore = useComposerAttachmentsStore((state) => state.patchItem);
