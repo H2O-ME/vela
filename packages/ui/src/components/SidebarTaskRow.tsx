@@ -105,7 +105,7 @@ export function SidebarTaskRow({
     // key 变化时重挂载重播（nonce 递增），同会话重复定位也闪。
     highlighted && "task-search-result-highlight",
     variant === "timeline"
-      ? "items-start gap-2 py-1.5 pl-2.5 pr-1"
+      ? "items-start gap-2 py-1 pl-2.5 pr-1"
       : "h-8 items-center gap-2 pl-2.5 pr-1",
     active
       ? "bg-[var(--color-selected)]"

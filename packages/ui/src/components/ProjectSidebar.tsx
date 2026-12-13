@@ -431,7 +431,13 @@ export function ProjectSidebar({
             <div key={view} className="flex min-h-0 flex-1 flex-col">
               {/* 边缘渐隐照 ZCode `ScrollFadeViewport`：内容比视口长时
                   首尾 24px 才显示渐变，短列表不受影响。 */}
-              <ScrollFadeViewport className="overflow-x-hidden pb-3">
+              {/* data-project-sidebar-panel 必须落到滚动容器本体：CSS 变量链只
+                  向下继承，挂在外层宽度容器上时内层滚动条吃不到透明规则，
+                  会常显一条实色宽滚动条（ZCode 把标记放在 aside 内层同理）。 */}
+              <ScrollFadeViewport
+                data-project-sidebar-panel=""
+                className="overflow-x-hidden pb-3"
+              >
                 <SidebarSessionViews
                   view={view}
                   projects={projects}

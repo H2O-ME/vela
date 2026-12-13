@@ -756,7 +756,8 @@
   padding-top: 12px;
 }
 
-/* ── 滚动条自动显隐（照 ZCode styles.css 2453-2510）────────────────────────
+/* ── 滚动条自动显隐（照 ZCode styles.css 2454-2510）────────────────────
+ * 全局（非三面板）滚动区靠上面的 --color-border 常显底色；
  * 三个主面板（侧栏 / 对话框 / 右侧面板）内的滚动条默认透明，由
  * useScrollbarReveal 在滚动/悬停/拖动时置 [data-scrollbar-*] 显色。
  * thumb 伪元素需继承容器颜色；每个真实子元素重置透明，隔离嵌套滚动区。
@@ -842,6 +843,20 @@
 }
 [data-scrollbar-dragging]::-webkit-scrollbar-thumb {
   background-color: color-mix(
+    in oklab,
+    var(--color-foreground) 45%,
+    transparent
+  );
+}
+[data-scrollbar-active][data-scrollbar-hover] {
+  --vela-scrollbar-thumb: color-mix(
+    in oklab,
+    var(--color-foreground) 30%,
+    transparent
+  );
+}
+[data-scrollbar-active][data-scrollbar-dragging] {
+  --vela-scrollbar-thumb: color-mix(
     in oklab,
     var(--color-foreground) 45%,
     transparent
