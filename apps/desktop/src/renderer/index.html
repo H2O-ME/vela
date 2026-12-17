@@ -7,10 +7,13 @@
          （useComposerAttachments.ts）与只读预览的音视频（PreviewPane.tsx）都通过
          URL.createObjectURL 生成 blob: URL，缺 blob: 会被 CSP 拦截，
          表现为破损图标 + alt 文本（image.png 被缩略图容器截断成 imar）。
-         对齐 ZCode packages/desktop/src/main/pluginSandbox/csp.ts:50-51 的白名单。 -->
+         对齐 ZCode packages/desktop/src/main/pluginSandbox/csp.ts:50-51 的白名单。
+         插件市场目录图标走 https://cdn-zcode.z.ai（ZCode 官方 CDN）：只放行
+         这一个已知的目录图标源，其余远程图片仍不加载（头像组件自身也只认 https，
+         加载失败回退本地方块图标）。 -->
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self'; font-src 'self' data:"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://cdn-zcode.z.ai; media-src 'self' data: blob:; connect-src 'self'; font-src 'self' data:"
     />
     <style>
       /* 首屏底色内联：避免 React 挂载前出现白闪。

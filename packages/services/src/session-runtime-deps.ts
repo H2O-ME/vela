@@ -36,6 +36,10 @@ export interface SessionRuntimeDeps {
     apiKey: string | null;
     kind: string;
   } | null;
+  resolveModelLimits?: (model: ModelSelection) => {
+    contextWindow: number | null; maxOutputTokens?: number;
+    windowSource: "provider" | "manual" | "catalog" | "estimate";
+  } | null;
   /** 模型声明的上下文窗口；缺省时压缩策略用 200k 兜底。 */
   resolveContextWindow?: (model: ModelSelection) => number | null;
   /** 模型最大输出 token（ZCode maxOutputTokens.max）；缺省时压缩预留用 32k 上限。 */
@@ -89,6 +93,15 @@ export interface SessionRuntimeDeps {
    * 不直接用 `os.homedir()`：装配层注入，测试可指到临时目录（与技能发现同纪律）。
    */
   homeDirectory?: string;
+  /**
+   * 插件自定义命令根（启用插件的 `commands/` 目录）。
+   *
+   * 由 Host 在构造 runtime 时注入插件服务的投影；命令展开时排在全部
+   * 用户/工作区根之后，与斜杠目录发现同序。缺席 = 无插件命令（测试装配）。
+   */
+  pluginCommandRoots?: () => Promise<
+    Array<{ path: string; pluginId: string }>
+  >;
 }
 
 /**
@@ -104,6 +117,7 @@ export interface SessionRuntimeDeps {
 export interface StartTurnOptions {
   /** Consumed atomically with the first userInput row for queued turns. */
   queueItemId?: string;
+  modelSelection?: ModelSelection;
   origin?: TurnHeaderOrigin;
   /**
    * goal 续跑轮的目标身份（ZCode `executeTurnCommand` 的 `targetId` 同职责）：

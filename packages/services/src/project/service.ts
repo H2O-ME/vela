@@ -2,6 +2,8 @@ import type { Event } from "@vela/rpc";
 import type {
   Project,
   ProjectChange,
+  ProjectSelection,
+  ProjectSelectionInput,
   WorkspacePresentation,
 } from "@vela/shared";
 import type { IProjectService } from "#src/project/contract.js";
@@ -56,6 +58,19 @@ export class ProjectService implements IProjectService {
 
   async open(input: { projectId: string }): Promise<Project> {
     return this.projects.touchOpened(input.projectId);
+  }
+
+  async getLastSelection(): Promise<ProjectSelection | null> {
+    return this.projects.readLastSelection();
+  }
+
+  async rememberLastSelection(
+    input: ProjectSelectionInput,
+  ): Promise<ProjectSelection> {
+    return this.projects.writeLastSelection({
+      projectId: input.projectId,
+      sessionId: input.sessionId ?? null,
+    });
   }
 
   async readPresentation(input: {

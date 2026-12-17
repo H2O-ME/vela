@@ -36,8 +36,12 @@ function createQueueItem(
   text: string,
   attachments?: readonly ChatAttachmentRef[],
   modelInput?: string,
+  commandKind?: QueueItem["commandKind"],
+  modelSelection?: QueueItem["modelSelection"],
 ): QueueItem {
   return {
+    ...(commandKind ? { commandKind } : {}),
+    ...(modelSelection ? { modelSelection } : {}),
     queueItemId: createId("q"),
     text,
     ...(attachments?.length ? { attachments: [...attachments] } : {}),
@@ -60,7 +64,7 @@ export class SessionInputQueue {
     // 否则下一次入队会悄悄改掉已经发出去的快照对象。
     const pauseReason = this.paused.get(sessionId);
     return {
-      items: this.deps.store.items(sessionId),
+      items: this.deps.store.items(sessionId).map(({ modelInput: _prompt, ...item }) => item),
       autoDrain: pauseReason === undefined,
       ...(pauseReason === undefined ? {} : { pauseReason }),
     };
@@ -77,8 +81,10 @@ export class SessionInputQueue {
     text: string,
     attachments?: readonly ChatAttachmentRef[],
     modelInput?: string,
+    commandKind?: QueueItem["commandKind"],
+    modelSelection?: QueueItem["modelSelection"],
   ): QueueItem {
-    const item = createQueueItem(text, attachments, modelInput);
+    const item = createQueueItem(text, attachments, modelInput, commandKind, modelSelection);
     this.save(sessionId, [...this.deps.store.items(sessionId), item]);
     return item;
   }
@@ -92,12 +98,13 @@ export class SessionInputQueue {
   }
 
   /** 原地替换队列项文本（ZCode `editQueueItem`；单窗口无编辑锁，不做 CAS）。 */
-  edit(sessionId: string, queueItemId: string, text: string): void {
+  edit(sessionId: string, queueItemId: string, text: string, modelInput?: string): void {
     const items = this.deps.store.items(sessionId);
     const index = items.findIndex((item) => item.queueItemId === queueItemId);
     const item = items[index];
     if (!item || item.state !== "queued") throw new Error("queue.not-found");
-    items[index] = { ...item, text };
+    const { modelInput: _previous, ...original } = item;
+    items[index] = { ...original, text, ...(modelInput !== undefined ? { modelInput } : {}) };
     this.save(sessionId, items);
   }
 
@@ -128,8 +135,10 @@ export class SessionInputQueue {
     text: string,
     attachments?: readonly ChatAttachmentRef[],
     modelInput?: string,
+    commandKind?: QueueItem["commandKind"],
+    modelSelection?: QueueItem["modelSelection"],
   ): void {
-    this.promoteOrStart(sessionId, createQueueItem(text, attachments, modelInput));
+    this.promoteOrStart(sessionId, createQueueItem(text, attachments, modelInput, commandKind, modelSelection));
   }
 
   /**

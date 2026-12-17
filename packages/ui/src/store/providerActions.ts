@@ -1,6 +1,7 @@
 import { modelSelectionSchema, type ModelSelection } from "@vela/shared";
 import type { ServiceAccess } from "@vela/client";
 import { describeError } from "../lib/errors.js";
+import { completeModelSelection, isModelAvailable } from "../lib/providerSelection.js";
 import type { WorkbenchActions, WorkbenchState } from "./workbenchTypes.js";
 
 /**
@@ -16,9 +17,44 @@ export function createProviderActions(
   get: () => WorkbenchState & WorkbenchActions,
   set: (patch: Partial<WorkbenchState>) => void,
 ) {
+  let selectionVersion = 0;
+  let pending: { sessionId: string; result: Promise<boolean> } | undefined;
   return {
+    waitForModelSelection(sessionId: string) {
+      return pending?.sessionId === sessionId ? pending.result : Promise.resolve(true);
+    },
+    async chooseModel(selection: ModelSelection, target?: { sessionId: string | null; projectId: string | null }) {
+      const { activeSessionId, activeProjectId, providers } = get();
+      if (target && (target.sessionId !== activeSessionId || target.projectId !== activeProjectId)) return false;
+      if (!isModelAvailable(providers, selection)) {
+        set({ errorMessage: "当前模型不可用，请重新选择模型。" });
+        return false;
+      }
+      const model = completeModelSelection(providers, selection);
+      const version = ++selectionVersion;
+      if (!activeSessionId) {
+        set({ draftModel: model });
+        await get().rememberPreferredModel(model);
+        return true;
+      }
+      // 发送等待当时选中的那次写入。之后的切换不能替还在等待的提交改模型。
+      const result = requireServices().sessionService.patch({ sessionId: activeSessionId, model }).then((session) => {
+        if (version !== selectionVersion || get().activeSessionId !== activeSessionId || get().activeProjectId !== activeProjectId) return false;
+        get().applySessionChange({ kind: "upserted", session });
+        void get().rememberPreferredModel(model);
+        return true;
+      }, (error) => {
+        if (version === selectionVersion && get().activeSessionId === activeSessionId) set({ errorMessage: describeError(error) });
+        return false;
+      });
+      pending = { sessionId: activeSessionId, result };
+      try { return await result; }
+      finally { if (pending?.result === result) pending = undefined; }
+    },
     async loadProviders() {
       const services = requireServices();
+      const currentVersion = selectionVersion;
+      const before = get();
       const [providers, preferredRaw] = await Promise.all([
         services.providerService.list(),
         services.providerService.getPreferredModel().catch(() => null),
@@ -31,7 +67,11 @@ export function createProviderActions(
           preferredModel = null;
         }
       }
-      set({ providers, providersLoaded: true, preferredModel });
+      set({
+        providers: before.providers === get().providers ? providers : get().providers,
+        providersLoaded: true,
+        ...(currentVersion === selectionVersion && before.preferredModel === get().preferredModel ? { preferredModel } : {}),
+      });
     },
 
     async rememberPreferredModel(model: ModelSelection | null) {

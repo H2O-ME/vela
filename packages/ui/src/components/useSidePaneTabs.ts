@@ -9,6 +9,8 @@ import {
   openFileInSidePane,
   openSessionInSidePane,
   patchSidePaneTab,
+  revealSidePaneTab,
+  type GitReviewTarget,
   syncSessionSidePaneTabs,
   type FilesSidePaneTab,
   type SidePaneTab,
@@ -27,6 +29,7 @@ export function useSidePaneTabs(
   activeProjectId: string | null,
   /** 当前会话的子智能体投影；用它回收失效的子会话 tab（ZCode 同职责）。 */
   subagents?: SubagentProjectionState,
+  activeSessionId?: string | null,
 ) {
   const [open, setOpen] = useState(false);
   const [state, setState] = useState<SidePaneTabState | null>(null);
@@ -51,12 +54,12 @@ export function useSidePaneTabs(
   useEffect(() => {
     if (!subagents) return;
     setState((current) => {
-      const next = syncSessionSidePaneTabs(current, subagents.childSessionIds);
+      const next = syncSessionSidePaneTabs(current, subagents.childSessionIds, activeSessionId);
       if (next === current) return current;
       if (!next) setOpen(false);
       return next;
     });
-  }, [subagents?.revision, subagents?.childSessionIds]);
+  }, [activeSessionId, subagents?.revision, subagents?.childSessionIds]);
 
   /** 顶栏开关：没有 tab 时先建一个 files tab，再切换显隐。 */
   const toggle = useCallback(() => {
@@ -114,6 +117,23 @@ export function useSidePaneTabs(
     },
     [],
   );
+
+  const reveal = useCallback((tab: SidePaneTab) => {
+    setState((current) => revealSidePaneTab(current, tab));
+    setOpen(true);
+  }, []);
+
+  const openGitReview = useCallback((target: GitReviewTarget) => {
+    reveal({ id: "git", kind: "git", title: t("git.review"), openedAt: Date.now(), target });
+  }, [reveal]);
+
+  const openBackgroundBash = useCallback((sessionId: string, workId: string, title: string) => {
+    reveal({ id: `bash-output:${sessionId}:${workId}`, kind: "background-bash", sessionId, workId, title, openedAt: Date.now() });
+  }, [reveal]);
+
+  const openSubagentDirectory = useCallback((sessionId: string) => {
+    reveal({ id: `subagents:${sessionId}`, kind: "subagent-directory", sessionId, title: t("chat.statusPanel.allAgents"), openedAt: Date.now() });
+  }, [reveal]);
 
   const activate = useCallback((tabId: string) => {
     setState((current) => activateSidePaneTab(current, tabId));
@@ -205,6 +225,9 @@ export function useSidePaneTabs(
     toggle,
     openFile,
     openSession,
+    openGitReview,
+    openSubagentDirectory,
+    openBackgroundBash,
     activate,
     close,
     closeOthers,

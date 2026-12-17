@@ -1,18 +1,11 @@
 import type { ChatMessage } from "@vela/agent-core";
+import { DEFAULT_CONTEXT_WINDOW } from "@vela/shared";
 
-/**
- * 上下文压缩的纯函数层（照 ZCode `compact/policy.ts` + `manual.ts`）。
- *
- * Vela 的压缩时机是"下一轮发送前"：上一轮 provider 回报的 inputTokens 已经
- * 包含全部历史，是最准的基线；没有基线时按 3 字符 ≈ 1 token 估算。
- * 与 ZCode 的差异：Vela 不实现每个 model step 前的 mid-turn 压缩，也不做
- * reactive（超窗错误后重试）；这两条都要求 agent loop 能在 runTurn 中途
- * 插入压缩，留待后续批次。
- */
+/** 轮前、工具轮之间和超窗恢复共用同一预算。 */
 
 export const COMPACT_DEFAULTS = {
   /** 模型未配置 contextWindow 时的兜底窗口。 */
-  contextWindow: 200_000,
+  contextWindow: DEFAULT_CONTEXT_WINDOW,
   /** 摘要请求的输出预留上限（ZCode DEFAULT_AUTOCOMPACT_OUTPUT_RESERVE_TOKENS）。 */
   outputReserve: 32_000,
   /** 输出预留下限（ZCode PREFLIGHT_AUTOCOMPACT_OUTPUT_RESERVE_TOKENS）。 */
@@ -70,7 +63,10 @@ export function resolveOutputReserve(
     typeof maxOutputTokens === "number" && maxOutputTokens > 0
       ? Math.trunc(maxOutputTokens)
       : COMPACT_DEFAULTS.outputReserve;
-  return Math.min(cap, byWindow);
+  // 小窗口无法同时容纳固定的输出和安全缓冲时，按比例预留。
+  const reserve = Math.min(cap, byWindow);
+  return COMPACT_DEFAULTS.minOutputReserve + COMPACT_DEFAULTS.bufferTokens >= window
+    ? Math.min(reserve, Math.max(1, Math.floor(window * 0.2))) : reserve;
 }
 
 /** 有效窗口 = 窗口 - min(输出预留, 窗口)，再扣安全缓冲。 */
@@ -83,7 +79,9 @@ export function resolveCompactThreshold(
     resolveOutputReserve(window, maxOutputTokens),
     window,
   );
-  return Math.max(0, window - outputReserve - COMPACT_DEFAULTS.bufferTokens);
+  const buffer = window <= COMPACT_DEFAULTS.bufferTokens + COMPACT_DEFAULTS.minOutputReserve
+    ? Math.floor(window * 0.1) : COMPACT_DEFAULTS.bufferTokens;
+  return Math.max(1, window - outputReserve - buffer);
 }
 
 export function shouldCompact(input: {

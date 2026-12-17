@@ -39,6 +39,16 @@ export interface AppPaths {
   attachmentsDir: string;
   /** 子代理输出根（ZCode `outputRootDir`：系统临时目录）。 */
   agentsOutputDir: string;
+  /**
+   * 插件存储根 `<userData>/plugins`（形状对齐 ZCode 的 `~/.zcode/cli/plugins` 布局，
+   * 但目录不共用）。兼容 ZCode 插件生态只在**格式层**：同一套文件名
+   * （known_marketplaces.json / installed_plugins.json）、同一 JSON 形状、
+   * 同一份 marketplace.json / plugin.json 规范与 source 路由——同一市场仓库
+   * 在两边都能添加安装，互不写对方目录（用户拍板，不与 ZCode 共用存储根）。
+   */
+  pluginsDir: string;
+  /** 插件启用态文件（enabledPlugins 形状同 ZCode，位置在 userData 下）。 */
+  cliConfigFile: string;
 }
 
 export function resolveAppPaths(userDataDir: string): AppPaths {
@@ -55,6 +65,8 @@ export function resolveAppPaths(userDataDir: string): AppPaths {
     attachmentsDir: join(userDataDir, "attachments"),
     // 照 ZCode `resolveAgentOutputRootDir`：输出是运行期产物，放系统临时目录。
     agentsOutputDir: join(tmpdir(), "vela-agents"),
+    pluginsDir: join(userDataDir, "plugins"),
+    cliConfigFile: join(userDataDir, "plugins", "config.json"),
   };
 }
 

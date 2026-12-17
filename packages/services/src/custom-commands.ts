@@ -22,8 +22,9 @@ import { createServiceLogger } from "./service-logger.js";
  * - description 缺失时取正文首行非空文本，都没有则整条丢弃（ZCode 同门槛）。
  *
  * 与 ZCode 的差异（据实裁剪）：
- * - 无插件命令根（Vela 没有插件子系统）、无 config 禁用名单
- *   （`commandOverrides` 没有对应设置面）；
+ * - 无 config 禁用名单（`commandOverrides` 没有对应设置面）；
+ *   插件命令根经 `extraCommandRoots` 注入（Host 插件服务的启用投影），
+ *   排在全部用户/工作区根之后，同名先到先赢——插件命令不覆盖用户命令。
  * - 不实现 `loadCommand` 的 100KB 截断读取：展开时按同一上限兜底即可，
  *   正文超限在 `expandCustomCommandPrompt` 里截断并标注。
  *
@@ -41,8 +42,10 @@ export interface CustomCommandMetadata {
   skills: string[];
   model?: string;
   path: string;
-  scope: "user" | "project";
-  source: "zcode" | "agents";
+  scope: "user" | "project" | "plugin";
+  source: "zcode" | "agents" | "plugin";
+  /** 插件命令所属插件 id（`<name>@<marketplace>`），仅 plugin 根填充。 */
+  pluginId?: string;
 }
 
 export interface CustomCommandContent extends CustomCommandMetadata {
@@ -53,6 +56,11 @@ export interface CustomCommandContent extends CustomCommandMetadata {
 export interface ListCustomCommandsOptions {
   workingDirectory: string;
   homeDirectory?: string;
+  /**
+   * 插件命令根（启用插件的 `commands/` 目录 + 所属插件 id），由插件服务投影注入。
+   * 排在全部内置根之后；pluginId 用于展开时的来源标注与冲突诊断。
+   */
+  extraCommandRoots?: Array<{ path: string; pluginId: string }>;
 }
 
 const COMMAND_EXTENSION = ".md";
@@ -74,6 +82,7 @@ interface CommandRoot {
   scope: CustomCommandMetadata["scope"];
   source: CustomCommandMetadata["source"];
   priority: number;
+  pluginId?: string;
 }
 
 /** 发现全部自定义命令（同名先到先赢；结果按名排序，ZCode 同序）。 */
@@ -140,6 +149,16 @@ async function resolveCommandRoots(
   const directories = await resolveProjectDirectories(workingDirectory);
   for (const directory of directories) {
     roots.push(...commandRootsForBase(directory, "project", nextPriority));
+  }
+  // 插件根排最后：同名用户/工作区命令先到先赢（与技能发现同序）。
+  for (const extra of options.extraCommandRoots ?? []) {
+    roots.push({
+      path: extra.path,
+      scope: "plugin",
+      source: "plugin",
+      priority: nextPriority(),
+      pluginId: extra.pluginId,
+    });
   }
   return roots;
 }
@@ -261,6 +280,7 @@ async function parseCommandFile(
     path,
     scope: root.scope,
     source: root.source,
+    ...(root.pluginId ? { pluginId: root.pluginId } : {}),
   };
 }
 

@@ -26,6 +26,14 @@ export const workspaceSlashCommandSchema = z
 
 export type WorkspaceSlashCommand = z.infer<typeof workspaceSlashCommandSchema>;
 
+/** 普通输入在队列接纳后返回。没有对话行的控制命令单独带回结果。 */
+export const agentSendResultSchema = z.object({
+  ok: z.literal(true),
+  response: z.string().optional(),
+  compacted: z.boolean().optional(),
+}).strict();
+export type AgentSendResult = z.infer<typeof agentSendResultSchema>;
+
 /** workspace 展示面（ZCode `zcodeWorkspacePresentationSchema` 的 Vela 子集）：`mode` 恒 `build`（Vela 无 plan 模式）。 */
 export const workspacePresentationSchema = z
   .object({

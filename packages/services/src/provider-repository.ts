@@ -3,6 +3,11 @@ import type { AppPaths } from "./app-paths.js";
 import type { DatabaseSync } from "node:sqlite";
 import { Emitter, type Event } from "@vela/rpc";
 import {
+  catalogCapabilities,
+  contextWindowSource,
+  effectiveModel,
+  resolveCatalogEntry,
+  type ModelCatalogEntry,
   nowMs,
   providerModelSchema,
   type ProviderChange,
@@ -66,8 +71,33 @@ export class ProviderRepository {
     return rows.map(row => this.view(row));
   }
 
+  private readonly byModel = new Map<string, ModelCatalogEntry[]>();
+
+  /** 目录只参与视图解析，不把推荐写回用户的配置。 */
+  applyCatalog(entries: ModelCatalogEntry[]): void {
+    this.byModel.clear();
+    for (const entry of entries) {
+      const key = entry.modelId.toLowerCase();
+      const group = this.byModel.get(key) ?? [];
+      group.push(entry);
+      this.byModel.set(key, group);
+    }
+    for (const provider of this.listViews()) this.changes.fire({ kind: "upserted", provider });
+  }
+
+  private withCatalog(provider: { id: string; name: string; kind: string }, model: ProviderModel): ProviderModel {
+    const catalog = resolveCatalogEntry({
+      catalog: this.byModel.get(model.id.toLowerCase()) ?? [], modelId: model.id,
+      providerId: provider.id, providerName: provider.name,
+      providerKind: provider.kind === "openai-compatible" ? null : provider.kind,
+    });
+    const recommendation = catalogCapabilities(catalog);
+    return recommendation ? { ...model, catalog: recommendation } : model;
+  }
+
   private view(row: ProviderRow): ProviderView {
     const view = toView(row);
+    view.models = view.models.map((model) => this.withCatalog(view, model));
     if (row.api_key_cipher !== null) {
       try {
         this.secretBox.decrypt(row.api_key_cipher);
@@ -118,18 +148,26 @@ export class ProviderRepository {
     };
   }
 
+  resolveModelLimits(providerId: string, modelId: string) {
+    const row = readRow<ProviderRow>(this.sqlite, "SELECT * FROM providers WHERE id = ?", providerId);
+    const model = row && parseModels(row.models).find((entry) => entry.id === modelId);
+    if (!row || !model) return null;
+    const source = this.withCatalog(row, model);
+    const { contextWindow, maxOutputTokens } = effectiveModel(source);
+    return { contextWindow, maxOutputTokens, windowSource: contextWindowSource(source) };
+  }
+
   /** 查询模型元数据（contextWindow 供自动压缩阈值使用）；不存在时返回 null。 */
   findModel(providerId: string, modelId: string): ProviderModel | null {
-    const row = readRow<{ models: string }>(
-      this.sqlite,
-      "SELECT models FROM providers WHERE id = ?",
-      providerId,
-    );
+    const row = readRow<ProviderRow>(this.sqlite, "SELECT * FROM providers WHERE id = ?", providerId);
     if (!row) return null;
-    return (
-      parseModels(row.models).find((model) => model.id === modelId) ?? null
-    );
+    const model = parseModels(row.models).find((entry) => entry.id === modelId);
+    return model ? effectiveModel(this.withCatalog(row, model)) : null;
   }
+
+  /** 每次写入有自己的版本，即使同一毫秒内删除并重建也能识别旧请求。 */
+  private readonly versions = new Map<string, number>();
+  version(id: string): number { return this.versions.get(id) ?? 0; }
 
   upsert(input: {
     id?: string;
@@ -152,6 +190,9 @@ export class ProviderRepository {
     );
 
     // 空字符串表示"保留现有密钥"：UI 不会回传密钥，因此不能把空值当成清除。
+    // 目录属于共享缓存，不能复制到单个供应商配置中。
+    const models = (input.models ?? (existing ? parseModels(existing.models) : []))
+      .map(({ catalog: _catalog, ...model }) => model);
     const cipher =
       input.apiKey === undefined || input.apiKey === ""
         ? (existing?.api_key_cipher ?? null)
@@ -168,7 +209,7 @@ export class ProviderRepository {
           // 缺省字段才是"保留原值"；显式 null 表示清空，回退到官方默认地址。
           input.baseUrl === undefined ? existing.base_url : input.baseUrl,
           cipher,
-          JSON.stringify(input.models ?? parseModels(existing.models)),
+          JSON.stringify(models),
           (input.enabled ?? existing.enabled === 1) ? 1 : 0,
           now,
           id,
@@ -184,7 +225,7 @@ export class ProviderRepository {
           input.kind,
           input.baseUrl ?? null,
           cipher,
-          JSON.stringify(input.models ?? []),
+          JSON.stringify(models),
           (input.enabled ?? true) ? 1 : 0,
           0,
           this.nextPosition(),
@@ -199,6 +240,7 @@ export class ProviderRepository {
       id,
     );
     if (!saved) throw new Error("provider.persist-failed");
+    this.versions.set(id, this.version(id) + 1);
     const view = this.view(saved);
     this.changes.fire({ kind: "upserted", provider: view });
     return view;
@@ -206,6 +248,7 @@ export class ProviderRepository {
 
   remove(providerId: string): void {
     this.sqlite.prepare("DELETE FROM providers WHERE id = ?").run(providerId);
+    this.versions.set(providerId, this.version(providerId) + 1);
     this.changes.fire({ kind: "removed", providerId });
   }
 

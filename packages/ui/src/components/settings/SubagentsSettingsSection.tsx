@@ -259,16 +259,13 @@ export function SubagentsSettingsSection() {
   const hasQuery = query.trim().length > 0;
 
   return (
-    <div className="space-y-6">
-      {/* 作用域条 + 计数 + 搜索（ZCode 顶部工具行）。
-          作用域条在 Vela 是**静态标识**（单机单窗口只有一个作用域），
-          但照 ZCode 的 `PluginScopeMenu` 触发器外观渲染，并补上 `aria`
-          说明它不可切换——否则用户会像点菜单一样反复点它。 */}
+    <div className="space-y-4">
+      {/* 单一作用域是描述信息，不使用下拉按钮的外观。 */}
       <div className="flex min-w-0 flex-wrap items-center gap-3">
         <div
           role="group"
           aria-label={t("subagentsSettings.scope.label")}
-          className="flex h-8 items-center gap-2 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-2.5 text-ui-base text-[var(--color-foreground)]"
+          className="flex h-8 items-center gap-2 text-ui-caption text-foreground-subtle"
         >
           <span
             className="size-1.5 rounded-full bg-[var(--color-foreground-subtle)]"
@@ -314,7 +311,7 @@ export function SubagentsSettingsSection() {
       </div>
 
       {state.status === "error" ? (
-        <div className="flex items-center justify-between gap-3 rounded-lg border border-[color-mix(in_srgb,var(--color-destructive)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-destructive)_10%,transparent)] px-3 py-2 text-ui-base text-[var(--color-destructive)]">
+        <div className="flex items-center justify-between gap-3 rounded-lg border border-danger/25 bg-danger-surface px-3 py-2 text-ui-base text-[var(--color-destructive)]">
           <span className="min-w-0 truncate">{state.message}</span>
           <Button variant="ghost" size="sm" onClick={() => void load({ block: true })}>
             {t("common.refresh")}
@@ -327,7 +324,7 @@ export function SubagentsSettingsSection() {
       {actionError ? (
         <div
           role="alert"
-          className="flex items-center justify-between gap-3 rounded-lg border border-[color-mix(in_srgb,var(--color-destructive)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-destructive)_10%,transparent)] px-3 py-2 text-ui-base text-[var(--color-destructive)]"
+          className="flex items-center justify-between gap-3 rounded-lg border border-danger/25 bg-danger-surface px-3 py-2 text-ui-base text-[var(--color-destructive)]"
         >
           <span className="min-w-0 break-words">{actionError}</span>
           <Button
@@ -348,7 +345,7 @@ export function SubagentsSettingsSection() {
       ) : null}
 
       {state.status === "ready" && state.result.diagnostics.length > 0 ? (
-        <ul className="space-y-1 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-ui-base text-[var(--color-foreground)]">
+        <ul className="space-y-1 rounded-lg border border-warning/25 bg-warning-surface px-3 py-2 text-ui-base text-[var(--color-foreground)]">
           {state.result.diagnostics.map((diagnostic, index) => (
             <li key={`${diagnostic.code}-${diagnostic.path ?? index}`} className="min-w-0">
               <div className="break-words">{diagnostic.message}</div>

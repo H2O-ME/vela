@@ -227,16 +227,11 @@ export function AgentFormView({
                   // 已有选择的恢复不走这里，不会被静默补档。
                   const nextModel = event.target.value;
                   const selected = parseModelValue(nextModel);
-                  const levels = selected
-                    ? providers
-                        .find((provider) => provider.id === selected.providerId)
-                        ?.models.find((model) => model.id === selected.modelId)
-                        ?.thoughtLevels
-                    : undefined;
+                  const levels = selected && resolveModelThoughtOption({ providers, ...selected })?.options;
                   onDraftChange({
                     ...draft,
                     model: nextModel,
-                    thoughtLevel: levels?.at(-1) ?? "",
+                    thoughtLevel: levels?.at(-1)?.value ?? "",
                   });
                 }}
                 className={settingsSelectClass}
@@ -471,8 +466,8 @@ function ToolCheckbox({
           className={cn(
             "flex size-4 items-center justify-center rounded-sm border transition-colors",
             checked
-              ? "border-[var(--color-ring)] bg-[var(--color-ring)] text-[var(--color-background)]"
-              : "border-[var(--color-border)] bg-transparent text-transparent",
+              ? "border-primary bg-primary text-primary-foreground"
+              : "border-input-border bg-input text-transparent",
           )}
         >
           <svg viewBox="0 0 16 16" className="size-3.5" fill="none" aria-hidden="true">

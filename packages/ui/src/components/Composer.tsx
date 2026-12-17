@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useRef, useState } from "react";
 import {
   ArrowUp,
   Pencil,
@@ -23,16 +23,17 @@ import { timelineScrollRequests } from "../lib/timelineScrollRequests.js";
 import { formatWorkDuration } from "../lib/workDuration.js";
 import { useSecondClock } from "../lib/secondClock.js";
 import { Button } from "./ui/button.js";
+import { toast } from "./ui/toast.js";
 import { cn } from "../lib/cn.js";
 import { CONVERSATION_CONTENT_WIDTH_CLASS_NAME } from "../lib/conversationLayout.js";
 import { t } from "../i18n/messages.js";
 import { ComposerWorkspaceHeader } from "./ComposerWorkspaceHeader.js";
 import { ComposerYoloConfirmation } from "./ComposerYoloConfirmation.js";
 import { ComposerModelMenu } from "./ComposerModelMenu.js";
-import { ComposerThoughtLevelControl } from "./ComposerThoughtLevelControl.js";
 import { ComposerPermissionMenu } from "./ComposerPermissionMenu.js";
 import { ComposerContextUsage } from "./ComposerContextUsage.js";
 import { useComposerAssist } from "./ComposerAssist.js";
+import { MentionEditor, type MentionEditorHandle } from "./LexicalChatInput.js";
 import { useAppSlashCommands } from "./useAppSlashCommands.js";
 import { useComposerAttachments } from "./useComposerAttachments.js";
 import { ComposerAttachmentsBar } from "./ComposerAttachmentsBar.js";
@@ -43,15 +44,14 @@ import { useToolbarShortcuts } from "./useToolbarShortcuts.js";
  * 输入区（composer）。
  *
  * 设计要点：
- * - 自增高 textarea，最多 12 行；超过后滚动，避免长提示词把时间线挤出视野。
+ * - Lexical 编辑器自适应高度，最多 12 行；超过后滚动，避免长提示词把时间线挤出视野。
  * - Enter 发送、Shift+Enter 换行（桌面 AI 工具的既定习惯）。
  * - 运行时按钮变成"停止"，而不是禁用——用户需要随时能中断，这是 Agent 工作台的
  *   基本预期。禁用会让用户以为卡死。
  *
- * 草稿态（`draftHeader`）对齐 ZCode `ConversationComposer`：
- * 外层 `rounded-2xl bg-surface p-1.5`，顶部是项目/分支栏，下面是白底输入卡。
+ * 与 ZCode ConversationComposer 一样，草稿态只增减项目上下文，不替换编辑器。
  */
-export function Composer({
+export const Composer = memo(function Composer({
   className,
   contentClassName,
   draftHeader = false,
@@ -59,12 +59,12 @@ export function Composer({
 }: {
   /** 外层留白容器；草稿 hero 会把它改成 w-full 并自己控制宽度。 */
   className?: string;
-  /** 内容列宽度（默认使用与时间线相同的 @container/conversation 断点）；草稿 hero 传 max-w-2xl。 */
+  /** 内容列上限，草稿和会话的实际宽度由时间线控制。 */
   contentClassName?: string;
-  /** 草稿首页：渲染项目/分支栏与浅色外卡。 */
+  /** 草稿首页显示项目与分支。 */
   draftHeader?: boolean;
   /** `/settings` 斜杠命令的落点（ZCode AppSlashCommand 同构：本地 UI 动作）。 */
-  onOpenSettings?(): void;
+  onOpenSettings?(section?: "modelProvider"): void;
 }) {
   const text = useVelaStore(selectComposerText);
   const setText = useVelaStore((state) => state.setComposerText);
@@ -123,7 +123,7 @@ export function Composer({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [canStop, cancelRun]);
 
-  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const editorRef = useRef<MentionEditorHandle | null>(null);
   // 对齐 ZCode 草稿页：没有会话时只要选中了项目就能输入，首次发送才落任务。
   const canCompose = Boolean(sessionId || activeProjectId);
   // 工具栏快捷键（Ctrl/Cmd+M 模型 / +Shift+M 模式 / +T 思考档位）；
@@ -147,7 +147,7 @@ export function Composer({
   const [attachmentPreviewIndex, setAttachmentPreviewIndex] = useState<number | null>(null);
   const assist = useComposerAssist({
     setText,
-    textareaRef,
+    editorRef,
     rootPath: activeRootPath,
     projectId: activeProjectId,
     slashCommands,
@@ -159,27 +159,17 @@ export function Composer({
   });
 
   // 输入历史（ZCode promptHistory）：按 scope 记忆已发送输入，上/下键回溯。
-  const [historyEntries, setHistoryEntries] = useState<readonly string[]>([]);
+  const history = useRef<{ scope: string | null; entries: readonly string[] }>({ scope: null, entries: [] });
   const historyIndexRef = useRef<number | null>(null);
   useEffect(() => {
     historyIndexRef.current = null;
-    setHistoryEntries(historyScope ? readPromptHistory(historyScope) : []);
+    history.current = { scope: historyScope, entries: historyScope ? readPromptHistory(historyScope) : [] };
   }, [historyScope]);
   // 对齐 ZCode `showStopControl = canStop && !hasDraftToSubmit`：
   // 运行中空草稿显示停止；一旦有文本或附件，主按钮变回发送（入队），
   // 否则用户想在当前轮结束后追加内容时找不到入口。
   const hasDraft = text.trim().length > 0 || attachments.hasAttachments;
   const showStop = canStop && !hasDraft;
-
-  const resize = useCallback(() => {
-    const element = textareaRef.current;
-    if (!element) return;
-    element.style.height = "auto";    element.style.height = Math.min(element.scrollHeight, 12 * 21 + 16) + "px";
-  }, []);
-
-  useEffect(() => {
-    resize();
-  }, [text, resize]);
 
   // 切会话/项目/新建后的聚焦意图（照 ZCode `composerAutoFocus` 三段决策）：
   // - disabled（切到连接中会话）→ defer：存 pending，disabled→false 时兑现一次；
@@ -201,7 +191,7 @@ export function Composer({
       ) {
         return;
       }
-      textareaRef.current?.focus();
+      editorRef.current?.focusAtEnd();
     });
   }, []);
 
@@ -219,14 +209,22 @@ export function Composer({
     if (pendingFocusRef.current) requestComposerFocus();
   }, [disabled, requestComposerFocus]);
 
+  // 作用域切换（切会话/项目/新建）：先断开编辑器撤销历史再收起面板。
+  // 照 ZCode ConversationComposer `restoreDraftInto`：跨作用域复用同一编辑器
+  // 时，旧作用域的 undo 栈会把上一个草稿的编辑带回来；新作用域回填前断开。
+  const previousScopeRef = useRef(historyScope);
   useEffect(() => {
+    if (previousScopeRef.current !== historyScope) {
+      previousScopeRef.current = historyScope;
+      editorRef.current?.clearHistory();
+    }
     // 切会话/项目/新建时：存聚焦意图 + 收起触发面板（附件按 scopeKey 分桶自动隔离）。
     pendingFocusRef.current = true;
     requestComposerFocus();
     assist.close();
     // assist.close 每次渲染都是新引用，这里只跟随上下文变化执行。
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeProjectId, sessionId, requestComposerFocus]);
+  }, [activeProjectId, sessionId, historyScope, requestComposerFocus]);
 
   // 草稿态重复新建（project/session 未变）靠 draftFocusVersion 补聚焦（ZCode 同语义）。
   const seenDraftFocusRef = useRef(draftFocusVersion);
@@ -247,8 +245,10 @@ export function Composer({
     [],
   );
 
-  async function submit(options?: { startNow?: boolean }) {
-    const value = text.trim();
+  async function submit(options?: { startNow?: boolean; overrideText?: string }) {
+    // Enter 在 Lexical 命令层同步触发时，store 里的 text 可能落后一帧；
+    // 调用方传入编辑器当前 canonical 文本，避免拿旧草稿发送或误判空输入。
+    const value = (options?.overrideText ?? text).trim();
     // 运行中允许提交：Host 按 inputRouting 入队，turn 结束后自动续跑。
     // 附件可脱离文本发送（ZCode 同款）；上传未完成时不允许提交，
     // 否则发出去的行引用不到文件内容（ZCode prepareForSend 的二次门禁同义）。
@@ -274,6 +274,10 @@ export function Composer({
     // 空闲时反向与普通发送同义，直接走权威路由。
     const startNow = options?.startNow === true && routingMode === "enqueue";
     const accepted = await sendMessage(value, {
+      onCommandResult: (result) => {
+        if (result.response) toast(result.response);
+        if (result.compacted === false) toast(t("chat.contextCompaction.skipped"));
+      },
       ...(startNow ? { requestedDelivery: "startNow" as const } : {}),
       ...(attachmentRefs.length > 0 ? { attachments: attachmentRefs } : {}),
     });
@@ -286,21 +290,23 @@ export function Composer({
         routingMode: startNow ? "startNow" : routingMode,
       })
     ) {
-      timelineScrollRequests.request();
+      if (sessionId) timelineScrollRequests.request(sessionId);
     }
     // 附件发送成功后清空已就绪项；队列编辑只替换文本，附件保持待发。
     if (!queueEditing) attachments.clearSent(attachmentRefs);
     // 历史只记"发送"，不记队列编辑（编辑替换的是已排队的旧文本）；空文本不记。
     if (!queueEditing && historyScope && value.length > 0) {
-      const next = appendPromptHistoryEntry(historyEntries, value);
-      setHistoryEntries(next);
+      const current = history.current;
+      const next = appendPromptHistoryEntry(current.scope === historyScope ? current.entries : readPromptHistory(historyScope), value);
       writePromptHistory(historyScope, next);
-      historyIndexRef.current = null;
+      if (current.scope === historyScope) {
+        current.entries = next;
+        historyIndexRef.current = null;
+      }
     }
   }
 
-  // 外壳对齐 ZCode `ChatPromptEditor`：rounded-2xl + 0.5px 边框 + 输入面底色，
-  // hover/focus 渐进加深边框、focus 换输入面底色；投影用 composer-soft（默认主题为 0）。
+  // 输入卡始终保留同一条边框，聚焦只变色，不改变卡片尺寸。
   const editor = (
     <div className="relative">
       {/* 建议面板锚定在输入卡上沿（ZCode Popover side=top）：整宽、位于编辑器之上。 */}
@@ -311,12 +317,9 @@ export function Composer({
       ) : null}
       <div
         className={cn(
-          // 外壳类与 ZCode ChatPromptEditor 逐字对齐（无 backdrop-blur：
-          // bg-input 是不透明面，内容从 dock 卡片后经过时直接被遮住）。
-          "relative flex flex-col gap-3 overflow-hidden rounded-2xl border-[0.5px] border-[var(--color-input-border)] bg-[var(--color-input)] p-3",
-          "shadow-[var(--shadow-composer-soft)] transition-colors",
-          "hover:border-[var(--color-input-border-hover)]",
-          "focus-within:border-[var(--color-input-border-focused)]! focus-within:bg-[var(--color-input-focused)]",
+          "@container/editor relative flex min-w-0 flex-col gap-3 overflow-hidden rounded-2xl border border-input-border bg-input p-3",
+          "transition-colors duration-150 hover:border-input-border-hover focus-within:border-input-border-focused",
+          draftHeader ? "@md/conversation:pt-4" : "shadow-[var(--shadow-composer-soft)]",
         )}
         onDragOver={(event) => {
           // 文件拖进 composer 即作为附件（ZCode enableExternalFileDrop 同语义）。
@@ -382,80 +385,10 @@ export function Composer({
           </div>
         ) : null}
 
-        <textarea
-          ref={textareaRef}
+        <MentionEditor
+          composerRef={editorRef}
           value={text}
-          onChange={(event) => {
-            setText(event.target.value);
-            // 手动编辑即退出回溯态：下键回空后才重新从最新一条开始。
-            historyIndexRef.current = null;
-            // @ / / 触发面板跟随输入实时过滤（ZCode MentionPlugin / SlashCommandPlugin）。
-            assist.handleTextChange(
-              event.target.value,
-              event.target.selectionStart,
-            );
-          }}
-          onPaste={(event) => {
-            // 粘贴文件/图片即附件（照 ZCode prompt-input-textarea.handlePaste）：
-            // 剪贴板里有 File 项时接管事件，否则保留默认的文本粘贴。
-            const files: File[] = [];
-            for (const item of event.clipboardData?.items ?? []) {
-              if (item.kind !== "file") continue;
-              const file = item.getAsFile();
-              if (file) files.push(file);
-            }
-            if (files.length > 0) {
-              event.preventDefault();
-              attachments.acceptFiles(files);
-            }
-          }}
-          onKeyDown={(event) => {
-            // 建议面板打开时优先消费键盘（上下循环、Enter/Tab 确认、Esc 关闭）。
-            if (assist.handleKeyDown(event)) return;
-            if (
-              event.key === "Enter" &&
-              !event.shiftKey &&
-              !event.nativeEvent.isComposing
-            ) {
-              event.preventDefault();
-              // 修饰键反转投递（ZCode modifiedEnterReversesDelivery 的默认开语义）。
-              void submit({ startNow: event.ctrlKey || event.metaKey });
-            }
-
-            // 上/下键召回已发送输入（ZCode promptHistory）：光标在行首/行尾才接管，
-            // 多行文本中的方向移动不受影响。
-            if (
-              !event.nativeEvent.isComposing &&
-              (event.key === "ArrowUp" || event.key === "ArrowDown")
-            ) {
-              const el = event.currentTarget;
-              const atStart = el.selectionStart === 0 && el.selectionEnd === 0;
-              const atEnd =
-                el.selectionStart === el.value.length &&
-                el.selectionEnd === el.value.length;
-              const direction =
-                event.key === "ArrowUp"
-                  ? atStart
-                    ? "up"
-                    : null
-                  : atEnd
-                    ? "down"
-                    : null;
-              if (direction !== null) {
-                const result = navigatePromptHistory(
-                  historyEntries,
-                  historyIndexRef.current,
-                  direction,
-                );
-                if (result.shouldHandle) {
-                  event.preventDefault();
-                  historyIndexRef.current = result.nextIndex;
-                  setText(result.nextValue);
-                }
-              }
-            }
-          }}
-          rows={1}
+          disabled={disabled}
           placeholder={
             sessionLoading && sessionId
               ? // 对齐 ZCode：connecting 时 placeholder 为空，由内容区展示加载状态。
@@ -474,18 +407,59 @@ export function Composer({
                     )
                   : t("chat.placeholder.noSession")
           }
-          disabled={disabled}
           className={cn(
-            "max-h-[268px] w-full resize-none bg-transparent px-1 py-0.5 text-ui-base leading-relaxed",
-            "text-[var(--color-foreground)] placeholder:text-[var(--color-foreground-subtlest)]",
-            "outline-none disabled:opacity-50",
+            "max-h-[min(12lh,36dvh)] min-h-[1.35lh] w-full min-w-0 overflow-y-auto bg-transparent px-1 py-0.5 text-ui-base leading-relaxed [overflow-anchor:none]",
+            draftHeader && "min-h-[2.25lh]",
+            "text-[var(--color-foreground)] outline-none",
+            disabled && "opacity-50",
           )}
+          onChange={(value, cursor) => {
+            setText(value);
+            // 手动编辑即退出回溯态：下键回空后才重新从最新一条开始。
+            historyIndexRef.current = null;
+            // @ / / 触发面板跟随输入实时过滤（ZCode MentionPlugin / SlashCommandPlugin）。
+            assist.handleTextChange(value, cursor);
+          }}
+          onEnter={(startNow) => {
+            // Lexical 层已先行询问面板确认；走到这里说明面板未消费本次 Enter。
+            // 返回 true 表示已接管（包括空草稿拦截），避免 Lexical 再插入段落。
+            const current = editorRef.current?.getText() ?? text;
+            if (current.trim().length === 0 && !attachments.hasAttachments) return true;
+            if (disabled || attachments.uploading) return true;
+            void submit({ startNow, overrideText: current });
+            return true;
+          }}
+          onPasteFiles={(files) => {
+            attachments.acceptFiles(files);
+            return true;
+          }}
+          onPanelArrow={assist.onPanelArrow}
+          onPanelConfirm={assist.onPanelConfirm}
+          onPanelEscape={assist.onPanelEscape}
+          onHistoryArrow={(direction) => {
+            // 上/下键召回已发送输入（ZCode promptHistory）：光标在行首（上）/
+            // 行尾（下）才接管，多行文本中的方向移动不受影响。
+            const editor = editorRef.current;
+            if (!editor) return false;
+            if (direction === "up" && !editor.isAtStart()) return false;
+            if (direction === "down" && !editor.isAtEnd()) return false;
+            const result = navigatePromptHistory(
+              history.current.entries,
+              historyIndexRef.current,
+              direction,
+            );
+            if (!result.shouldHandle) return false;
+            historyIndexRef.current = result.nextIndex;
+            setText(result.nextValue);
+            requestAnimationFrame(() => editorRef.current?.focusAtEnd());
+            return true;
+          }}
         />
 
         {/* 工具栏对齐 ZCode ChatPromptEditor：leading 是「+」添加上下文与权限模式切换，
           trailing 右对齐（模型 / 发送）。 */}
-        <div className="flex items-end gap-3">
-          <div className="flex min-w-0 flex-1 items-center">
+        <div className="flex min-w-0 items-center justify-between gap-2">
+          <div className="flex shrink-0 items-center gap-0.5">
             <button
               type="button"
               aria-label={t("chat.composer.actionMenu")}
@@ -500,20 +474,15 @@ export function Composer({
             </button>
             <ComposerPermissionMenu />
           </div>
-          <div className="ml-auto flex shrink-0 items-center justify-end gap-1.5">
-            <ComposerContextUsage />
-            <ComposerThoughtLevelControl />
-            <ComposerModelMenu
-              open={toolbar.modelMenuOpen}
-              onOpenChange={toolbar.setModelMenuOpen}
-            />
+          <div className="ml-auto flex min-w-0 max-w-full items-center justify-end gap-1 @min-[32rem]/editor:gap-1.5">
+            <ComposerSelectors open={toolbar.modelMenuOpen} onOpenChange={toolbar.setModelMenuOpen} onOpenSettings={onOpenSettings} />
             {showStop ? (
               <Button
                 variant="secondary"
                 size="icon"
                 title={t("chat.stop")}
                 aria-label={t("chat.stop")}
-                className="rounded-full"
+                className="size-8 rounded-full"
                 onClick={() => void cancelRun()}
               >
                 <Square className="size-4 fill-current" strokeWidth={0} />
@@ -541,7 +510,8 @@ export function Composer({
                   attachments.uploading ||
                   (text.trim().length === 0 && !attachments.hasAttachments)
                 }
-                className="rounded-full bg-[var(--color-brand)] text-ui-base text-[var(--color-foreground-inverse)] hover:bg-[var(--color-brand)]/80 hover:opacity-100"
+                onMouseDown={(event) => event.preventDefault()}
+                className="size-8 rounded-full disabled:bg-surface disabled:text-foreground-subtlest disabled:opacity-100 disabled:[&_svg]:opacity-60"
                 onClick={(event) =>
                   void submit({ startNow: event.ctrlKey || event.metaKey })
                 }
@@ -565,26 +535,10 @@ export function Composer({
       aria-hidden={blockedByInteraction || undefined}
       style={blockedByInteraction ? { display: "none" } : undefined}
     >
-      {/* dock 宽度与时间线共用 ZCode v4.0.0 的 `w-full max-w-6xl` 内容列；
-          内层 px-2 也照 `data-v4-composer-dock-content`。草稿 hero 由 Workbench 传 max-w-2xl。 */}
-      <div
-        className={cn(
-          "mx-auto w-full",
-          contentClassName ?? CONVERSATION_CONTENT_WIDTH_CLASS_NAME,
-          !draftHeader && "px-2",
-        )}
-      >
-        {/* 原因/修复依据（ZCode `ConversationComposer.tsx:3012-3035`）：外壳常驻，
-            只有 contextHeader 内容随草稿态切换。旧实现让 editor 在「有无外壳」
-            两个分支间换位，React 会重挂 textarea——首发从居中草稿切到底部 dock
-            时输入框丢失焦点、自动增高与内部状态全部重来，表现为卡顿。
-            现在 editor 始终在同一 DOM 位置，只切外壳的 class。 */}
-        <div className={cn(draftHeader && "rounded-2xl bg-[var(--color-surface)] shadow-xl/5")}>
-          {draftHeader ? (
-            <div className="relative z-10 flex min-w-0 flex-wrap items-center gap-0 p-1.5">
-              <ComposerWorkspaceHeader />
-            </div>
-          ) : null}
+      {/* 同 ZCode ConversationComposer，工作区栏仅在草稿中出现，首发保留同一个编辑器。 */}
+      <div className={cn("mx-auto w-full px-2", contentClassName ?? CONVERSATION_CONTENT_WIDTH_CLASS_NAME)}>
+        <div className={cn(draftHeader && "rounded-[18px] bg-surface shadow-[var(--shadow-composer-soft)]")}>
+          {draftHeader && <ComposerWorkspaceHeader />}
           {editor}
         </div>
       </div>
@@ -593,4 +547,18 @@ export function Composer({
       <ComposerYoloConfirmation />
     </div>
   );
-}
+});
+
+// 文本和时钟变化不重新遍历模型目录或生成菜单项。
+const ComposerSelectors = memo(function ComposerSelectors({ open, onOpenChange, onOpenSettings }: {
+  open: boolean;
+  onOpenChange(open: boolean): void;
+  onOpenSettings?(section?: "modelProvider"): void;
+}) {
+  return (
+    <>
+      <ComposerContextUsage />
+      <ComposerModelMenu open={open} onOpenChange={onOpenChange} onManage={() => onOpenSettings?.("modelProvider")} />
+    </>
+  );
+});

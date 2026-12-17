@@ -1,5 +1,6 @@
 import type {
   AgentListingDeltaPayload,
+  BackgroundBashJob,
   ConversationFrame,
   ConversationRow,
   InputRouting,
@@ -175,6 +176,7 @@ export function buildSnapshotFrame(input: {
   queue: QueueState;
   todos: TodoItem[];
   subagents: SubagentProjectionState;
+  backgroundWorks?: BackgroundBashJob[];
   /** 会话目标（缺席 = 从未设过，ZCode 同纪律：客户端按 null 处理）。 */
   goal?: GoalState | null;
 }): ConversationFrame {
@@ -203,6 +205,7 @@ export function buildSnapshotFrame(input: {
       queue: input.queue,
       todos: input.todos,
       subagents: input.subagents,
+      ...(input.backgroundWorks?.length ? { backgroundWorks: input.backgroundWorks } : {}),
       ...(input.goal !== undefined ? { goal: input.goal } : {}),
       rows: {
         window,
@@ -213,20 +216,23 @@ export function buildSnapshotFrame(input: {
   };
 }
 
-/**
- * 逐行降级：旧版本写入的行类型（turnDivider/notice）按 `unreadable` 占位行下发。
- *
- * 发送端不能因此拒掉整份快照——那会让历史里存在旧行的会话永久打不开。
- * 连身份字段（rowId/turnId/createdAt）都缺失的行无法定位，只能丢弃：
- * 它们本来就无法参与排序与 upsert。
- */
+/** 命令展开和技能正文只存 Host。快照、分页与实时帧共用同一个展示投影。 */
+export function projectDisplayRow(row: import("@vela/shared").WireConversationRow): import("@vela/shared").WireConversationRow;
+export function projectDisplayRow(row: ConversationRow): ConversationRow;
+export function projectDisplayRow(row: ConversationRow): ConversationRow {
+  if (row.kind !== "userInput" || (row.modelInput === undefined && row.textWithSkillContext === undefined)) return row;
+  const { modelInput: _prompt, textWithSkillContext: _context, ...visible } = row;
+  return visible;
+}
+
+/** 快照逐行降级，读不懂的旧行不阻断整份历史。 */
 function toDisplayWindow(
   rows: readonly ConversationRow[],
 ): ConversationRow[] {
   const window: ConversationRow[] = [];
   for (const row of rows) {
     const parsed = displayConversationRowSchema.safeParse(row);
-    if (parsed.success) window.push(parsed.data);
+    if (parsed.success) window.push(projectDisplayRow(parsed.data));
   }
   return window;
 }

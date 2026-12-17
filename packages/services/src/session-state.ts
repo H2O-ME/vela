@@ -97,35 +97,23 @@ export class SessionStateStore {
     return entries;
   }
 
+  setContext(sessionId: string, contextWindow: SessionUsageState["contextWindow"]): SessionUsageState {
+    const next = { ...this.usageFor(sessionId), contextWindow };
+    this.usage.set(sessionId, next);
+    return next;
+  }
+
+  sessionIdsWithUsage(): Iterable<string> { return this.usage.keys(); }
+
   usageFor(sessionId: string): SessionUsageState {
     return this.usage.get(sessionId) ?? emptySessionUsage();
   }
 
-  /**
-   * 记录一轮用量。context 由 runtime 用「上一轮 provider inputTokens + 当前模型
-   * 窗口 + 压缩阈值」投影出来（ZCode product-projection 的 usage context）；
-   * 缺窗口配置时维持 null，不改 schema。
-   */
-  recordUsage(
-    sessionId: string,
-    turnUsage: TurnTokenUsage,
-    context?: {
-      usedTokens: number;
-      maxTokens: number;
-      threshold: number | null;
-      breakdown?: import("@vela/shared").ContextUsageBreakdownItem[];
-    } | null,
-  ): void {
+  /** 累计输入输出与上下文占用独立。每个模型步骤更新窗口，每轮收尾累计一次。 */
+  recordUsage(sessionId: string, turnUsage: TurnTokenUsage): void {
     const current = this.usageFor(sessionId);
     this.usage.set(sessionId, {
-      contextWindow: context
-        ? {
-            usedTokens: context.usedTokens,
-            maxTokens: context.maxTokens,
-            autoCompactThresholdTokens: context.threshold,
-            ...(context.breakdown ? { breakdown: context.breakdown } : {}),
-          }
-        : current.contextWindow,
+      contextWindow: current.contextWindow,
       cumulative: {
         ...current.cumulative,
         inputTokens: current.cumulative.inputTokens + (turnUsage.inputTokens ?? 0),

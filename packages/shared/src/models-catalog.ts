@@ -1,4 +1,51 @@
 import { z } from "zod";
+import type { ModelCapabilities, ProviderModel } from "./domain/model.js";
+
+/** 匹配要求完整模型 ID。协议类型在代理场景并不能证明厂商归属。 */
+export function resolveCatalogEntry(input: {
+  catalog: readonly ModelCatalogEntry[];
+  modelId: string;
+  providerId?: string | null;
+  providerName?: string | null;
+  providerKind?: string | null;
+}): ModelCatalogEntry | undefined {
+  const id = input.modelId.trim().toLowerCase();
+  if (!id) return;
+  const matches = input.catalog.filter((entry) => entry.modelId.toLowerCase() === id);
+  for (const identity of [input.providerId, input.providerName]) {
+    if (!identity?.trim()) continue;
+    const hits = matches.filter((item) => item.providerId.toLowerCase() === identity.trim().toLowerCase());
+    if (hits.length) return hits.length === 1 ? hits[0] : undefined;
+  }
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
+export function catalogCapabilities(entry?: ModelCatalogEntry): ModelCapabilities | undefined {
+  if (!entry) return;
+  return {
+    ...(entry.contextWindow ? { contextWindow: entry.contextWindow } : {}),
+    ...(entry.maxOutputTokens ? { maxOutputTokens: entry.maxOutputTokens } : {}),
+    ...(entry.reasoningLevels?.length ? { thoughtLevels: entry.reasoningLevels } : {}),
+  };
+}
+
+/** 保留手动字段原值。自动推荐随 Host 目录更新，手填空数组表示明确关闭推理。 */
+export function effectiveModel(model: ProviderModel): ProviderModel {
+  const levels = model.thoughtLevels ?? model.remote?.thoughtLevels ?? model.catalog?.thoughtLevels;
+  const output = model.maxOutputTokens ?? model.remote?.maxOutputTokens ?? model.catalog?.maxOutputTokens;
+  return {
+    ...model,
+    contextWindow: model.contextWindow ?? model.remote?.contextWindow ?? model.catalog?.contextWindow ?? null,
+    ...(output ? { maxOutputTokens: output } : {}),
+    ...(levels ? { thoughtLevels: levels } : {}),
+  };
+}
+
+export const DEFAULT_CONTEXT_WINDOW = 200_000;
+export function contextWindowSource(model: ProviderModel) {
+  return model.contextWindow ? "manual" : model.remote?.contextWindow ? "provider"
+    : model.catalog?.contextWindow ? "catalog" : "estimate";
+}
 
 /**
  * 模型能力目录的数据契约（数据源 models.dev 的 api.json，用户提供，对照

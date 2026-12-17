@@ -12,7 +12,30 @@
  * 放在纯函数层而不是 store 里，是为了能直接单测这些边界（ZCode 同样这么拆）。
  */
 
-export type SidePaneTabKind = "files" | "terminal" | "new-tab" | "session";
+import type { GitSourceId } from "@vela/shared";
+
+export type SidePaneTabKind = "files" | "terminal" | "new-tab" | "session" | "git" | "background-bash" | "subagent-directory";
+
+export interface GitReviewTarget {
+  sourceId: GitSourceId;
+  path?: string;
+}
+
+export interface GitSidePaneTab extends SidePaneTabBase {
+  kind: "git";
+  target: GitReviewTarget;
+}
+
+export interface BackgroundBashSidePaneTab extends SidePaneTabBase {
+  kind: "background-bash";
+  sessionId: string;
+  workId: string;
+}
+
+export interface SubagentDirectorySidePaneTab extends SidePaneTabBase {
+  kind: "subagent-directory";
+  sessionId: string;
+}
 
 export interface SidePaneTabBase {
   id: string;
@@ -65,7 +88,19 @@ export type SidePaneTab =
   | FilesSidePaneTab
   | TerminalSidePaneTab
   | NewTabSidePaneTab
-  | SessionSidePaneTab;
+  | SessionSidePaneTab
+  | GitSidePaneTab
+  | BackgroundBashSidePaneTab
+  | SubagentDirectorySidePaneTab;
+
+/** 打开详情是激活意图。刷新目标时保留标签顺序和同一实例的身份。 */
+export function revealSidePaneTab(state: SidePaneTabState | null, tab: SidePaneTab): SidePaneTabState {
+  if (!findSidePaneTab(state, tab.id)) return prependSidePaneTab(state, tab);
+  return {
+    activeTabId: tab.id,
+    tabs: state!.tabs.map((item) => item.id === tab.id ? { ...tab, openedAt: item.openedAt } : item),
+  };
+}
 
 /**
  * 子会话 tab 的展示标题（照 ZCode `getSidePaneTabTitle` 的 subagent-session 分支）：
@@ -91,12 +126,17 @@ export function sessionTabTitle(tabTitle: string | undefined, fallback: string):
 export function syncSessionSidePaneTabs(
   state: SidePaneTabState | null,
   validChildSessionIds: readonly string[],
+  activeSessionId?: string | null,
 ): SidePaneTabState | null {
   if (!state) return state;
   const valid = new Set(validChildSessionIds);
-  const removed = state.tabs.filter(
-    (tab) => tab.kind === "session" && !valid.has(tab.sessionId),
-  );
+  const removed = state.tabs.filter((tab) => {
+    if (tab.kind === "session") return !valid.has(tab.sessionId);
+    if (tab.kind === "subagent-directory" || tab.kind === "background-bash") {
+      return activeSessionId !== undefined && tab.sessionId !== activeSessionId;
+    }
+    return false;
+  });
   if (removed.length === 0) return state;
   const removedIds = new Set(removed.map((tab) => tab.id));
   const tabs = state.tabs.filter((tab) => !removedIds.has(tab.id));
@@ -247,12 +287,7 @@ export function openSessionInSidePane(
       tab.kind === "session" && tab.sessionId === sessionId,
   );
   if (existing) {
-    return (
-      activateSidePaneTab(state, existing.id) ?? {
-        tabs: [existing],
-        activeTabId: existing.id,
-      }
-    );
+    return revealSidePaneTab(state, { ...existing, title, subagentType });
   }
   const tab: SessionSidePaneTab = {
     id: createId(),

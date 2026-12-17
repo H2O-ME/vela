@@ -1,4 +1,3 @@
-import { cn } from "../lib/cn.js";
 import type { PinnedAgentRow } from "../lib/agentRowPinning.js";
 import type { OpenSubagentSideTabRequest } from "../lib/sidePaneTabs.js";
 import { ConversationRowView } from "./ConversationRows.js";
@@ -13,16 +12,14 @@ import { ConversationRowView } from "./ConversationRows.js";
  */
 export function PinnedAgentRowsView({
   rows,
-  hasLeadingContent,
   onOpenChildSession,
 }: {
   rows: PinnedAgentRow[];
-  hasLeadingContent: boolean;
   onOpenChildSession?: (request: OpenSubagentSideTabRequest) => void;
 }) {
   if (rows.length === 0) return null;
   return (
-    <div className={cn("flex flex-col", hasLeadingContent && "mt-5")}>
+    <div className="flex min-w-0 flex-col gap-4">
       {rows.map(({ row, subagentRow }) => (
         <ConversationRowView
           key={row.rowId}

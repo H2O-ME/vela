@@ -106,6 +106,7 @@ export async function patchSessionAction(
 
     if (input.archived === true) {
       const wasActive = get().activeSessionId === session.id;
+      const { activeProjectId } = get();
       // 归档等同离开：无论是否活跃都不留 keep-warm，
       // 避免后台订阅继续持有归档会话、迟到帧又把它写回缓存。
       forgetSession(session.id);
@@ -114,12 +115,18 @@ export async function patchSessionAction(
         ...(wasActive
           ? {
               activeSessionId: null,
+              queueEditing: null,
               sessionLoading: false,
               sessionLoadError: null,
               ...emptySessionProjection(),
             }
           : {}),
       }));
+      if (wasActive && activeProjectId) {
+        void requireServices().projectService
+          .rememberLastSelection({ projectId: activeProjectId, sessionId: null })
+          .catch(() => undefined);
+      }
       // 归档后侧栏与当前选中都要回到权威列表，避免留下半更新状态。
       if (wasActive) await get().loadSessions();
       return;

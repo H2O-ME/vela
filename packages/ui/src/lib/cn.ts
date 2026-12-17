@@ -18,6 +18,7 @@ const merge = extendTailwindMerge({
         "text-ui-caption",
         "text-ui-sm",
         "text-ui-xs",
+        "text-ui-welcome",
         "text-ui-settings-title",
         "text-ui-settings-title-lg",
       ],

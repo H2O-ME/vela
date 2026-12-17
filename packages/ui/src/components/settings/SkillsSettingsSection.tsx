@@ -20,7 +20,11 @@ import { useVelaServices } from "../../store/StoreProvider.js";
 import { useWorkbench } from "../../store/workbench.js";
 import { Button } from "../ui/button.js";
 import { toast } from "../ui/toast.js";
-import { SettingsGroupCard, Toggle } from "./SettingsControls.js";
+import {
+  SettingsResourceGroupHeader,
+  SettingsResourceList,
+  Toggle,
+} from "./SettingsControls.js";
 
 /**
  * 技能设置分区。
@@ -174,7 +178,7 @@ export function SkillsSettingsSection() {
   if (state.status === "error") {
     return (
       <div className="flex flex-col gap-2">
-        <p className="rounded-lg border border-[color-mix(in_srgb,var(--color-destructive)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-destructive)_10%,transparent)] px-3 py-2 text-ui-base text-[var(--color-destructive)]">
+        <p className="rounded-lg border border-danger/25 bg-danger-surface px-3 py-2 text-ui-base text-[var(--color-destructive)]">
           {state.message}
         </p>
         <Button
@@ -197,22 +201,12 @@ export function SkillsSettingsSection() {
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-between gap-2">
-        <p className="text-ui-base text-[var(--color-foreground-subtle)]">
-          {t("skillsSettings.description")}
-        </p>
-        <Button
-          variant="ghost"
-          size="sm"
-          aria-label={t("skillsSettings.refresh")}
-          onClick={() => void load({ block: false })}
-        >
-          <RefreshCw className="size-3.5" strokeWidth={1.8} />
-        </Button>
-      </div>
+      <p className="text-ui-base text-foreground-subtle">
+        {t("skillsSettings.description")}
+      </p>
 
       {!capability.userScopeAvailable ? (
-        <p className="rounded-lg border border-[var(--color-border)] bg-[var(--color-card)] px-3 py-2 text-ui-base text-[var(--color-foreground-subtle)]">
+        <p className="rounded-lg border border-border bg-card px-3 py-2 text-ui-base text-foreground-subtle">
           {t("skillsSettings.userScopeDesktopOnly")}
         </p>
       ) : null}
@@ -221,7 +215,7 @@ export function SkillsSettingsSection() {
       {actionError ? (
         <div
           role="alert"
-          className="flex items-start justify-between gap-3 rounded-lg border border-[color-mix(in_srgb,var(--color-destructive)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-destructive)_10%,transparent)] px-3 py-2 text-ui-base text-[var(--color-destructive)]"
+          className="flex items-start justify-between gap-3 rounded-lg border border-danger/25 bg-danger-surface px-3 py-2 text-ui-base text-[var(--color-destructive)]"
         >
           <span className="min-w-0 break-words">{actionError}</span>
           <Button
@@ -236,7 +230,7 @@ export function SkillsSettingsSection() {
       ) : null}
 
       {diagnostics.length > 0 ? (
-        <div className="overflow-hidden rounded-lg border border-amber-500/40 bg-amber-500/10 text-ui-base text-[var(--color-foreground)]">
+        <div className="overflow-hidden rounded-lg border border-warning/25 bg-warning-surface text-ui-base text-[var(--color-foreground)]">
           <button
             type="button"
             aria-expanded={diagnosticsOpen}
@@ -254,7 +248,7 @@ export function SkillsSettingsSection() {
               <ChevronRight className="size-3.5 shrink-0" strokeWidth={1.8} />
             )}
             <AlertTriangle
-              className="size-3.5 shrink-0 text-amber-500"
+              className="size-3.5 shrink-0 text-warning"
               strokeWidth={1.8}
             />
             <span className="flex-1 truncate font-medium">
@@ -265,7 +259,7 @@ export function SkillsSettingsSection() {
             </span>
           </button>
           {diagnosticsOpen ? (
-            <ul className="space-y-1 border-t border-amber-500/30 px-3 py-2">
+            <ul className="space-y-1 border-t border-warning/25 px-3 py-2">
               {diagnostics.map((diagnostic, index) => (
                 <DiagnosticItem
                   diagnostic={diagnostic}
@@ -277,22 +271,38 @@ export function SkillsSettingsSection() {
         </div>
       ) : null}
 
-      {skills.length === 0 ? (
-        <div className="rounded-xl border border-dashed border-[var(--color-border)] bg-transparent px-4 py-10 text-center">
-          <p className="text-ui-base font-medium text-[var(--color-foreground)]">
-            {t("skillsSettings.emptyTitle")}
-          </p>
-          <p className="mt-1 text-ui-base text-[var(--color-foreground-subtle)]">
-            {t("skillsSettings.emptyDescription")}
-          </p>
-        </div>
-      ) : (
-        <SettingsGroupCard>
-          {skills.map((skill, index) => (
-            <div key={skill.id}>
-              {index > 0 ? (
-                <div className="h-px bg-[var(--color-border)]/50" />
-              ) : null}
+      <section className="space-y-4">
+        <SettingsResourceGroupHeader
+          title="已安装"
+          count={skills.length}
+          actions={
+            <Button
+              variant="outline"
+              size="icon-md"
+              aria-label={t("skillsSettings.refresh")}
+              title={t("skillsSettings.refresh")}
+              onClick={() => void load({ block: false })}
+            >
+              <RefreshCw className="size-3.5" strokeWidth={1.8} />
+            </Button>
+          }
+        />
+        {skills.length === 0 ? (
+          <div className="overflow-hidden rounded-xl border border-dashed border-border">
+            <div className="flex flex-col items-center justify-center gap-1 px-4 py-10 text-center">
+              <p className="text-ui-base font-medium text-foreground">
+                {t("skillsSettings.emptyTitle")}
+              </p>
+              <p className="text-ui-base text-foreground-subtle">
+                {t("skillsSettings.emptyDescription")}
+              </p>
+            </div>
+          </div>
+        ) : (
+          <SettingsResourceList
+            items={skills}
+            getKey={(skill) => skill.id}
+            renderItem={(skill) => (
               <SkillRow
                 skill={skill}
                 workspaceName={workspaceName}
@@ -304,10 +314,10 @@ export function SkillsSettingsSection() {
                 }
                 onSetEnabled={(enabled) => void setEnabled(skill, enabled)}
               />
-            </div>
-          ))}
-        </SettingsGroupCard>
-      )}
+            )}
+          />
+        )}
+      </section>
     </div>
   );
 }
@@ -334,31 +344,26 @@ function SkillRow({
   // Vela 当前不产出 plugin 作用域；判据保留以对齐 ZCode（:638）。
   const showToggle = skill.scope !== "plugin";
   return (
-    <div className="px-4 py-3 transition-colors hover:bg-[var(--color-surface-hover)]">
+    <div className="px-4 py-3 transition-colors hover:bg-hover">
       <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3">
-        <div
-          className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-[var(--color-background)] text-[var(--color-foreground-subtle)]"
-          aria-hidden="true"
-        >
+        <div className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-background text-foreground-subtle" aria-hidden="true">
           <WandSparkles className="size-4" strokeWidth={1.8} />
         </div>
-
         <button
           type="button"
           onClick={onToggleExpanded}
           aria-expanded={expanded}
-          className="min-w-0 text-left cursor-default"
+          className="min-w-0 rounded-md text-left aria-expanded:text-foreground"
         >
           <div className="flex min-w-0 flex-wrap items-center gap-2">
-            <span className="truncate text-ui-base font-medium text-[var(--color-foreground)]">
+            <span className="truncate text-ui-base font-medium text-foreground">
               {skill.name}
             </span>
           </div>
-          <div className="mt-0.5 truncate text-ui-sm text-[var(--color-foreground-subtle)]">
+          <div className={cn("mt-0.5 text-ui-sm leading-relaxed text-foreground-subtle", expanded ? "[overflow-wrap:anywhere]" : "truncate")}>
             {skill.description || t("skillsSettings.noDescription")}
           </div>
         </button>
-
         {showToggle ? (
           <Toggle
             checked={skill.enabled}
@@ -369,7 +374,7 @@ function SkillRow({
       </div>
 
       {expanded ? (
-        <dl className="mt-3 grid grid-cols-[96px_minmax(0,1fr)] gap-x-3 gap-y-1.5 text-ui-sm">
+        <dl className="mt-3 grid grid-cols-[6rem_minmax(0,1fr)] gap-x-3 gap-y-2 rounded-lg bg-surface p-3 text-ui-caption animate-in fade-in-0 slide-in-from-top-1 duration-150 motion-reduce:animate-none">
           <dt className="text-[var(--color-foreground-subtle)]">
             {t("skillsSettings.detail.scope")}
           </dt>
@@ -421,7 +426,7 @@ function DiagnosticItem({ diagnostic }: { diagnostic: SkillDiagnostic }) {
   const severityClass =
     diagnostic.severity === "error"
       ? "text-[var(--color-destructive)]"
-      : "text-amber-500";
+      : "text-warning";
   // 错误码走 i18n（13 个码已注册）；未来新增码缺文案时退回原始 code，
   // 不显示空字符串。
   const codeLabelId =

@@ -1,5 +1,7 @@
 import type {
   ApprovalInboxSnapshot,
+  BackgroundWorkTarget,
+  ListSessionSubagentsQuery,
   ChatAttachmentRef,
   ConversationFrame,
   ExternalReadScope,
@@ -63,18 +65,18 @@ export class AgentService implements IAgentService {
     sessionId: string;
     text: string;
     requestedDelivery?: RequestedDelivery;
+    modelSelection?: import("@vela/shared").ModelSelection;
     attachments?: ChatAttachmentRef[];
-  }): Promise<{ ok: true }> {
-    // 路由由 Host 决定（ZCode inputRouting）：运行中入队，空闲时立即开始。
-    // requestedDelivery 是客户端显式覆盖（修饰键发送），缺省按权威路由。
-    // 前置校验同步抛出：这是 fire-and-forget 方法唯一能让调用方察觉失败的时机。
-    this.runtime.submit(
+  }): Promise<import("@vela/shared").AgentSendResult> {
+    // 命令展开与模型准入可能异步失败。只等输入被接纳，不等模型完成整轮。
+    const result = await this.runtime.submit(
       input.sessionId,
       input.text,
       input.requestedDelivery,
       input.attachments,
+      input.modelSelection,
     );
-    return { ok: true } as const;
+    return typeof result === "string" ? { ok: true } : result;
   }
 
   cancel(input: { sessionId: string }): Promise<{ ok: true }> {
@@ -102,12 +104,12 @@ export class AgentService implements IAgentService {
     return Promise.resolve({ ok: true } as const);
   }
 
-  editQueued(input: {
+  async editQueued(input: {
     sessionId: string;
     queueItemId: string;
     text: string;
   }): Promise<{ ok: true }> {
-    this.runtime.queue.edit(input.sessionId, input.queueItemId, input.text);
+    await this.runtime.editQueued(input.sessionId, input.queueItemId, input.text);
     return Promise.resolve({ ok: true } as const);
   }
 
@@ -150,6 +152,19 @@ export class AgentService implements IAgentService {
     // 不按会话猜（停止是跨会话安全的单点操作，ZCode 同契约）。
     void input.sessionId;
     return this.runtime.stopSubagent(input.taskId, input.executionId);
+  }
+
+  async listSessionSubagents(input: ListSessionSubagentsQuery) {
+    if (!this.runtime.hasSession(input.sessionId)) throw new Error("session.not-found");
+    return this.runtime.subagents.listSessionSubagents(input);
+  }
+
+  async readBackgroundBashOutput(input: BackgroundWorkTarget) {
+    return this.runtime.backgroundBash.read(input);
+  }
+
+  async cancelBackgroundWork(input: BackgroundWorkTarget) {
+    return { stopped: this.runtime.backgroundBash.cancel(input) };
   }
 
   async listExternalReadGrants(input: { sessionId: string }): Promise<ExternalReadScope[]> {

@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import {
   AlertCircle,
+  ChevronRight,
   Copy,
   Ellipsis,
   Folder,
@@ -21,16 +22,18 @@ import { Button } from "./ui/button.js";
 import { MenuItem, MenuPopover } from "./ui/menu-popover.js";
 import { PromptDialog } from "./ui/prompt-dialog.js";
 import { WindowControls } from "./WindowControls.js";
+import { VelaHorizon } from "./VelaHorizon.js";
 
 /**
  * 会话面板头部。
  *
  * 照 ZCode `WorkspaceHeader` 的草稿 / 已开始两态：草稿态左侧留空、
- * 下边框透明；已开始态显示项目图标与标题。窗控在 Side Pane 关闭时归属这里，
+ * 独立草稿不显示分隔线，打开侧面板时两侧顶栏对齐。窗控在 Side Pane 关闭时归属这里，
  * 打开时移到 Side Header（见 Workbench）。
  */
 export function WorkspaceHeader({
   title,
+  projectName,
   sessionId,
   workspacePath,
   hasStartedTask,
@@ -41,8 +44,10 @@ export function WorkspaceHeader({
   onToggleTerminal,
   sidePaneOpen,
   onToggleSidePane,
+  variant = "workspace",
 }: {
   title: string;
+  projectName?: string;
   /** 当前会话 id：顶栏「…」菜单的复制/重命名都需要落库身份。 */
   sessionId: string | null;
   workspacePath: string | null;
@@ -55,59 +60,77 @@ export function WorkspaceHeader({
   onToggleTerminal?: () => void;
   sidePaneOpen: boolean;
   onToggleSidePane?: () => void;
+  /** 插件市场只复用窗口 chrome，不显示当前会话的工作区上下文。 */
+  variant?: "workspace" | "plugin-store";
 }) {
+  const pluginStore = variant === "plugin-store";
   return (
     <header
       className={cn(
         "relative flex h-12 w-full flex-none items-center justify-between gap-2 border-b p-2 app-drag",
-        hasStartedTask
-          ? "border-[var(--color-border)]/50"
-          : "border-transparent",
+        pluginStore || sidePaneOpen ? "border-border bg-header" : "border-transparent bg-background",
       )}
     >
-      <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden app-no-drag">
-        {/* 侧栏收起后徽标一起消失：头部保留唯一的重开入口（ZCode 的
-            桌面顶栏在任何侧栏状态下都保留 toggle）。 */}
-        {sidebarCollapsed ? (
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            title={t("vela.sidebar.expand")}
-            aria-label={t("vela.sidebar.expand")}
-            onClick={onToggleSidebar}
-          >
-            <PanelLeft className="size-4" strokeWidth={1.8} />
-          </Button>
-        ) : null}
-        {hasStartedTask ? (
-          <>
-            {workspacePath ? (
-              <span
-                className="flex size-7 shrink-0 items-center justify-center rounded-md text-[var(--color-foreground-subtle)]"
-                title={workspacePath}
-              >
-                <Folder className="size-4" strokeWidth={1.8} />
+      {pluginStore ? (
+        <div className="flex min-w-0 flex-1 items-center gap-1.5 app-no-drag">
+          {/* 插件市场只复用窗口 chrome：不显示当前会话标题/路径/菜单，
+              但侧栏收起后顶栏仍是唯一重开入口（与 workspace 变体同纪律）。 */}
+          {sidebarCollapsed ? (
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              title={t("vela.sidebar.expand")}
+              aria-label={t("vela.sidebar.expand")}
+              onClick={onToggleSidebar}
+            >
+              <PanelLeft className="size-4" strokeWidth={1.8} />
+            </Button>
+          ) : null}
+        </div>
+      ) : (
+        <div className="flex min-w-0 max-w-full items-center gap-1.5 app-no-drag">
+          {/* 侧栏收起后徽标一起消失：头部保留唯一的重开入口（ZCode 的
+              桌面顶栏在任何侧栏状态下都保留 toggle）。 */}
+          {sidebarCollapsed ? (
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              title={t("vela.sidebar.expand")}
+              aria-label={t("vela.sidebar.expand")}
+              onClick={onToggleSidebar}
+            >
+              <PanelLeft className="size-4" strokeWidth={1.8} />
+            </Button>
+          ) : null}
+          {hasStartedTask ? (
+            <>
+              {workspacePath ? (
+                <span title={workspacePath} className="ml-1 hidden min-w-0 max-w-48 items-center gap-2 text-ui-caption text-foreground-subtle @min-[40rem]/conversation:flex">
+                  <Folder className="size-4 shrink-0" strokeWidth={1.8} />
+                  <span className="truncate">{projectName ?? workspacePath}</span>
+                  <ChevronRight aria-hidden className="size-3.5 shrink-0 text-foreground-subtlest" />
+                </span>
+              ) : null}
+              <span title={title} className="min-w-0 truncate text-ui-base font-medium text-foreground">
+                {title}
               </span>
-            ) : null}
-            <span className="min-w-0 truncate text-ui-base font-semibold text-[var(--color-foreground)]">
-              {title}
-            </span>
-            {sessionId ? (
-              <TaskHeaderMenu
-                sessionId={sessionId}
-                title={title}
-                workspacePath={workspacePath}
-              />
-            ) : null}
-          </>
-        ) : (
-          // ZCode 草稿 header 左侧是 aria-hidden 占位：上下文入口只属于已开始的会话。
-          <div className="min-w-0 flex-1" aria-hidden="true" />
-        )}
-      </div>
+              {sessionId ? (
+                <TaskHeaderMenu
+                  sessionId={sessionId}
+                  title={title}
+                  workspacePath={workspacePath}
+                />
+              ) : null}
+            </>
+          ) : (
+            // ZCode 草稿 header 左侧是 aria-hidden 占位：上下文入口只属于已开始的会话。
+            <div className="min-w-0 flex-1" aria-hidden="true" />
+          )}
+        </div>
+      )}
 
       <div className="flex shrink-0 items-center gap-0.5 app-no-drag">
-        {!connected ? (
+        {!pluginStore && !connected ? (
           // 断线徽标：bootstrap 一开始就 setConnected(true)，所以 !connected
           // 只会在 peer 关闭后出现——静态警示，不转圈（转圈是"还在连"的语义）。
           <span className="flex shrink-0 items-center gap-1 pr-1.5 text-ui-xs text-[var(--color-danger)]">
@@ -118,23 +141,19 @@ export function WorkspaceHeader({
             {t("workspace.disconnected")}
           </span>
         ) : null}
-        {onToggleTerminal ? (
+        {!pluginStore && onToggleTerminal ? (
           <Button
             variant="ghost"
             size="icon"
             title={t("terminal.title")}
             aria-pressed={terminalOpen}
-            className={
-              terminalOpen
-                ? "bg-[var(--color-selected)] !text-[var(--color-foreground)]"
-                : undefined
-            }
+            className="aria-pressed:bg-selected aria-pressed:text-selected-foreground"
             onClick={onToggleTerminal}
           >
             <SquareTerminal className="size-4" strokeWidth={1.8} />
           </Button>
         ) : null}
-        {!sidePaneOpen && onToggleSidePane ? (
+        {!pluginStore && !sidePaneOpen && onToggleSidePane ? (
           <Button
             variant="ghost"
             size="icon"
@@ -303,18 +322,19 @@ export function ErrorBanner({
  */
 export function NoProjectSelected() {
   const { adding, addProject } = useAddProject();
+  const loading = useVelaStore((s) => s.directoryStatus === "loading");
+  const projects = useVelaStore((s) => s.projects);
+  const selectProject = useVelaStore((s) => s.selectProject);
   return (
-    <div className="flex max-w-sm flex-col items-center gap-2 px-6 text-center">
-      <p className="text-ui-base text-[var(--color-foreground-subtle)]">
-        {t("vela.noProjectSelected")}
-      </p>
-      <p className="text-ui-sm leading-relaxed text-[var(--color-foreground-subtlest)]">
-        {t("vela.addProjectHint")}
-      </p>
-      {/* 空态必须有下一步动作：只放说明文字会让用户停在一个无法输入的 composer 前。 */}
+    <div className="flex w-full flex-col items-center text-center">
+      <VelaHorizon />
+      {loading ? <p role="status" className="mt-5 text-ui-base text-foreground-subtle">正在加载工作区…</p> : <>
+      <h1 className="mt-5 text-ui-welcome font-medium text-foreground">{t("vela.noProjectSelected")}</h1>
+      <p className="mt-2 text-ui-base leading-relaxed text-foreground-subtle">{t("vela.addProjectHint")}</p>
       <Button
-        variant="secondary"
-        size="sm"
+        variant="primary"
+        size="md"
+        className="mt-6 h-10 gap-2 rounded-xl px-5"
         disabled={adding}
         onClick={() => void addProject()}
       >
@@ -325,6 +345,20 @@ export function NoProjectSelected() {
         )}
         {t("vela.openFolder")}
       </Button>
+      {projects.length > 0 && (
+        <div className="mt-6 w-full max-w-sm border-t border-border pt-3 text-left">
+          <h2 className="px-2 py-1 text-ui-sm font-medium text-foreground-subtle">已有项目</h2>
+          {projects.map((project) => (
+            <button type="button" key={project.id} title={project.rootPath} onClick={() => void selectProject(project.id)}
+              className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-ui-base hover:bg-hover">
+              <Folder className="size-4 shrink-0 text-foreground-subtle" />
+              <span className="max-w-[50%] truncate font-medium">{project.name}</span>
+              <span className="ml-auto min-w-0 truncate text-ui-sm text-foreground-subtle">{project.rootPath}</span>
+            </button>
+          ))}
+        </div>
+      )}
+      </>}
     </div>
   );
 }

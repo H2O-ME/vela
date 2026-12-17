@@ -1,71 +1,50 @@
-import { useEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { cn } from "../../lib/cn.js";
+import { usePresence } from "../../lib/usePresence.js";
 
-/**
- * 高度折叠容器。
- *
- * 对齐 ZCode `components/ui/collapsible.tsx`：300ms、ease-in-out、内容淡入淡出。
- * ZCode 由 Radix 计算 `--radix-collapsible-content-height` 并播放关键帧；
- * Vela 没有引入 Radix，用 `grid-template-rows: 0fr ↔ 1fr` 的关键帧完成同样效果，
- * 不需要测量，也不会在内容流式追加时反复写 inline height。
- *
- * 关键帧而不是 CSS transition：展开时组件刚从 "未挂载" 变成挂载，
- * `setMounted` 与 `setExpanded` 会被 React 批处理进同一次提交，浏览器
- * 没有机会先绘制 0fr 的起始帧，transition 直接跳到终态（实机表现为瞬开）。
- * `data-state` 驱动的 keyframes 不依赖前后两次样式计算，插入 DOM 即播放。
- *
- * 收起后延迟 300ms 卸载：收起动画必须能读到真实内容高度，
- * 提前卸载会让面板在动画首帧就塌成 0，看起来是"啪"地消失。
- */
-export function CollapsiblePanel({
-  open,
-  className,
-  contentClassName,
-  children,
-}: {
+interface PanelProps {
   open: boolean;
   className?: string;
   contentClassName?: string;
-  children: React.ReactNode;
-}) {
-  const [mounted, setMounted] = useState(open);
-  const [expanded, setExpanded] = useState(open);
-  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  stableLayout?: boolean;
+  children: ReactNode;
+}
 
-  useEffect(() => {
-    if (timerRef.current !== null) {
-      clearTimeout(timerRef.current);
-      timerRef.current = null;
-    }
+/** 折叠高度/透明度动画时长（打开 190ms 收起 140ms，照 styles.css 的过渡曲线）。 */
+const CLOSE_ANIMATION_MS = 140;
 
-    if (open) {
-      setMounted(true);
-      setExpanded(true);
-      return;
-    }
-
-    setExpanded(false);
-    timerRef.current = setTimeout(() => {
-      timerRef.current = null;
-      setMounted(false);
-    }, 300);
-  }, [open]);
-
-  useEffect(
-    () => () => {
-      if (timerRef.current !== null) clearTimeout(timerRef.current);
-    },
-    [],
-  );
-
+/**
+ * 折叠面板。
+ *
+ * 历史上 `stableLayout` 分支为了避免逐帧重测量虚拟行高度，在打开瞬间整块
+ * 挂载、收起瞬间整块卸载，结果摘要行（已查阅/已执行）与思考行展开收起
+ * 完全没有动画——用户点开的一帧内容直接跳出来。现在两条路径合一：打开
+ * 时由 @starting-style 从 0fr 起播生长，收起时保留挂载 140ms 播放收起后
+ * 才卸载。动画期间虚拟行高度逐帧变化由 ConversationTimeline 的
+ * ResizeObserver 持续吸收（既有机制），不会错位。
+ *
+ * `entering` 只标记「由收起切到展开」的那一帧，@starting-style 据此从
+ * 0fr 起播；虚拟历史重挂已展开面板时 wasOpen 为 true，不重播（measured
+ * 保持实高，与 ZCode Radix Collapsible 的 mounted-open 语义一致）。
+ */
+export function CollapsiblePanel({ stableLayout, ...props }: PanelProps) {
+  const { open, className, contentClassName, children } = props;
+  const { mounted, exiting } = usePresence(open, CLOSE_ANIMATION_MS);
+  const wasOpen = useRef(open);
+  useLayoutEffect(() => { wasOpen.current = open; }, [open]);
+  const entering = open && !wasOpen.current;
   if (!mounted) return null;
-
   return (
     <div
-      data-state={expanded ? "open" : "closed"}
+      data-animate-open={entering ? "" : undefined}
+      data-state={open ? "open" : "closed"}
+      data-stable-layout={stableLayout ? "" : undefined}
+      inert={exiting}
       className={cn("vela-collapsible grid", className)}
     >
-      <div className={cn("min-h-0 overflow-hidden", contentClassName)}>{children}</div>
+      <div className="min-h-0 overflow-hidden">
+        <div className={contentClassName}>{children}</div>
+      </div>
     </div>
   );
 }

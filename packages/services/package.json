@@ -19,9 +19,13 @@
     "@vela/rpc": "workspace:*",
     "@vela/shared": "workspace:*",
     "drizzle-orm": "0.45.4",
+    "yauzl": "3.4.0",
     "zod": "4.6.7"
   },
   "scripts": {
     "test": "tsx --test test/*.test.ts"
+  },
+  "devDependencies": {
+    "@types/yauzl": "^3.4.0"
   }
 }

@@ -6,7 +6,11 @@ import {
   type MicrocompactPolicyConfig,
   type ModelProvider,
 } from "@vela/agent-core";
+import { classifyContextComposition, type RunTurnInput } from "@vela/agent-core";
 import { nowMs } from "@vela/shared";
+import { SessionStateStore } from "./session-state.js";
+import { classifyModelError } from "./model-error-classify.js";
+import type { SessionRuntimeDeps } from "./session-runtime-deps.js";
 import type { ConversationRowOf, ModelSelection } from "@vela/shared";
 import type { SessionRepository } from "./session-repository.js";
 import type { SessionFramePublisher } from "./session-frame-publisher.js";
@@ -14,6 +18,7 @@ import type { AttachmentContentReader } from "./attachment-store.js";
 import { createServiceLogger } from "./service-logger.js";
 import { hydrateChatHistory, isAbort, type HydratedChatHistory } from "./session-turn-input.js";
 import {
+  COMPACT_DEFAULTS,
   buildCompactPrompt,
   buildCompactSummaryMessage,
   estimateMessageTokens,
@@ -26,18 +31,15 @@ import {
 /**
  * 自动上下文压缩（ZCode Auto Compact 的 Vela 子集，从 SessionRuntime 拆出）。
  *
- * 时机：下一轮发送前。上一轮 provider 回报的 inputTokens 是最准的上下文基线；
- * 没有基线时按 3 字符 ≈ 1 token 估算。压缩成功后返回替换后的历史
- * （summary + 最近一轮），失败返回 null 继续用原历史——压缩是优化，
- * 不应让这一轮发不出去。
+ * 按模型步骤检查。上下文从已提交的 provider 用量加上新增消息计算，
+ * 失败只写进度，不替换历史。当前输入和完整工具批次都在保留边界之后。
  *
  * 同时是轮内 microcompact 的策略所有者（ZCode `resolveLocalMicrocompactConfig`
  * 的宿主化）：阈值从同一个 autoCompact 阈值推导，保持 microcompact 先于
  * Auto Compact 触发（microcompact 阈值恒低于压缩阈值）。
  */
 export class SessionCompactor {
-  /** 每会话最近一次模型请求的 inputTokens。 */
-  private readonly lastInputTokens = new Map<string, number>();
+  /** 最近一次请求的上下文由 SessionStateStore 持有。 */
   /** 连续压缩失败次数（ZCode circuit breaker）。 */
   private readonly failures = new Map<string, number>();
   /** 每会话上一轮 assistant 完成时间（microcompact 空闲触发基准）。 */
@@ -54,6 +56,7 @@ export class SessionCompactor {
       baseUrl: string | null;
       apiKey: string | null;
       kind: string;
+      reasoningLevel?: string;
     }) => ModelProvider,
     private readonly attachmentReader?: AttachmentContentReader,
     private readonly resolveContextWindow?: (
@@ -64,10 +67,39 @@ export class SessionCompactor {
       model: ModelSelection,
     ) => number | null,
     private readonly microcompactPolicy?: MicrocompactPolicyConfig,
+    private readonly state = new SessionStateStore(),
+    private readonly modelLimits?: SessionRuntimeDeps["resolveModelLimits"],
   ) {}
 
-  recordLatestInputTokens(sessionId: string, tokens: number | null): void {
-    if (tokens !== null) this.lastInputTokens.set(sessionId, tokens);
+  limits(model: ModelSelection) {
+    const resolved = this.modelLimits?.(model);
+    const window = resolved?.contextWindow ?? this.resolveContextWindow?.(model);
+    const maxTokens = window ?? COMPACT_DEFAULTS.contextWindow;
+    const output = resolved?.maxOutputTokens ?? this.resolveMaxOutputTokens?.(model) ?? undefined;
+    return {
+      maxTokens, output,
+      windowSource: resolved?.windowSource ?? (window ? "manual" as const : "estimate" as const),
+      autoCompactThresholdTokens: resolveCompactThreshold(maxTokens, output),
+    };
+  }
+
+  /** 首次订阅和未订阅的后台任务共用持久水位。只首读，不扫描整段消息。 */
+  usageFor(sessionId: string, refresh = false) {
+    const current = this.state.usageFor(sessionId);
+    if (current.contextWindow && !refresh) return current;
+    const selection = this.sessions.findById(sessionId)?.model;
+    if (!selection) return this.state.setContext(sessionId, null);
+    const previous = current.contextWindow ?? this.sessions.readContextBaseline(sessionId);
+    if (!previous) return current;
+    const { output: _output, ...limits } = this.limits(selection);
+    return this.state.setContext(sessionId, { ...previous, ...limits });
+  }
+
+  private publish(sessionId: string, model: ModelSelection, usedTokens: number, estimated: boolean,
+    breakdown?: import("@vela/shared").ContextUsageBreakdownItem[], compacting = false) {
+    const { output: _output, ...limits } = this.limits(model);
+    const usage = this.state.setContext(sessionId, { ...limits, usedTokens, estimated, breakdown, compacting });
+    this.frames.broadcastState(sessionId, { usage });
   }
 
   /** turn 收尾即记一次"完成"（空闲触发的基准；任何终态都刷新）。 */
@@ -89,15 +121,8 @@ export class SessionCompactor {
   } {
     if (!this.microcompactPolicy || this.microcompactPolicy.enabled !== true)
       return {};
-    const contextWindow = this.resolveContextWindow?.(model) ?? null;
-    const thresholdTokens =
-      this.microcompactPolicy.thresholdTokens ??
-      buildDefaultMicrocompactThreshold(
-        resolveCompactThreshold(
-          contextWindow ?? undefined,
-          this.resolveMaxOutputTokens?.(model),
-        ),
-      );
+    const thresholdTokens = this.microcompactPolicy.thresholdTokens ??
+      buildDefaultMicrocompactThreshold(this.limits(model).autoCompactThresholdTokens);
     return {
       microcompact: { ...this.microcompactPolicy, thresholdTokens },
       lastAssistantCompletedAtMs: this.lastAssistantCompletedAt.get(sessionId),
@@ -134,15 +159,65 @@ export class SessionCompactor {
   }
 
   forget(sessionId: string): void {
-    this.lastInputTokens.delete(sessionId);
     this.failures.delete(sessionId);
     this.lastAssistantCompletedAt.delete(sessionId);
   }
 
   clear(): void {
-    this.lastInputTokens.clear();
     this.failures.clear();
     this.lastAssistantCompletedAt.clear();
+  }
+
+  /** 一个执行轮只摘要一次相同前缀。工具结果追加在已提交的 assistant 水位之后。 */
+  stepContext(input: {
+    sessionId: string; provider: ModelProvider; model: ModelSelection;
+    history: HydratedChatHistory; systemPrompt: string; signal: AbortSignal;
+  }): NonNullable<RunTurnInput["context"]> {
+    const { sessionId, model, history, systemPrompt } = input;
+    const limits = this.limits(model);
+    const previous = this.usageFor(sessionId).contextWindow;
+    let baseline = previous?.estimated ? undefined : previous?.usedTokens;
+    let covered = history.messages.length;
+    let prefix = history.retainedTurn;
+    let sources = history.messageSources;
+    let requestCount = 0;
+    let requestLength = 0;
+    let breakdown: ReturnType<typeof classifyContextComposition>;
+    return {
+      historyChanged: () => { baseline = undefined; },
+      prepare: async (messages, tools, retry) => {
+        if (retry && (!prefix || classifyModelError(retry.error).code !== "fault.contextExceeded")) return null;
+        const overhead = Math.ceil((systemPrompt.length + JSON.stringify(tools).length) / COMPACT_DEFAULTS.charsPerToken);
+        requestCount = baseline === undefined ? overhead + estimateMessageTokens(messages)
+          : baseline + estimateMessageTokens(messages.slice(covered));
+        let replacement: ChatMessage[] | undefined;
+        if (prefix && (retry || requestCount >= limits.autoCompactThresholdTokens)) {
+          const reduced = await this.compactIfNeeded({ ...input, tokenCount: requestCount,
+            history: { messages: [...messages], messageSources: sources, retainedTurn: prefix },
+            force: !!retry, origin: "auto", overhead });
+          if (reduced) {
+            sources = ["compact_summary", ...sources.slice(prefix.messageIndex)];
+            prefix = undefined;
+            replacement = reduced;
+            requestCount = overhead + estimateMessageTokens(reduced);
+          }
+        }
+        if (retry && !replacement) return null;
+        const current = replacement ?? messages;
+        requestLength = current.length;
+        breakdown = classifyContextComposition({ messages: current, messageSources: sources, systemPrompt, tools });
+        this.publish(sessionId, model, requestCount, true, breakdown);
+        const remaining = Math.max(1, limits.maxTokens - requestCount);
+        return { replacement, maxTokens: limits.output ? Math.min(limits.output, remaining) : undefined };
+      },
+      committed: (messages, usage) => {
+        const inputTokens = usage?.inputTokens ?? requestCount;
+        const outputTokens = usage?.outputTokens ?? estimateMessageTokens(messages.slice(requestLength));
+        baseline = inputTokens + outputTokens;
+        covered = messages.length;
+        this.publish(sessionId, model, baseline, usage?.inputTokens == null || usage.outputTokens == null, breakdown);
+      },
+    };
   }
 
   /** 手动 `/compact`：跳过阈值判断。调用方负责确认会话空闲。 */
@@ -164,6 +239,7 @@ export class SessionCompactor {
       baseUrl: input.providerConfig.baseUrl,
       apiKey: input.providerConfig.apiKey,
       kind: input.providerConfig.kind,
+      reasoningLevel: input.model.options?.reasoningLevel,
     });
     const history = await hydrateChatHistory(
       this.sessions.readRows(input.sessionId),
@@ -191,6 +267,8 @@ export class SessionCompactor {
     signal: AbortSignal;
     /** 手动 /compact：跳过阈值判断，只要存在可摘要的历史就执行。 */
     force?: boolean;
+    tokenCount?: number;
+    overhead?: number;
     origin?: "auto" | "manual";
     /** `/compact [instructions]` 的可选说明，进入摘要提示尾部。 */
     instructions?: string;
@@ -199,16 +277,18 @@ export class SessionCompactor {
     signal.throwIfAborted();
     const retained = history.retainedTurn;
     if (!retained) return null;
+    const limits = this.limits(model);
+    const previous = this.usageFor(sessionId).contextWindow;
+    const consecutiveFailures = this.failures.get(sessionId) ?? 0;
+    if (input.origin !== "manual" && consecutiveFailures >= COMPACT_DEFAULTS.maxConsecutiveFailures) return null;
     const decision = shouldCompact({
       messages: history.messages,
-      lastInputTokens: this.lastInputTokens.get(sessionId) ?? null,
-      contextWindow: this.resolveContextWindow?.(model) ?? null,
-      maxOutputTokens: this.resolveMaxOutputTokens?.(model) ?? null,
-      consecutiveFailures: this.failures.get(sessionId) ?? 0,
+      lastInputTokens: input.tokenCount ?? previous?.usedTokens ?? null,
+      contextWindow: limits.maxTokens,
+      maxOutputTokens: limits.output,
+      consecutiveFailures,
     });
-    if (!input.force && !decision.compact) {
-      return null;
-    }
+    if (!input.force && !decision.compact) return null;
 
     const marker = this.frames.appendRow(sessionId, retained.turnId, {
       kind: "timelineMarker",
@@ -220,6 +300,8 @@ export class SessionCompactor {
         tokensBefore: decision.tokenCount,
       },
     }) as ConversationRowOf<"timelineMarker">;
+    this.publish(sessionId, model, decision.tokenCount, input.tokenCount !== undefined || (previous?.estimated ?? true), previous?.breakdown, true);
+    const busyWindow = this.state.usageFor(sessionId).contextWindow;
 
     try {
       // 保留最近一轮由 `HydratedChatHistory.retainedTurn` 决定（ZCode auto 模式
@@ -232,10 +314,7 @@ export class SessionCompactor {
       // 在大窗口会话上会让摘要被 length 截断，拿不到 </summary> → 连续 3 次
       // compact.summary-missing 后熔断。预留就是触发压缩时正好空出来的窗口，
       // 用它作摘要上限既足够又不会挤掉保留段。
-      const summaryMaxTokens = resolveOutputReserve(
-        this.resolveContextWindow?.(model) ?? 200_000,
-        this.resolveMaxOutputTokens?.(model) ?? null,
-      );
+      const summaryMaxTokens = resolveOutputReserve(limits.maxTokens, limits.output);
       let text = "";
       for await (const event of provider.streamChat({
         systemPrompt: "You compress coding-agent conversation history.",
@@ -254,7 +333,7 @@ export class SessionCompactor {
       if (summary === null) throw new Error("compact.summary-missing");
 
       const nextHistory = [buildCompactSummaryMessage(summary), ...preserved];
-      const tokensAfter = estimateMessageTokens(nextHistory);
+      const tokensAfter = estimateMessageTokens(nextHistory) + (input.overhead ?? 0);
       const next = {
         ...marker,
         marker: {
@@ -267,7 +346,7 @@ export class SessionCompactor {
       };
       this.frames.updateRow(sessionId, next, { op: "row.upserted", row: next });
       this.failures.delete(sessionId);
-      this.lastInputTokens.set(sessionId, tokensAfter);
+      this.publish(sessionId, model, tokensAfter, true);
       return nextHistory;
     } catch (error) {
       const cancelled = signal.aborted || isAbort(error);
@@ -279,6 +358,11 @@ export class SessionCompactor {
         },
       };
       this.frames.updateRow(sessionId, next, { op: "row.upserted", row: next });
+      // 手动压缩被新输入中断后，迟到的失败回执不能恢复旧水位。
+      if (this.state.usageFor(sessionId).contextWindow === busyWindow) {
+        const usage = this.state.setContext(sessionId, previous);
+        this.frames.broadcastState(sessionId, { usage });
+      }
       if (cancelled) {
         if (input.origin === "manual") return null;
         signal.throwIfAborted();

@@ -1,39 +1,13 @@
-import { useDismissOnApprovalNavigation } from "../../store/StoreProvider.js";
-import {
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type ReactNode,
-  type RefObject,
-} from "react";
+import { useLayoutEffect, useRef, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
+import { Check } from "lucide-react";
 import { cn } from "../../lib/cn.js";
 import { usePresence } from "../../lib/usePresence.js";
+import { useOverlayFocus } from "../../lib/useOverlayFocus.js";
+import { useDismissOnApprovalNavigation } from "../../store/StoreProvider.js";
+import { handleMenuKey } from "./menu-keyboard.js";
 
-type Position = {
-  left?: number;
-  right?: number;
-  top?: number;
-  bottom?: number;
-  transform?: string;
-};
-
-/**
- * 浮层菜单。
- *
- * ZCode 的菜单全部走 Radix DropdownMenu（Portal + side/align + 100ms 进入动画）。
- * Vela 还没有 Radix，这里用同一个思路的最小实现：
- * - `createPortal` 到 body，锚点位置由触发器的 `getBoundingClientRect()` 计算；
- * - 全屏透明遮罩承接外部点击，Escape 关闭；
- * - 窗口尺寸变化时重新贴靠锚点；
- * - 进入/退出复用 ZCode 同一条动画：`animate-in fade-in-0 zoom-in-95` +
- *   按展开方向选择 `slide-in-from-*`，时长 100ms。
- *
- * `side="top"` 用于 composer 的向上菜单；`side="bottom"` 用于侧栏列表头等
- * 向下展开的菜单。`align="center"` 用于状态胶囊浮层（ZCode PopoverContent
- * align=center 同语义）。默认保持向上，避免改动已有调用点的行为。
- */
+/** 首帧测量实际菜单，空间不足时翻面。键盘滚动菜单内部不移动锚点。 */
 export function MenuPopover({
   open,
   onClose,
@@ -53,95 +27,69 @@ export function MenuPopover({
 }) {
   const { mounted, exiting } = usePresence(open, 100);
   useDismissOnApprovalNavigation(open, onClose);
-  const [position, setPosition] = useState<Position | null>(null);
   const panelRef = useRef<HTMLDivElement>(null);
 
   useLayoutEffect(() => {
-    if (!open) return;
-
+    const panel = panelRef.current;
+    const anchor = anchorRef.current;
+    if (!open || !panel || !anchor) return;
     const update = () => {
-      const anchor = anchorRef.current;
-      if (!anchor) return;
       const rect = anchor.getBoundingClientRect();
-      // 12px 视口夹取（照 ZCode 状态胶囊 Popover 的 collisionPadding=12）：
-      // 居中对齐时先按锚点中心定位，再按浮层实测宽度把左右缘夹回视口，
-      // 否则面板贴近左缘的胶囊会把浮层推出屏幕（translateX(-50%) 后左半截看不到）。
-      const panel = panelRef.current;
-      const panelWidth = panel?.offsetWidth ?? 0;
-      const half = panelWidth / 2;
-      const centerLeft = rect.left + rect.width / 2;
-      const clampedLeft =
-        half > 0
-          ? Math.min(
-              Math.max(centerLeft, 12 + half),
-              Math.max(12 + half, window.innerWidth - 12 - half),
-            )
-          : centerLeft;
-      const horizontal =
-        align === "center"
-          ? { left: clampedLeft, transform: "translateX(-50%)" }
-          : align === "end"
-            ? { right: Math.max(12, window.innerWidth - rect.right) }
-            : { left: Math.max(12, rect.left) };
-      setPosition(
-        side === "top"
-          ? {
-              ...horizontal,
-              bottom: Math.max(8, window.innerHeight - rect.top + 4),
-            }
-          : { ...horizontal, top: Math.max(8, rect.bottom + 4) },
-      );
+      const width = panel.offsetWidth;
+      const x = align === "end" ? rect.right - width
+        : align === "center" ? rect.left + (rect.width - width) / 2 : rect.left;
+      const above = rect.top - 16;
+      const below = window.innerHeight - rect.bottom - 16;
+      const height = panel.scrollHeight + 2;
+      const top = side === "top" ? height <= above || above >= below : height > below && above > below;
+      panel.style.left = `${Math.max(12, Math.min(x, window.innerWidth - width - 12))}px`;
+      panel.style.top = top ? "auto" : `${rect.bottom + 4}px`;
+      panel.style.bottom = top ? `${window.innerHeight - rect.top + 4}px` : "auto";
+      panel.style.setProperty("--menu-available-height", `${Math.max(0, top ? above : below)}px`);
+      panel.style.transformOrigin = `${Math.max(0, Math.min(width, rect.left + rect.width / 2 - panel.offsetLeft))}px ${top ? "bottom" : "top"}`;
     };
-
     update();
-    window.addEventListener("resize", update);
-    return () => window.removeEventListener("resize", update);
-  }, [align, anchorRef, open, side]);
-
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      event.preventDefault();
-      onClose();
+    const observer = new ResizeObserver(update);
+    observer.observe(anchor);
+    observer.observe(panel);
+    const followScroll = (event: Event) => {
+      if (event.target instanceof Node && event.target.contains(anchor)) update();
     };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [onClose, open]);
+    window.addEventListener("resize", update);
+    window.addEventListener("scroll", followScroll, true);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", update);
+      window.removeEventListener("scroll", followScroll, true);
+    };
+  }, [align, anchorRef, open, side]);
+  useOverlayFocus(panelRef, open);
 
-  if (!mounted || !position) return null;
-
+  if (!mounted) return null;
   return createPortal(
     <>
       <div
-        className={cn("fixed inset-0 z-40", exiting && "pointer-events-none")}
-        onClick={onClose}
+        className={cn("fixed inset-0 z-[94]", exiting && "pointer-events-none")}
+        onMouseDown={(event) => {
+          // 遮罩只负责吞掉菜单外落点并阻止编辑器失焦；关闭统一交给 click，
+          // 避免同一击在 mousedown 关闭、click 又被触发按钮打开的时序竞态。
+          event.preventDefault();
+        }}
+        onClick={(event) => {
+          if (event.target === event.currentTarget) onClose();
+        }}
         aria-hidden="true"
       />
       <div
         ref={panelRef}
         role="menu"
-        style={position}
+        tabIndex={-1}
+        inert={exiting}
+        onMouseDown={(event) => event.preventDefault()}
+        onKeyDown={(event) => handleMenuKey(event, onClose)}
         className={cn(
-          "fixed z-50 flex flex-col gap-0.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] p-1 shadow-[var(--shadow-menu)] app-no-drag duration-100",
-          exiting && "pointer-events-none",
-          side === "top"
-            ? cn(
-                align === "center"
-                  ? "origin-bottom"
-                  : align === "end"
-                    ? "origin-bottom-right"
-                    : "origin-bottom-left",
-                exiting
-                  ? "animate-out fade-out-0 zoom-out-95 slide-out-to-bottom-1 fill-mode-forwards"
-                  : "animate-in fade-in-0 zoom-in-95 slide-in-from-bottom-1",
-              )
-            : cn(
-                align === "end" ? "origin-top-right" : "origin-top-left",
-                exiting
-                  ? "animate-out fade-out-0 zoom-out-95 slide-out-to-top-1 fill-mode-forwards"
-                  : "animate-in fade-in-0 zoom-in-95 slide-in-from-top-1",
-              ),
+          "fixed z-[95] flex max-h-[var(--menu-available-height)] max-w-[calc(100vw-1.5rem)] flex-col gap-0.5 overflow-y-auto overscroll-contain rounded-lg border border-border bg-menu p-1 shadow-[var(--shadow-menu)] outline-none app-no-drag duration-100",
+          exiting ? "pointer-events-none animate-out fade-out-0 zoom-out-95 fill-mode-forwards" : "animate-in fade-in-0 zoom-in-95",
           className,
         )}
       >
@@ -152,12 +100,11 @@ export function MenuPopover({
   );
 }
 
-/** 菜单项：与 ZCode DropdownMenuItem 的行高、hover 底色和 destructive 语义一致。 */
 export function MenuItem({
   onSelect,
   disabled = false,
   destructive = false,
-  selected = false,
+  selected,
   title,
   icon,
   shortcut,
@@ -175,45 +122,27 @@ export function MenuItem({
   return (
     <button
       type="button"
-      role="menuitem"
+      role={selected === undefined ? "menuitem" : "menuitemradio"}
+      aria-checked={selected}
       disabled={disabled}
       title={title}
       onClick={onSelect}
       className={cn(
-        "flex min-h-7 w-full items-center gap-2 rounded-md px-2 py-1 text-left text-ui-base leading-relaxed transition-colors",
-        disabled
-          ? "cursor-not-allowed text-[var(--color-foreground-subtlest)]"
-          : destructive
-            ? "text-[var(--color-danger)] hover:bg-[var(--color-danger)] hover:text-white"
-            : "text-[var(--color-foreground)] hover:bg-[var(--color-surface-hover)]",
+        "flex min-h-8 w-full items-center gap-2 rounded-md px-2 py-1 text-left text-ui-base leading-relaxed transition-colors duration-100",
+        disabled ? "cursor-not-allowed text-foreground-subtlest opacity-70"
+          : destructive ? "text-destructive hover:bg-danger-surface focus-visible:bg-danger-surface"
+          : selected ? "bg-selected font-medium text-selected-foreground"
+          : "text-foreground hover:bg-menu-hover",
       )}
     >
-      {icon ? (
-        <span className="flex size-4 shrink-0 items-center justify-center [&>svg]:size-4">
-          {icon}
-        </span>
-      ) : null}
+      {icon && <span className="flex size-4 shrink-0 items-center justify-center [&>svg]:size-4">{icon}</span>}
       <span className="min-w-0 flex-1 truncate">{children}</span>
-      {selected ? (
-        <span
-          className="shrink-0 text-[var(--color-foreground)]"
-          aria-hidden="true"
-        >
-          ✓
-        </span>
-      ) : null}
-      {shortcut ? (
-        <span className="shrink-0 font-mono text-ui-xs text-[var(--color-foreground-subtlest)]">
-          {shortcut}
-        </span>
-      ) : null}
+      {selected && <Check className="size-4 shrink-0 text-foreground" aria-hidden="true" />}
+      {shortcut && <kbd className="shrink-0 font-sans text-ui-sm text-foreground-subtle">{shortcut}</kbd>}
     </button>
   );
 }
 
-/** 菜单分组分隔线：与 ZCode DropdownMenuSeparator 的 1px 弱边框一致。 */
 export function MenuSeparator() {
-  return (
-    <div className="my-0.5 h-px bg-[var(--color-border)]" role="separator" />
-  );
+  return <div className="my-1 h-px shrink-0 bg-border" role="separator" />;
 }

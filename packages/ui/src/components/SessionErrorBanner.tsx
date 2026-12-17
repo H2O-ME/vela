@@ -66,12 +66,12 @@ export function SessionErrorBanner({
         data-error-code={error.code}
         className={cn(
           "flex w-full flex-wrap items-center gap-2 rounded-xl border-[0.5px] border-[var(--color-border)]",
-          "bg-[var(--color-surface)] py-2 pr-2 pl-3 backdrop-blur-md",
+          "bg-card py-2 pr-2 pl-3 shadow-[var(--shadow-panel)]",
         )}
       >
-        <div className="flex min-w-0 flex-1 items-center gap-2 text-ui-base text-[var(--color-foreground)]">
-          <Info aria-hidden="true" className="size-4 shrink-0" />
-          <div className="min-w-0 truncate font-medium">{error.message}</div>
+        <div className="flex min-w-0 flex-1 basis-48 items-start gap-2 text-ui-base text-foreground">
+          <Info aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-destructive" />
+          <div title={error.message} className="line-clamp-2 min-w-0 font-medium [overflow-wrap:anywhere]">{error.message}</div>
         </div>
 
         {error.detail ? (

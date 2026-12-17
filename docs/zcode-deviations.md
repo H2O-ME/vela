@@ -50,7 +50,9 @@
 5. **上下文管理**（中）：自动压缩（preflight-v1 阈值、输出预留、13k 安全缓冲）、
    microcompact（LocalToolResultClear + 跨轮持久化）、`/compact`。
    摘要输出上限取 `resolveOutputReserve`（ZCode `capCompactSummaryMaxOutputTokens`）。
-   仍缺：mid-turn 自动压缩、reactive 压缩、hooks、system reminders。
+   在每个模型步骤前检查预算，超窗且尚无输出时，压缩成功后重试当前请求一次。
+   只摘要已完成的旧轮次，保留最近完整轮和当前输入。小窗口按比例预留。
+   仍缺压缩 hooks 和配套 system reminders。
 6. **历史水合**（已对齐）：`toChatHistory`/`hydrateChatHistory`（PR #1 引入
    `HydratedChatHistory.retainedTurn`，压缩边界不再按最后一条 user 猜）。
 7. **RPC 协议**（中）：Ready 握手、错误重建、passthrough 白名单、`rpc.cancel`。
@@ -83,13 +85,16 @@
 19. **任务行行内归档**（已对齐）：两击确认、运行中禁用。
 20. **工具入参与 diff 预览**（已对齐）：`PermissionToolPreview` + `lib/toolDiffPreview.ts`。
 21. **技能（Skills）**（中）：发现/启停/清单公告/`Skill` 工具/设置页分区。
-    无导入/删除/同步到 common、无 plugin scope。
+    无导入/删除/同步到 common；plugin scope 已随插件市场接入（设置页不显示
+    plugin 作用域开关，启停归插件市场）。
 22. **子代理 / Agent 工具**（中）：真实 child 会话、禁止嵌套、后台启动、完成通知、
     审批代理、三处配置路径、内置项模型覆盖、设置页分区、瓦片脸、来源徽标、
     `subagent` 行、运行态投影（含启动回填 `hydrateSubagentProjection`）。
     偏离：无 SendMessage 续接、无无进展提醒、无崩溃对账、无 session-input 账本。
-23. **推理档位自动补全的数据源**（中）：ZCode 用内置 Rules（models.dev 源已退役）；
-    Vela 经用户授权用 models.dev（24h 缓存 + 单级 + 降级），只填未修改字段。
+23. **模型发现和能力补全**（中）：ZCode 使用内置 Rules。Vela 在连接保存后和进入供应商详情时，
+    从配置地址拉取模型列表，新发现的模型默认停用。上下文窗口、最大输出和推理档位先采用手动设置，
+    再采用供应商元数据，最后从已授权的 models.dev 目录匹配（24h 缓存，失败保留旧目录）。
+    目录匹配只读，无法确定窗口时显示默认估算。浏览供应商不切换当前任务模型。
 
 > 2026-12-12 治理审计新增登记（24–33）。背景：全链路子系统覆盖审计发现以下子系统在
 > Vela **连协议频道都没有或只有恒空 stub**，模型后续开发极易在 UI/services 内自创
@@ -100,10 +105,30 @@
 24. **更新 / 自动升级 / 通知中心**（高，未实现）：ZCode 有 `autoUpdater`、
     `forceUpdatePrompt`、global-notice 与通知声音体系。Vela 无 updater 模块、无
     Update 频道。**禁止**在 UI 里自造「新版本提示」假通知；一期不做自动更新。
-25. **插件市场 / 插件管理 / 插件 UI / 扩展宿主**（高，stub）：`IPluginsService.getOverview`
-    恒返回空目录 + `capability.supported=false`，侧栏弹窗只渲染「未接入」空态。
-    **禁止**自造插件安装/启用逻辑冒充已接入；实现时按 ZCode
-    `pluginManagementService` + `extension-host` 契约补四层。
+25. **插件市场 / 插件管理**（高，已接入一期）：`IPluginsService` 七方法
+    （getOverview/addMarketplace/removeMarketplace/updateMarketplace/
+    installPlugin/uninstallPlugin/setPluginEnabled）真实落地，格式与 ZCode
+    生态同构（`.claude-plugin/marketplace.json` + `plugin.json` 三目录优先级、
+    GitHub zipball 优先 + git 回退、zip sha256 校验、依赖闭包、官方 id 防冒用、
+    刷新失败保留快照）。默认播种三市场：`zcode-plugins-official`、
+    `claude-plugins-official`、`vela-plugins`（`H2O-ME/vela-plugins`）。
+    存储在 `<userData>/plugins/`（**不与 ZCode 共用 `~/.zcode` 目录**，
+    文件名与 JSON 形状同构、目录互不读写）。启用插件的 skills/commands 已接
+    运行时投影；**未做**：插件 hooks 子系统、插件 MCP server 运行时、
+    插件 `ui.surfaces` 面板、`userConfig` 表单、workspace 作用域安装
+    （服务层显式拒绝，不静默降级）。后续补 hooks/MCP 时按本条契约扩展，
+    禁止在 UI 里自造插件运行逻辑。
+    界面层（2026-12-13 收口）：市场页是主视图（替换中间对话列，侧栏保留），
+    顶栏在市场视图下只剩窗口 chrome；任何任务导航（点任务行/新建/切项目/
+    审批卡/命令中心）先关市场页回对话（store `chatFocusRequestVersion`
+    广播意图，钩子单点收口）。加载 local-first：getOverview 只读本地快照，
+    官方市场 10 分钟节流的自动刷新在 Host 后台进行（不进写队列、不阻塞
+    首帧），手动刷新并发拉取各市场、逐项记失败保快照。公开分段白名单只有
+    `zcode-plugins-official`（claude/vela 市场条目落个人，与 ZCode 同规则）；
+    目录本地化名/描述与 `componentTypes`（含 ui）由 Host 结构化透传，
+    应用插件专区、分类序（productivity→…→other）与文档插件类内优先与
+    ZCode 一致；`ui` 插件只展示分区，打开界面仍属未做项。目录图标 CSP
+    只放行 `https://cdn-zcode.z.ai` 一个源。
 26. **Hooks 子系统**（高，未实现）：workspace hook 配置、事件分发、会话内 hook 提示
     （ZCode `hooksService` / `WorkspaceHookPendingBanner`）。注意偏离 #5 的「hooks」
     指压缩时机，与本系统无关。**禁止**在 agent-core 内自创 hook 分发替代。
@@ -126,11 +151,13 @@
 32. **附件 staging 状态所有权**（低，审计 A4，已于 2026-12-12 修复）：状态收口到
     `store/composerAttachmentsStore` 按 `scopeKey` 分桶，hook 只做采集与上传编排；
     切会话自动换桶，手写 `clearAll()` 已删除（发送成功走 `clearSent` 显式清理）。
-34. **子代理已结束目录与后台进度段**（中，审计新增）：ZCode 有
-    `SubagentDirectorySidePane`（运行中 + 已结束分组、分页 cursor）与工具行内的
-    `BackgroundAgentProcessSection`（启动状态/后台同步输出/outputFile）。
-    Vela ended 投影只有内存尾部窗口（32 条）、工具行启动即置 success 无后台段。
-    注册为二期；禁止在胶囊里堆成功日志冒充目录。
+34. **子代理目录与后台任务**（2026-12-14）。参照 ZCode `ConversationStatusPanel`、
+    `SubagentDirectorySidePane` 和 `useBackgroundBashOutput`，活动入口使用 Host 投影，
+    目录按 childSessionId 分页，子会话在右侧只读查看。Agent 工具行的
+    `BackgroundAgentProcessSection` 仍缺后台同步输出与 outputFile 展示。
+    主会话 Bash 仅支持显式 `run_in_background`，沿用命令审批与超时，不自动转后台。
+    每会话保留最多 16 项，输出仅在 Host 内存中保留末尾 8 KiB，重启不恢复进程与输出。
+    完成通知只包含状态摘要，UI 通过 sessionId 与 workId 读取输出。
 35. **工具进度 fraction**（低，审计 B1 登记）：ZCode `ToolProgress.fraction`
     驱动 determinate 进度条；Vela 协议无此字段，工具行恒走 indeterminate
     扫光（本批已补）。接线需协议→投影→UI 三层，登记待办。

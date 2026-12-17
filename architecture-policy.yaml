@@ -124,7 +124,7 @@ modules:
       - packages/ui/src/styles.css
       - packages/ui/src/globals.d.ts
     layers:
-      ui: [components, commandCenter, store, terminal, workspace-file-tree, App.tsx, bridge.ts, lib/useAddProject.ts, lib/useWorkspaceFileSearch.ts, lib/useSettingsOverlay.ts, lib/useSessionErrorBanner.ts]
+      ui: [components, commandCenter, store, terminal, workspace-file-tree, App.tsx, bridge.ts, lib/useAddProject.ts, lib/useWorkspaceFileSearch.ts, lib/useSettingsOverlay.ts, lib/useSessionErrorBanner.ts, lib/useWorkspaceMainView.ts]
       contract: [lib, i18n, assets]
     owner: interface
 

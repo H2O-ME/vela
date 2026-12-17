@@ -9,13 +9,13 @@
  *
  * 解析 `parseMentionMarkdown` 把链接型与内联 token
  * （`$skill` / `@path` / `/cmd`）还原为结构化 part，供消息气泡渲染芯片。
- * Vela 无 Lexical 编辑器与 node 层：解析只服务已发送消息的展示重建。
+ * 编辑器还原节点时保留每个标记的原始范围，发送与复制始终使用原文。
  */
 
 const LINK_MENTION_MARKDOWN_PATTERN =
   /\[((?:\\.|[^\\\]])*)\]\((?:<((?:\\.|[^>])*?)>|((?:\\.|[^)])*))\)/g;
 const INLINE_MENTION_TOKEN_PATTERN =
-  /(^|\s)(\$[a-zA-Z0-9._-]+|\/[a-zA-Z0-9._-]+|@[a-zA-Z0-9._-]+)(?=$|\s)/g;
+  /(^|\s|(?<=[\p{Script=Han}\u3000-\u303f\uff00-\uffef])(?=@))(\$[\p{L}\p{N}_.:-]+|\/[\p{L}\p{N}_.:-]+|@+[\p{L}\p{N}_.:-]+)(?=$|\s|[，。！？、；])/gu;
 
 function escapeMarkdownLabel(label: string): string {
   return label.replaceAll("\\", "\\\\").replaceAll("[", "\\[").replaceAll("]", "\\]");
@@ -87,69 +87,66 @@ function isDirectoryMentionDestination(destination: string): boolean {
   return /[\\/]$/.test(destination);
 }
 
-function parseInlineMentionTokens(segment: string): MentionTextPart[] {
-  const parts: MentionTextPart[] = [];
-  INLINE_MENTION_TOKEN_PATTERN.lastIndex = 0;
+export interface MentionRange {
+  start: number;
+  end: number;
+  part: Exclude<MentionTextPart, { type: "text" }>;
+  /**
+   * 节点要保存的 canonical 文本。
+   * 旧草稿里的 `@@name` / `@[label](path)` 显示时只保留一个触发符，
+   * 但范围仍覆盖原文；恢复为编辑器节点后发送/复制必须输出单个触发符，
+   * 否则历史草稿会把重复 @ 永久带进新消息。
+   */
+  canonical: string;
+}
+
+/** 旧草稿中的重复触发符只保留一次，原文偏移仍按原文本计算。 */
+export function mentionRanges(content: string): MentionRange[] {
+  const ranges: MentionRange[] = [];
+  const inline = (start: number, end: number) => {
+    const segment = content.slice(start, end);
+    for (const match of segment.matchAll(INLINE_MENTION_TOKEN_PATTERN)) {
+      let token = match[2]!;
+      const offset = start + match.index + (match[1]?.length ?? 0);
+      // 与输入触发规则一致，紧邻中文的邮箱地址不当作引用。
+      if (token.startsWith("@") && /\S\.\S/.test(token) && /\p{Script=Han}/u.test(content[offset - 1] ?? "")) continue;
+      if (token.startsWith("@@")) token = token.replace(/^@+/, "@");
+      const type = token.startsWith("$") ? "skill" : token.startsWith("/") ? "command" : "mention";
+      const label = token.slice(1);
+      ranges.push({ start: offset, end: offset + match[2]!.length, part: { type, label }, canonical: token });
+    }
+  };
   let cursor = 0;
-  for (const match of segment.matchAll(INLINE_MENTION_TOKEN_PATTERN)) {
-    const prefix = match[1] ?? "";
-    const token = match[2] ?? "";
-    if (!token) continue;
-    const matchStart = match.index ?? 0;
-    const tokenStart = matchStart + prefix.length;
-    if (tokenStart > cursor) {
-      parts.push({ type: "text", text: segment.slice(cursor, tokenStart) });
-    }
-    if (token.startsWith("$")) {
-      parts.push({ type: "skill", label: token.slice(1) });
-    } else if (token.startsWith("/")) {
-      parts.push({ type: "command", label: token.slice(1) });
-    } else if (token.startsWith("@")) {
-      parts.push({ type: "mention", label: token.slice(1) });
-    } else {
-      parts.push({ type: "text", text: token });
-    }
-    cursor = tokenStart + token.length;
+  for (const match of content.matchAll(LINK_MENTION_MARKDOWN_PATTERN)) {
+    const destination = match[2] ?? match[3] ?? "";
+    const label = unescapeMarkdownText(match[1] ?? "").replace(/^@+/, "");
+    if (!label || !destination || /^(?:https?:|mailto:|#)/i.test(destination)) continue;
+    let start = match.index;
+    // 旧草稿可能在 Markdown 文件前额外带有触发符。
+    while (start > cursor && content[start - 1] === "@") start--;
+    inline(cursor, start);
+    const part: MentionRange["part"] = label.startsWith("$")
+      ? { type: "skill", label: label.slice(1) }
+      : isDirectoryMentionDestination(destination)
+        ? { type: "directory", label }
+        : { type: "file", label, href: destination.replace(/\\([\\()[\]<>])/g, "$1") };
+    cursor = match.index + match[0].length;
+    // 前置 @ 已并入范围，canonical 只输出链接本体，避免恢复后发送带 @@。
+    ranges.push({ start, end: cursor, part, canonical: content.slice(match.index, cursor) });
   }
-  if (cursor < segment.length) {
-    parts.push({ type: "text", text: segment.slice(cursor) });
-  }
-  return parts;
+  inline(cursor, content.length);
+  return ranges;
 }
 
 export function parseMentionMarkdown(content: string): MentionTextPart[] {
   const parts: MentionTextPart[] = [];
-  LINK_MENTION_MARKDOWN_PATTERN.lastIndex = 0;
   let cursor = 0;
-
-  for (const match of content.matchAll(LINK_MENTION_MARKDOWN_PATTERN)) {
-    const fullMatch = match[0] ?? "";
-    const label = match[1] ? unescapeMarkdownText(match[1]) : "";
-    const destination = match[2] ?? match[3] ?? "";
-    const matchStart = match.index ?? 0;
-    if (matchStart > cursor) {
-      parts.push(...parseInlineMentionTokens(content.slice(cursor, matchStart)));
-    }
-    if (label.startsWith("$")) {
-      parts.push({ type: "skill", label: label.slice(1) });
-    } else if (isDirectoryMentionDestination(destination)) {
-      parts.push({
-        type: "directory",
-        label: label.startsWith("@") ? label.slice(1) : label,
-      });
-    } else {
-      parts.push({
-        type: "file",
-        label: label.startsWith("@") ? label.slice(1) : label,
-        href: destination.replace(/\\([\\()[\]<>])/g, "$1"),
-      });
-    }
-    cursor = matchStart + fullMatch.length;
+  for (const { start, end, part } of mentionRanges(content)) {
+    if (start > cursor) parts.push({ type: "text", text: content.slice(cursor, start) });
+    parts.push(part);
+    cursor = end;
   }
-
-  if (cursor < content.length) {
-    parts.push(...parseInlineMentionTokens(content.slice(cursor)));
-  }
+  if (cursor < content.length) parts.push({ type: "text", text: content.slice(cursor) });
   return parts;
 }
 
@@ -177,7 +174,7 @@ export function formatSkillMentionDisplayLabel(label: string): string {
  * 无 mention 时返回单 text part（调用方直接渲染原文本）。
  */
 export function mentionTextParts(content: string): MentionTextPart[] {
-  if (!content.includes("[") && !content.includes("$") && !content.includes("@")) {
+  if (!content.includes("[") && !content.includes("$") && !content.includes("@") && !content.includes("/")) {
     return [{ type: "text", text: content }];
   }
   const parts = parseMentionMarkdown(content);

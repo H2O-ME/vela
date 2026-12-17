@@ -1,5 +1,7 @@
 import { z } from "zod";
 import { idSchema, timestampSchema } from "../ids.js";
+import { backgroundBashJobSchema, type BackgroundBashJob } from "../background-bash-output.js";
+import { modelSelectionSchema } from "./model.js";
 import { chatAttachmentRefSchema } from "./attachment.js";
 import {
   conversationRowSchema,
@@ -263,6 +265,10 @@ export const queueItemSchema = z.object({
    * 入队时冻结：命令文件在队列等待期间被改也不影响已提交的展开（ZCode 同纪律）。
    */
   modelInput: z.string().optional(),
+  /** 旧队列无此字段时沿用会话当前配置。 */
+  modelSelection: modelSelectionSchema.optional(),
+  /** 入队时确定命令身份，出队才切换目标。旧队列项不会被重新解释为命令。 */
+  commandKind: z.literal("sendGoalCommand").optional(),
   /** `promoting` = 已被选中即将启动；客户端应展示为不可编辑的过渡态。 */
   state: z.enum(["queued", "promoting"]),
   createdAt: timestampSchema,
@@ -335,6 +341,15 @@ export const endedSubagentSummarySchema = runningSubagentSummarySchema
 
 export type EndedSubagentSummary = z.infer<typeof endedSubagentSummarySchema>;
 
+export const listSessionSubagentsQuerySchema = z.object({
+  sessionId: idSchema, endedCursor: idSchema.optional(), endedLimit: z.number().int().min(1).max(100).optional(),
+}).strict();
+export const listSessionSubagentsResultSchema = z.object({
+  ended: z.object({ items: z.array(endedSubagentSummarySchema), nextCursor: idSchema.optional() }).strict(),
+}).strict();
+export type ListSessionSubagentsQuery = z.infer<typeof listSessionSubagentsQuerySchema>;
+export type ListSessionSubagentsResult = z.infer<typeof listSessionSubagentsResultSchema>;
+
 export const subagentProjectionStateSchema = z.object({
   /** 本投影的版本号（与帧 seq 不同源：ZCode 同样两个计数器）。 */
   revision: z.number().int().nonnegative(),
@@ -369,6 +384,7 @@ export const statePatchSchema = z.object({
   todos: z.array(todoItemSchema).optional(),
   /** 子智能体运行态投影（整体替换，不做集合合并）。 */
   subagents: subagentProjectionStateSchema.optional(),
+  backgroundWorks: z.array(backgroundBashJobSchema).optional(),
   /**
    * 会话目标投影（`null` = 已清除）；键级整体替换。
    * 照 ZCode 快照 A 区 `goal` 段：pause/resume/clear/验证终态都只换这一个键。
@@ -463,6 +479,7 @@ export const conversationSnapshotSchema = z.object({
   todos: z.array(todoItemSchema),
   /** 子智能体运行态投影；缺席 = 本会话从未派生过（客户端按空投影处理）。 */
   subagents: subagentProjectionStateSchema.optional(),
+  backgroundWorks: z.array(backgroundBashJobSchema).optional(),
   /** 会话目标投影；缺席 = 从未设过目标（客户端按 `null` 处理，ZCode 同纪律）。 */
   goal: goalStateSchema.nullable().optional(),
   rows: rowsWindowSchema,
@@ -496,6 +513,7 @@ export interface ConversationProjection {
   todos: TodoItem[];
   /** 子智能体运行态投影（空投影 = 从未派生）。 */
   subagents: SubagentProjectionState;
+  backgroundWorks: BackgroundBashJob[];
   /** 会话目标投影（`null` = 没有目标）。 */
   goal: GoalState | null;
   totalCount: number;

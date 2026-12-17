@@ -3,6 +3,8 @@ import { useDismissOnApprovalNavigation } from "../../store/StoreProvider.js";
 import { createPortal } from "react-dom";
 import { cn } from "../../lib/cn.js";
 import { usePresence } from "../../lib/usePresence.js";
+import { useOverlayFocus } from "../../lib/useOverlayFocus.js";
+import { handleMenuKey } from "./menu-keyboard.js";
 
 export interface ContextMenuPoint {
   x: number;
@@ -37,41 +39,30 @@ export function ContextMenu({
   const [position, setPosition] = useState<ContextMenuPoint | null>(null);
 
   useLayoutEffect(() => {
-    if (!open || !point) return;
-    setPosition(point);
-  }, [open, point]);
-
-  useLayoutEffect(() => {
-    if (!open) return;
     const element = menuRef.current;
-    if (!element || !position) return;
-    const rect = element.getBoundingClientRect();
-    const margin = 8;
-    const nextX = Math.min(position.x, window.innerWidth - rect.width - margin);
-    const nextY = Math.min(position.y, window.innerHeight - rect.height - margin);
-    if (nextX !== position.x || nextY !== position.y) {
-      setPosition({ x: Math.max(margin, nextX), y: Math.max(margin, nextY) });
-    }
-  }, [open, position]);
+    if (!open || !point || !element) return;
+    const update = () => setPosition({
+      x: Math.max(8, Math.min(point.x, window.innerWidth - element.offsetWidth - 8)),
+      y: Math.max(8, Math.min(point.y, window.innerHeight - element.offsetHeight - 8)),
+    });
+    update();
+    window.addEventListener("resize", update);
+    return () => window.removeEventListener("resize", update);
+  }, [open, point]);
+  useOverlayFocus(menuRef, open && !!point);
 
   useEffect(() => {
     if (!open) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      event.preventDefault();
+    const onScroll = (event: Event) => {
+      if (event.target instanceof Node && menuRef.current?.contains(event.target)) return;
       onClose();
     };
-    // 捕获阶段关闭：右键菜单打开时滚动列表，菜单不应继续悬空。
-    const onScroll = () => onClose();
-    window.addEventListener("keydown", onKeyDown);
     window.addEventListener("scroll", onScroll, true);
-    return () => {
-      window.removeEventListener("keydown", onKeyDown);
-      window.removeEventListener("scroll", onScroll, true);
-    };
+    return () => window.removeEventListener("scroll", onScroll, true);
   }, [onClose, open]);
 
-  if (!mounted || !position) return null;
+  const location = position ?? point;
+  if (!mounted || !location) return null;
 
   return createPortal(
     <>
@@ -87,9 +78,12 @@ export function ContextMenu({
       <div
         ref={menuRef}
         role="menu"
-        style={{ left: position.x, top: position.y }}
+        inert={exiting}
+        tabIndex={-1}
+        onKeyDown={(event) => handleMenuKey(event, onClose)}
+        style={{ left: location.x, top: location.y }}
         className={cn(
-          "fixed z-[71] flex max-h-[min(70vh,420px)] w-52 flex-col gap-0.5 overflow-y-auto rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] p-1 shadow-[var(--shadow-menu)] app-no-drag duration-100",
+          "fixed z-[71] flex max-h-[min(70vh,420px)] w-52 flex-col gap-0.5 overflow-y-auto rounded-lg border border-border bg-menu p-1 shadow-[var(--shadow-menu)] app-no-drag duration-100",
           exiting && "pointer-events-none",
           exiting
             ? "animate-out fade-out-0 zoom-out-95 fill-mode-forwards"

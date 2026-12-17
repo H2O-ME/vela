@@ -12,13 +12,13 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { cn } from "../../lib/cn.js";
+import { useOverlayFocus } from "../../lib/useOverlayFocus.js";
 import {
   isPrimaryModifier,
   isShortcutEventNoise,
   matchesShortcut,
 } from "../../lib/keyboardShortcuts.js";
 import { t, type MessageId } from "../../i18n/messages.js";
-import { VelaLogoBadge } from "../VelaLogo.js";
 import { WindowControls } from "../WindowControls.js";
 import { Button } from "../ui/button.js";
 import { ConfirmDialog } from "../ui/prompt-dialog.js";
@@ -97,7 +97,9 @@ const SECTIONS = SECTION_GROUPS.flatMap((group) => group.sections);
 export function SettingsPage({
   onBack,
   initialSection,
+  open = true,
 }: {
+  open?: boolean;
   onBack(): void;
   /**
    * 命令中心「技能 / MCP 服务器」快捷入口的落点（ZCode
@@ -120,6 +122,8 @@ export function SettingsPage({
     settingId: string;
     nonce: number;
   } | null>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useOverlayFocus(dialogRef, open);
   const navRef = useRef<HTMLElement>(null);
   const contentRef = useRef<HTMLElement>(null);
   // dirty 出口确认（ZCode OffPeakEditView handleBack 同交互）：表单脏时
@@ -163,8 +167,10 @@ export function SettingsPage({
   }
 
   useEffect(() => {
+    if (!open) return;
     const onKeyDown = (event: KeyboardEvent): void => {
       if (isShortcutEventNoise(event)) return;
+      if (!(event.target instanceof Element) || event.target.closest('[role="dialog"], [role="menu"]') !== dialogRef.current) return;
       if (
         isPrimaryModifier(event) &&
         !event.shiftKey &&
@@ -177,19 +183,31 @@ export function SettingsPage({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
+  }, [open]);
+
+  // 切换分区后重置滚动位置。具体搜索结果会在下一帧定位。
+  useEffect(() => { contentRef.current?.scrollTo(0, 0); }, [activeSection]);
 
   // 搜索定位：目标分区内容挂载后把目标行滚进视野并让行闪一次（rAF 等挂载完成）。
   useEffect(() => {
-    if (!searchTarget || searchTarget.section !== activeSection) return;
+      if (!open || !searchTarget || searchTarget.section !== activeSection) return;
     const frame = window.requestAnimationFrame(() => {
       const root = contentRef.current;
       const row = root?.querySelector<HTMLElement>(
         `[data-settings-row="${CSS.escape(searchTarget.settingId)}"]`,
       );
-      row?.scrollIntoView({ block: "center" });
+      const target = row ?? root?.querySelector("h2");
+      target?.scrollIntoView({ block: "center" });
+      target?.focus({ preventScroll: true });
     });
-    return () => window.cancelAnimationFrame(frame);
+    // 照 ZCode `useSettingsSearchTarget`：高亮 2 秒后过期，不常驻。
+    const timer = window.setTimeout(() => {
+      setSearchTarget((current) => (current === searchTarget ? null : current));
+    }, 2000);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      window.clearTimeout(timer);
+    };
   }, [activeSection, searchTarget]);
 
   // 切换分区后把导航项滚进可见区域；导航项少时不会触发。
@@ -208,10 +226,13 @@ export function SettingsPage({
   // 会穿透到被遮住的会话。
   return (
     <div
+      ref={dialogRef}
+      tabIndex={-1}
+      inert={!open}
       role="dialog"
       aria-modal="true"
       aria-label={t("settings.title")}
-      className="fixed inset-0 z-50 grid h-full w-full grid-cols-[268px_minmax(0,1fr)] overflow-hidden bg-[var(--color-background-win-alt)] animate-in fade-in-0 duration-150 motion-reduce:animate-none"
+      className="fixed inset-0 z-50 grid h-full w-full grid-cols-[68px_minmax(0,1fr)] grid-rows-[minmax(0,1fr)] overflow-hidden bg-background-win-alt outline-none lg:grid-cols-[268px_minmax(0,1fr)]"
     >
       {/* ZCode 的窗控容器带 px-2：图标组离窗口右沿约 20px，
           不是紧贴 6px 外沿。少了这段留白，关闭按钮会显得被边框挤住。 */}
@@ -221,23 +242,18 @@ export function SettingsPage({
 
       <aside className="min-w-0">
         <div className="flex h-full flex-col">
-          <div className="relative h-12 flex-none app-drag">
-            <span className="pointer-events-none absolute left-3 top-0 flex h-12 items-center">
-              <VelaLogoBadge />
-            </span>
-          </div>
-
-          <div className="px-2 pb-3 pt-3">
+          <div className="h-12 flex-none app-drag" />
+          <div className="px-2 py-3">
             <Button
               variant="ghost"
               size="md"
               aria-label={t("workspace.backToWorkspace")}
               title={t("workspace.backToWorkspace")}
               onClick={requestBack}
-              className="mx-1 w-[calc(100%-0.5rem)] justify-start gap-2 rounded-xl bg-[var(--color-surface)] px-1.5 text-[var(--color-foreground-subtle)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-foreground)]"
+              className="m-1 h-8 w-[calc(100%-0.5rem)] justify-start gap-2 rounded-xl bg-surface px-1.5 text-foreground-subtle hover:bg-surface-hover hover:text-foreground max-lg:size-10 max-lg:justify-center max-lg:px-0"
             >
               <ArrowLeft className="size-4" strokeWidth={1.8} />
-              <span className="min-w-0 truncate text-ui-base">
+              <span className="hidden min-w-0 truncate text-ui-base lg:block">
                 {t("workspace.backToWorkspace")}
               </span>
             </Button>
@@ -248,13 +264,15 @@ export function SettingsPage({
               variant="secondary"
               size="md"
               aria-label={t("settings.search.title")}
+              title={t("settings.search.title")}
               onClick={() => setSearchOpen(true)}
-              className="w-full justify-start gap-2 border-[var(--color-border)] bg-transparent text-[var(--color-foreground-subtle)]"
+              className="h-9 w-full gap-2 bg-input text-foreground-subtle lg:justify-start"
             >
               <Search className="size-4 shrink-0" strokeWidth={1.8} />
-              <span className="min-w-0 truncate text-ui-base">
-                {t("settings.search.title")}
-              </span>
+              <span className="hidden min-w-0 truncate text-ui-caption lg:block">{t("settings.search.title")}</span>
+              <kbd className="ml-auto hidden rounded-sm bg-surface px-1.5 py-0.5 font-sans text-ui-sm lg:block">
+                {window.vela?.platform === "darwin" ? "⌘K" : "Ctrl+K"}
+              </kbd>
             </Button>
           </div>
 
@@ -273,7 +291,7 @@ export function SettingsPage({
                 >
                   <div
                     id={`settings-group-${group.id}`}
-                    className="px-2.5 pb-1 text-ui-sm font-medium text-[var(--color-foreground-subtle)]"
+                    className="px-2.5 pb-1 text-ui-sm font-medium text-foreground-subtle max-lg:sr-only"
                   >
                     {t(group.labelId)}
                   </div>
@@ -288,20 +306,18 @@ export function SettingsPage({
                         data-settings-section-nav={section.id}
                         aria-current={isActive ? "page" : undefined}
                         aria-label={label}
+                        title={label}
                         onClick={() => changeSection(section.id)}
                         className={cn(
-                          "flex h-8 w-full items-center gap-2 rounded-xl px-2.5 text-left transition-colors",
-                          isActive
-                            ? "bg-[var(--color-surface-hover)] text-[var(--color-foreground)]"
-                            : "text-[var(--color-foreground-subtle)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-foreground)]",
+                          "flex h-8 w-full items-center gap-2 rounded-xl px-2.5 text-left text-foreground transition-colors",
+                          "max-lg:mx-auto max-lg:size-10 max-lg:justify-center max-lg:px-0",
+                          isActive ? "bg-surface-hover" : "hover:bg-surface-hover",
                         )}
                       >
                         <span className="flex size-4 shrink-0 items-center justify-center">
                           <Icon className="size-4" strokeWidth={1.8} />
                         </span>
-                        <span className="min-w-0 flex-1 truncate text-ui-base">
-                          {label}
-                        </span>
+                        <span className="hidden min-w-0 flex-1 truncate text-ui-base lg:block">{label}</span>
                       </button>
                     );
                   })}
@@ -315,26 +331,27 @@ export function SettingsPage({
       <section className="flex min-h-0 flex-col pr-[var(--workspace-outer-gap)] pb-[var(--workspace-outer-gap)]">
         {/* Windows/Linux 顶部拖拽留白：与工作区 6px 外沿一致。 */}
         <div className="h-[var(--workspace-outer-gap)] flex-none app-drag" />
-        <div className="relative flex h-full min-h-0 flex-col overflow-hidden rounded-[var(--workspace-panel-radius)] border-[0.5px] border-[var(--color-border)] bg-[var(--color-background)] shadow-xs">
+        <div className="relative flex h-full min-h-0 flex-col overflow-hidden rounded-[var(--workspace-panel-radius)] border border-border bg-background">
           {/* 与 ZCode 一样，拖拽条必须给窗控按钮让位：整宽 app-drag 会覆盖
               下方的按钮，真实鼠标点击会被 OS 当成拖动窗口吞掉。
               三个 28px 按钮 + 2×2px 间距 + 容器 px-2 = 104px。 */}
           <div
-            className="mr-[104px] h-12 flex-none app-drag"
+            className="mr-[104px] h-12 flex-none app-drag [@media(max-height:640px)]:h-10"
             aria-hidden="true"
           />
-          <main ref={contentRef} className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]">
-            <div className="mx-auto flex w-full max-w-4xl flex-col gap-8 px-4 pb-10 pt-0 lg:px-8">
-              <h2 className="text-ui-settings-title font-semibold tracking-tight text-[var(--color-foreground)] lg:text-ui-settings-title-lg">
+          <main ref={contentRef} className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain [scrollbar-gutter:stable]">
+            <div className="mx-auto flex w-full max-w-4xl flex-col gap-8 px-4 pb-8 pt-0 lg:px-8 lg:pb-10">
+              <h2 tabIndex={-1} className="text-ui-settings-title font-semibold tracking-tight text-foreground lg:text-ui-settings-title-lg">
                 {active ? t(active.labelId) : null}
               </h2>
-
-              {/* 分区切换用 ZCode 同款的短淡入：只动透明度，不移动布局，
-                  避免切换时整块内容跳动。 */}
-              <div
-                key={activeSection}
-                className="flex flex-col gap-8 animate-in fade-in-0 duration-150 motion-reduce:animate-none"
-              >
+              <div key={activeSection} className="min-w-0 space-y-8">
+                {activeSection === "modelProvider" ? (
+                  <ModelSettingsSection
+                    onDirtyChange={setSectionDirty}
+                    highlightedSettingId={searchTarget?.section === "modelProvider" ? searchTarget.settingId : null}
+                    searchNonce={searchTarget?.nonce}
+                  />
+                ) : null}
                 {activeSection === "general" ? (
                   <GeneralSettingsSection
                     highlightedSettingId={
@@ -346,16 +363,6 @@ export function SettingsPage({
                   <AppearanceSettingsSection
                     highlightedSettingId={
                       searchTarget?.section === "appearance" ? searchTarget.settingId : null
-                    }
-                  />
-                ) : null}
-                {activeSection === "modelProvider" ? (
-                  <ModelSettingsSection
-                    onDirtyChange={setSectionDirty}
-                    highlightedSettingId={
-                      searchTarget?.section === "modelProvider"
-                        ? searchTarget.settingId
-                        : null
                     }
                   />
                 ) : null}

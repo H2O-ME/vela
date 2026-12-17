@@ -419,6 +419,24 @@ export class SessionRepository {
     return this.readDisplayRows(sessionId).filter(isWireConversationRow);
   }
 
+  /** 只查最近一次有效水位。自动压缩标记在本轮 header 之后插入，按覆盖范围比较。 */
+  readContextBaseline(sessionId: string): { usedTokens: number; estimated: boolean } | null {
+    const latest = (kind: string, condition: string) => {
+      const row = readRow<StoredDisplayRow>(this.sqlite,
+        `SELECT ${displayRowColumns} FROM rows WHERE session_id = ? AND kind = ? AND json_valid(payload) AND ${condition} ORDER BY row_id DESC LIMIT 1`,
+        sessionId, kind);
+      return row && decodeStoredRow(row);
+    };
+    const header = latest("turnHeader", "json_extract(payload, '$.contextTokens') IS NOT NULL");
+    const marker = latest("timelineMarker", "json_extract(payload, '$.marker.status') = 'success'");
+    if (marker?.kind === "timelineMarker" && marker.marker.tokensAfter !== undefined &&
+        (header?.kind !== "turnHeader" || marker.rowId > (header.contextThroughRowId ?? header.rowId))) {
+      return { usedTokens: marker.marker.tokensAfter, estimated: true };
+    }
+    return header?.kind === "turnHeader" && header.contextTokens !== undefined
+      ? { usedTokens: header.contextTokens, estimated: header.contextEstimated ?? false } : null;
+  }
+
   readTurnHeader(sessionId: string, turnId: string) {
     const stored = readRow<StoredDisplayRow>(this.sqlite,
       `SELECT ${displayRowColumns} FROM rows WHERE session_id = ? AND turn_id = ? AND kind = 'turnHeader' ORDER BY row_id LIMIT 1`,

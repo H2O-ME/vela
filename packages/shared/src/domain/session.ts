@@ -168,6 +168,9 @@ export const sessionUsageStateSchema = z.object({
       usedTokens: z.number(),
       maxTokens: z.number(),
       autoCompactThresholdTokens: z.number().nullable(),
+      windowSource: z.enum(["manual", "provider", "catalog", "estimate"]).optional(),
+      estimated: z.boolean().optional(),
+      compacting: z.boolean().optional(),
       breakdown: z.array(contextUsageBreakdownItemSchema).optional(),
       cacheHitRate: z.number().nullable().optional(),
     })

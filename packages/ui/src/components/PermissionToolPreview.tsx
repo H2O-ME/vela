@@ -113,6 +113,9 @@ function ExecutePreview({ input }: { input: Record<string, unknown> | null }) {
 
   return (
     <PreviewShell>
+      {input?.run_in_background === true && (
+        <p className="mb-1.5 text-ui-sm font-medium text-foreground">{t("chat.background.approval")}</p>
+      )}
       {description ? (
         <p className="mb-1.5 text-ui-sm text-[var(--color-foreground-subtle)]">
           {description}

@@ -26,7 +26,7 @@ export function useCommandCenter({
   onOpenTerminalTab(): void;
 }) {
   const [open, setOpen] = useState(false);
-  const rows = useVelaStore((state) => state.rows);
+  const rows = useVelaStore((state) => open ? state.rows : null);
 
   const commands = useCommandCenterCommands({
     isSidebarVisible,
@@ -45,6 +45,7 @@ export function useCommandCenter({
    * `activeTaskChangeSummary` 同职责，它同样取自快照而非重新拉取）。
    */
   const latestChangedTurnId = useMemo(() => {
+    if (!rows) return null;
     for (let index = rows.length - 1; index >= 0; index -= 1) {
       const row = rows[index];
       if (row?.kind === "turnHeader" && row.fileChanges?.files) {

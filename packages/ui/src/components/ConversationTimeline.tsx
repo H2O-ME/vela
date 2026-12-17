@@ -1,25 +1,22 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { ArrowDown, LoaderCircle } from "lucide-react";
 import type { ConversationRow } from "@vela/shared";
 import { cn } from "../lib/cn.js";
 import type { OpenSubagentSideTabRequest } from "../lib/sidePaneTabs.js";
-import { CONVERSATION_CONTENT_WIDTH_CLASS_NAME } from "../lib/conversationLayout.js";
+import { getConversationContentWidthClassName } from "../lib/conversationLayout.js";
 import { useStickToBottom } from "../lib/useStickToBottom.js";
 import { usePrependHistory } from "../lib/usePrependHistory.js";
 import { timelineScrollRequests } from "../lib/timelineScrollRequests.js";
-import { groupIntoTurns, type TurnGroup } from "../lib/turnGroups.js";
+import { useLiveTurnLayout } from "./useLiveTurnLayout.js";
 import { TurnSection } from "./ConversationTurnSection.js";
-import {
-  getConversationRowsPartition,
-  splitConversationTimelineLiveTail,
-} from "../lib/conversationRowsPartition.js";
+import { getTimelineView } from "../lib/conversationRowsPartition.js";
 import {
   TimelineRowHeightCache,
   scopedHeightKey,
 } from "../lib/timelineRowHeightCache.js";
 import {
-  prependScrollAdjustment,
+  shouldShowBackToBottom,
   shouldAdjustVirtualizerForItemSizeChange,
 } from "../lib/timelineScrollAnchor.js";
 import { t } from "../i18n/messages.js";
@@ -29,23 +26,7 @@ import { WorkingIndicator } from "./ConversationTurnStatus.js";
 import { Button } from "./ui/button.js";
 import { ConversationTurnNavigator } from "./ConversationTurnNavigator.js";
 
-
-/**
- * 会话时间线。
- *
- * 渲染结构与 ZCode `v4/ConversationTurnGroup.tsx` 对齐：
- * - 以 turnHeader 为轮边界，轮与轮之间 20px，轮内工作项之间 4px；
- * - 已完成的轮先画一条「已工作 N」状态行（`AssistantHistoryStatus`），
- *   最终正文之前的思考/工具历史默认折叠，点状态行展开；
- * - 中断与失败的轮强制展开，避免把失败上下文藏起来（ZCode 同规则）；
- * - 最终正文本身永远可见，不随历史折叠。
- *
- * ZCode 的 turnHeader 只作为投影边界被 render unit 消费，不绘制可见行；
- * 旧实现把它画成居中分隔线并显示 token 数，是自造样式，这里移除。
- */
-
-/** 距顶部多近算"到顶"（阈值定义在 timelineScrollAnchor，这里只做触发）。 */
-
+/** 历史轮虚拟化，尾轮和输入区保持在同一滚动容器的正常文档流内。 */
 export function ConversationTimeline({
   rows,
   emptyState,
@@ -53,6 +34,8 @@ export function ConversationTimeline({
   sessionId = null,
   workspacePath = null,
   running = false,
+  sessionLoading = false,
+  promotingDraft = false,
   waitingForPermission = false,
   hasOlder = false,
   loadingOlder = false,
@@ -74,6 +57,8 @@ export function ConversationTimeline({
   sessionId?: string | null;
   /** 会话 control.phase === "running"（ZCode ChatLoading 的显示条件之一）。 */
   running?: boolean;
+  sessionLoading?: boolean;
+  promotingDraft?: boolean;
   /** 权限请求已挂起时，审批条本身就是唯一的进度反馈，不再显示工作指示。 */
   waitingForPermission?: boolean;
   /** 快照尾部窗口之上还有更早历史（firstRowId 判定，ZCode hasOlderRows）。 */
@@ -105,56 +90,42 @@ export function ConversationTimeline({
     following,
     scrollToBottom,
     releaseFollowing,
-  } = useStickToBottom(rows, scrollMemoryKey);
-  const dockRef = useRef<HTMLDivElement>(null);
+    contentRef,
+    contentWidthChangingRef,
+    stickRef,
+  } = useStickToBottom(scrollMemoryKey);
   const hasBottomDock = Boolean(bottomDock);
-  const turns = useMemo(() => groupIntoTurns(rows), [rows]);
-  // 轮导航出现时正文整体右移 12px 避让把手（ZCode 同一条件：宽屏且至少 2 条 query）。
-  const queryCount = useMemo(
-    () =>
-      rows.reduce(
-        (count, row) => (row.kind === "userInput" ? count + 1 : count),
-        0,
-      ),
-    [rows],
-  );
   const showWorking = running && !waitingForPermission;
-
-  // ── 虚拟化（照 ZCode ConversationTimeline 装配） ──
-  // 历史轮进虚拟列表（overscan 2 轮），最后一轮留 normal-flow live tail：
-  // 流式长高时 live tail 不经 ResizeObserver 滞后回填，底部不跳。
-  // centeredEmptyLayout（草稿居中）不进虚拟化——轮数通常为 0/1 且布局依赖
-  // flex 居中 spacer，虚拟偏移会打乱居中（ZCode 同样在空态走非虚拟分支）。
-  const useVirtualHistory = !centeredEmptyLayout && turns.length > 1;
-  const partition = useMemo(
-    () => getConversationRowsPartition(turns),
-    [turns],
-  );
-  const { virtualizedUnits, liveUnit } = useMemo(
-    () =>
-      useVirtualHistory
-        ? splitConversationTimelineLiveTail(partition, turns)
-        : { virtualizedUnits: [] as TurnGroup[], liveUnit: null as TurnGroup | null },
-    [partition, turns, useVirtualHistory],
-  );
+  const { virtualizedUnits, liveUnit, liveUnitIndex } = getTimelineView(rows);
+  const historyQueries = useMemo(() => {
+    const positions = new Map<number, number>();
+    virtualizedUnits.forEach((turn, index) => {
+      if (turn.header?.origin === "backgroundResult" || turn.header?.origin === "goalContinuation") return;
+      for (const row of turn.rows) if (row.kind === "userInput") positions.set(row.rowId, index);
+    });
+    return positions;
+  }, [virtualizedUnits]);
+  const liveQueryCount = liveUnit?.header?.origin === "backgroundResult" || liveUnit?.header?.origin === "goalContinuation" ? 0 :
+    liveUnit?.rows.filter((row) => row.kind === "userInput").length ?? 0;
+  const queryCount = historyQueries.size + liveQueryCount;
+  const useVirtualHistory = !centeredEmptyLayout && virtualizedUnits.length > 0;
   const sessionKey = sessionId ?? "draft";
   const heightCacheRef = useRef<TimelineRowHeightCache | null>(null);
   if (heightCacheRef.current === null) {
     heightCacheRef.current = new TimelineRowHeightCache();
   }
-  const virtualizedUnitsRef = useRef(virtualizedUnits);
-  virtualizedUnitsRef.current = virtualizedUnits;
+  const { liveTailRef, dockRef } = useLiveTurnLayout({
+    sessionKey, sessionLoading, promotingDraft, liveUnit, heightCache: heightCacheRef.current, hasBottomDock,
+  });
   const getItemKey = useCallback(
-    (index: number) => virtualizedUnitsRef.current[index]?.key ?? index,
-    [],
+    (index: number) => scopedHeightKey(sessionKey, virtualizedUnits[index]?.key) ?? index,
+    [sessionKey, virtualizedUnits],
   );
   const estimateSize = useCallback(
-    (index: number) =>
-      heightCacheRef.current?.estimate(
-        scopedHeightKey(sessionKey, virtualizedUnitsRef.current[index]?.key),
-        scroller.current?.clientHeight || 72,
-      ) ?? 72,
-    [sessionKey, scroller],
+    (index: number) => heightCacheRef.current!.estimate(
+      scopedHeightKey(sessionKey, virtualizedUnits[index]?.key), 180,
+    ),
+    [sessionKey, virtualizedUnits],
   );
   const measureElement = useCallback(
     (element: Element, entry: ResizeObserverEntry | undefined) => {
@@ -166,32 +137,34 @@ export function ConversationTimeline({
       const unit =
         indexAttr === null
           ? undefined
-          : virtualizedUnitsRef.current[Number(indexAttr)];
+          : virtualizedUnits[Number(indexAttr)];
       const cacheKey = scopedHeightKey(sessionKey, unit?.key);
       if (cacheKey !== undefined) {
         heightCacheRef.current?.set(cacheKey, Math.round(height));
       }
       return Math.round(height);
     },
-    [sessionKey],
+    [sessionKey, virtualizedUnits],
   );
+  // 加载入口和加载提示使用同一高度。虚拟偏移包含它，行内定位再扣除一次。
+  const scrollMargin = hasOlder || loadingOlder ? 48 : 0;
   const virtualizer = useVirtualizer({
     count: virtualizedUnits.length,
+    scrollMargin,
     getScrollElement: () => scroller.current,
     estimateSize,
     overscan: 2,
     getItemKey,
     measureElement,
     enabled: useVirtualHistory,
+    // 窗口缩放时 ResizeObserver 会按布局帧连续回调；照 ZCode 合并到下一帧再测高提交。
+    useAnimationFrameWithResizeObserver: true,
   });
-  // following 的同步镜像（测高补偿裁决要在事件回调里读同步值）。
-  const followingRefProxy = useRef(following);
-  followingRefProxy.current = following;
   virtualizer.shouldAdjustScrollPositionOnItemSizeChange = (item) => {
     return shouldAdjustVirtualizerForItemSizeChange({
       suppressAdjustment: false,
-      following: followingRefProxy.current,
-      contentWidthChanging: false,
+      following: stickRef.current,
+      contentWidthChanging: contentWidthChangingRef.current,
       itemEnd: item.end,
       scrollTop: virtualizer.scrollOffset ?? scroller.current?.scrollTop ?? 0,
     });
@@ -208,79 +181,44 @@ export function ConversationTimeline({
       size: row.size,
       start: row.start,
     }));
-    if (!liveUnit) return historyItems;
+    if (liveUnitIndex === null) return historyItems;
     return [
       ...historyItems,
       {
-        index: virtualizedUnits.length,
-        start: totalVirtualSize,
-        size: Number.MAX_SAFE_INTEGER - totalVirtualSize,
+        index: liveUnitIndex,
+        start: totalVirtualSize + scrollMargin,
+        size: Number.MAX_SAFE_INTEGER - totalVirtualSize - scrollMargin,
       },
     ];
-  }, [liveUnit, totalVirtualSize, virtualRows, virtualizedUnits.length]);
-
-  // query 行号 → 虚拟单元索引（跳转时 scrollToIndex 定位；live tail 索引为末尾）。
-  const queryToUnitIndex = useMemo(() => {
-    const map = new Map<number, number>();
-    virtualizedUnits.forEach((unit, index) => {
-      for (const row of unit.rows) {
-        if (row.kind === "userInput") map.set(row.rowId, index);
-      }
-    });
-    if (liveUnit) {
-      for (const row of liveUnit.rows) {
-        if (row.kind === "userInput") {
-          map.set(row.rowId, virtualizedUnits.length);
-        }
-      }
-    }
-    return map;
-  }, [liveUnit, virtualizedUnits]);
+  }, [liveUnitIndex, totalVirtualSize, virtualRows, scrollMargin]);
 
   const jumpToQuery = useCallback(
     (rowId: number, behavior: ScrollBehavior) => {
-      releaseFollowing();
-      const targetIndex = queryToUnitIndex.get(rowId);
       const element = scroller.current;
-      if (targetIndex === undefined || !element) return;
-      if (targetIndex >= virtualizedUnits.length) {
-        // live tail：在普通流里，直接滚到底部即定位到尾轮。
-        element.scrollTop = element.scrollHeight;
+      if (!element) return;
+      const targetIndex = historyQueries.get(rowId);
+      if (targetIndex === undefined) {
+        const target = liveTailRef.current?.querySelector<HTMLElement>(`[data-row-id="${rowId}"]`);
+        if (!target) return;
+        releaseFollowing();
+        const top = element.scrollTop + target.getBoundingClientRect().top - element.getBoundingClientRect().top - 20;
+        element.scrollTo({ top, behavior });
         return;
       }
+      releaseFollowing();
       virtualizer.scrollToIndex(targetIndex, {
         align: "start",
         behavior: behavior === "smooth" ? "smooth" : "auto",
       });
     },
-    [queryToUnitIndex, releaseFollowing, scroller, virtualizedUnits.length, virtualizer],
+    [historyQueries, releaseFollowing, scroller, liveTailRef, virtualizer],
   );
 
-  // 前插补偿（虚拟化版）：首行 rowId 变小才平移，按虚拟总高差。
-  // 既有轮按 turn key 缓存测量不重挂，前插只把总高撑高 delta。
-  const prependBaselineRef = useRef<{ firstRowId: number | null; totalSize: number }>({
-    firstRowId: null,
-    totalSize: 0,
-  });
-  useLayoutEffect(() => {
-    if (!useVirtualHistory) return;
-    const element = scroller.current;
-    const prev = prependBaselineRef.current;
-    const nextFirstRowId = rows[0]?.rowId ?? null;
-    const nextTotalSize = virtualizer.getTotalSize();
-    const adjustment = prependScrollAdjustment({
-      prevFirstRowId: prev.firstRowId,
-      nextFirstRowId,
-      prevTotalSize: prev.totalSize,
-      nextTotalSize,
-    });
-    if (adjustment !== null && element) {
-      element.scrollTop += adjustment;
-    }
-    prependBaselineRef.current = { firstRowId: nextFirstRowId, totalSize: nextTotalSize };
-  });
-
   const triggerLoadOlder = usePrependHistory({
+    sessionId,
+    virtualizer,
+    virtualSize: totalVirtualSize + scrollMargin,
+    following: stickRef,
     rows,
     scroller,
     hasOlder,
@@ -288,38 +226,17 @@ export function ConversationTimeline({
     ...(onLoadOlder ? { onLoadOlder } : {}),
   });
 
-  // 审批条出现、输入框自增高都会改变 dock 高度。dock 在滚动流里，
-  // 不在底部时内容会被顶出视口；贴近底部时保持贴底（ZCode 同样跟随 dock 高度）。
-  useEffect(() => {
-    const dock = dockRef.current;
-    const scrollElement = scroller.current;
-    if (!dock || !scrollElement) return;
-    const observer = new ResizeObserver(() => {
-      const distance =
-        scrollElement.scrollHeight -
-        scrollElement.scrollTop -
-        scrollElement.clientHeight;
-      if (distance < 96) scrollElement.scrollTop = scrollElement.scrollHeight;
+  // 只有挂载输入框的主会话消费发送请求，侧栏的子会话保留自己的阅读位置。
+  useLayoutEffect(() => {
+    if (!hasBottomDock) return;
+    return timelineScrollRequests.subscribe((target) => {
+      if (target === sessionId && !stickRef.current) scrollToBottom();
     });
-    observer.observe(dock);
-    return () => observer.disconnect();
-  }, [hasBottomDock, scroller]);
+  }, [hasBottomDock, sessionId, stickRef, scrollToBottom]);
 
-  // 发送后贴底请求（ZCode `focusTimelineToLatest`）：composer 在 dock 里，
-  // 通过模块级通道通知这里；没有订阅者时请求被丢弃。
-  useEffect(
-    () => timelineScrollRequests.subscribe(scrollToBottom),
-    [scrollToBottom],
-  );
+  // 子会话首帧也保留滚动容器，后续增量沿用同一组监听器。
 
-  // 空时间线也渲染 dock（ZCode responsiveCenteredEmptyLayout）：草稿与会话共用同一 composer DOM，只切摆位不重挂。无 dock 的只读调用方沿用纯占位。
-  if (rows.length === 0 && !hasBottomDock) {
-    if (!emptyState) {
-      return <div className="flex min-h-0 flex-1 items-start justify-center px-4 py-6">{showWorking ? <WorkingIndicator startedAt={null} /> : null}</div>;
-    }
-    return <div className="flex min-h-0 flex-1 items-center justify-center">{emptyState}</div>;
-  }
-
+  const columnWidth = getConversationContentWidthClassName({ centeredEmptyLayout });
   return (
     // hasBottomDock 时根部 pb-4（ZCode ConversationTimeline 根节点同款）：
     // composer 卡片与面板下沿之间保留一圈呼吸空间，末尾内容不再贴着输入卡。
@@ -329,112 +246,80 @@ export function ConversationTimeline({
       data-workspace-conversation-frame=""
       className={cn(
         "relative flex min-h-0 flex-1 flex-col",
-        hasBottomDock && "pb-4",
+        hasBottomDock && !centeredEmptyLayout && "pb-4",
       )}
     >
       <div
         ref={scroller}
+        data-following={following}
         // 滚动条出现/消失会改变内容列宽度并造成正文横向跳动；ZCode 用
         // `stable_both-edges` 预留两侧 gutter，消息列与 composer 的中线才不会
         // 相对 header 偏半个滚动条宽。
         className={cn(
           "min-h-0 flex-1 overflow-y-auto overflow-x-hidden [scrollbar-gutter:stable_both-edges]",
-          queryCount >= 2 && "@min-[864px]/conversation:ml-3",
+          "@min-[864px]/conversation:mx-3",
         )}
       >
         {/* ZCode:2057 禁原生 scroll anchor：空态切换时 Chrome 会把 sticky composer 当锚点覆盖本层 scrollTop。 */}
         <div
+          ref={contentRef}
           className={cn(
             "flex min-h-full flex-col",
-            centeredEmptyLayout && "items-center px-2 before:block before:min-h-[52px] before:w-full before:shrink before:basis-[29dvh] before:content-[''] after:block after:min-h-4 after:w-full after:flex-1 after:content-['']",
+            // 上下空白按 1 : φ 分配，高度不足时先收起空白，再让整个草稿区滚动。
+            centeredEmptyLayout && "items-center py-5 before:flex-[0.618_1_0px] before:content-[''] after:flex-[1_1_0px] after:content-['']",
           )}
           style={{ overflowAnchor: "none" }}
         >
-          <div className={cn("relative mx-auto flex w-full flex-col", centeredEmptyLayout ? "max-w-2xl shrink-0" : CONVERSATION_CONTENT_WIDTH_CLASS_NAME)}>
+          <div className={cn("relative mx-auto flex min-w-0 flex-col", columnWidth, centeredEmptyLayout ? "shrink-0" : "flex-1")}>
+            {rows.length === 0 && !hasBottomDock && showWorking && !emptyState && <WorkingIndicator startedAt={null} />}
             {rows.length === 0 && emptyState ? (
               <div className="flex w-full items-center justify-center">{emptyState}</div>
             ) : null}
             {/* 顶部补拉入口（文案照 ZCode zh-CN）：加载中给 spinner，否则给按钮。
               按钮同时兜底"内容不足一屏滚不动、scroll 事件永不触发"的情形。 */}
-            {loadingOlder ? (
-              <div
-                role="status"
-                className="flex items-center justify-center gap-2 py-3 text-ui-caption text-[var(--color-foreground-subtlest)]"
-              >
-                <LoaderCircle
-                  className="size-3.5 animate-spin"
-                  strokeWidth={2}
-                  aria-hidden="true"
-                />
-                {t("chat.history.loadingOlderMessages")}
+            {scrollMargin > 0 && (
+              <div className="flex shrink-0 items-center justify-center" style={{ height: scrollMargin }}>
+                {loadingOlder ? (
+                  <span role="status" className="flex items-center gap-2 text-ui-caption text-foreground-subtlest">
+                    <LoaderCircle className="size-3.5 motion-safe:animate-spin" aria-hidden />
+                    {t("chat.history.loadingOlderMessages")}
+                  </span>
+                ) : (
+                  <Button variant="ghost" size="xs" onClick={() => { releaseFollowing(); triggerLoadOlder(); }}>
+                    {t("chat.history.loadOlderMessages")}
+                  </Button>
+                )}
               </div>
-            ) : hasOlder ? (
-              <div className="flex justify-center py-3">
-                <Button variant="ghost" size="xs" onClick={triggerLoadOlder}>
-                  {t("chat.history.loadOlderMessages")}
-                </Button>
+            )}
+            {useVirtualHistory && (
+              <div className="relative w-full shrink-0" style={{ height: totalVirtualSize }}>
+                {virtualRows.map((virtualRow) => {
+                  const unit = virtualizedUnits[virtualRow.index];
+                  if (!unit) return null;
+                  return (
+                    <div key={virtualRow.key} ref={virtualizer.measureElement} data-index={virtualRow.index}
+                      className="absolute left-0 top-0 w-full" style={{ transform: `translateY(${virtualRow.start - scrollMargin}px)` }}>
+                      <TurnSection turn={unit} sessionId={sessionId} showWorking={false}
+                        onOpenFilePreview={onOpenFilePreview} onOpenChildSession={onOpenChildSession} />
+                    </div>
+                  );
+                })}
               </div>
-            ) : null}
-            {useVirtualHistory ? (
-              <>
-                <div
-                  className="relative w-full shrink-0"
-                  style={{ height: totalVirtualSize }}
-                >
-                  {virtualRows.map((virtualRow) => {
-                    const unit = virtualizedUnits[virtualRow.index];
-                    if (!unit) return null;
-                    return (
-                      <div
-                        key={unit.key}
-                        ref={virtualizer.measureElement}
-                        data-index={virtualRow.index}
-                        className="absolute left-0 top-0 w-full"
-                        style={{
-                          transform: `translateY(${virtualRow.start}px)`,
-                        }}
-                      >
-                        <TurnSection
-                          turn={unit}
-                          sessionId={sessionId}
-                          showWorking={false}
-                          onOpenFilePreview={onOpenFilePreview}
-                          onOpenChildSession={onOpenChildSession}
-                        />
-                      </div>
-                    );
-                  })}
-                </div>
-                {liveUnit ? (
-                  <TurnSection
-                    turn={liveUnit}
-                    sessionId={sessionId}
-                    showWorking={showWorking}
-                    onOpenFilePreview={onOpenFilePreview}
-                    onOpenChildSession={onOpenChildSession}
-                  />
-                ) : null}
-              </>
-            ) : (
-              turns.map((turn, index) => (
-                <TurnSection
-                  key={turn.key}
-                  turn={turn}
-                  sessionId={sessionId}
-                  showWorking={showWorking && index === turns.length - 1}
-                  onOpenFilePreview={onOpenFilePreview}
-                  onOpenChildSession={onOpenChildSession}
-                />
-              ))
+            )}
+            {liveUnit && (
+              <div ref={liveTailRef} key={`${sessionKey}:${liveUnit.key}`} data-live-turn="" className="relative w-full shrink-0">
+                <TurnSection turn={liveUnit} sessionId={sessionId} showWorking={showWorking}
+                  onOpenFilePreview={onOpenFilePreview} onOpenChildSession={onOpenChildSession} />
+              </div>
             )}
           </div>
 
           {hasBottomDock ? (
-            <div ref={dockRef} className={cn("z-20 w-full", centeredEmptyLayout ? "mt-3 shrink-0" : "sticky bottom-0 mt-auto")}>
-              <div className="relative">
+            <div ref={dockRef} className={cn("pointer-events-none z-20 flex w-full shrink-0 justify-center", !centeredEmptyLayout && "sticky bottom-0")}>
+              <div className={cn("pointer-events-auto relative min-w-0", columnWidth)}>
                 {/* 对齐 ZCode：解除跟随后在 composer 上方居中显示「滚动到底部」。
                   切会话时 following 复位为 true（见 useStickToBottom 的 layout effect）。 */}
-                {!following ? (
+                {shouldShowBackToBottom(following, rows.length) ? (
                   <Button
                     variant="secondary"
                     size="icon"
@@ -453,14 +338,14 @@ export function ConversationTimeline({
         </div>
       </div>
 
-      <ConversationTurnNavigator
-        rows={rows}
+      {queryCount >= 2 && <ConversationTurnNavigator
+        history={virtualizedUnits}
+        liveUnit={liveUnit}
         scrollerRef={scroller}
         onReleaseFollowing={releaseFollowing}
         virtualItems={useVirtualHistory ? navigatorVirtualItems : undefined}
-        units={useVirtualHistory ? turns : undefined}
         onJumpToQuery={useVirtualHistory ? jumpToQuery : undefined}
-      />
+      />}
     </div>
   );
 }

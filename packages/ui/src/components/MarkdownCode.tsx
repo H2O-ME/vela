@@ -21,8 +21,7 @@ import { MarkdownCodeBlock } from "./MarkdownCodeBlock.js";
  * `code-block.tsx` 的 Mermaid 门禁移植）。
  *
  * Streamdown 的默认 `pre` 只是透传并给 `code` 注入 `data-block`，块级 UI 全在
- * `code` 组件里，因此这里只需覆盖 `code`：除命中的 mermaid 围栏外，行内与块级
- * 代码一律原样委托 `defaultComponents.code`（保持既有高亮/复制行为不变）。
+ * `code` 组件里。流式围栏沿用代码块外壳，完成后再把正文交给高亮器。
  * mermaid 走 `renderMermaid`（流式禁渲）→ 语言识别 → 预算门禁的顺序判定。
  */
 
@@ -145,11 +144,19 @@ export function MarkdownCode({
     );
   }
 
+  const language = getCodeLanguage(className);
   return (
-    <MarkdownCodeBlock code={codeText} language={getCodeLanguage(className)}>
-      <DefaultCode {...codeProps} className={className}>
-        {children}
-      </DefaultCode>
+    <MarkdownCodeBlock code={codeText} language={language}>
+      {streaming ? (
+        <div data-streamdown="code-block" className="my-4 min-w-0">
+          <div data-streamdown="code-block-header">{language}</div>
+          <div data-streamdown="code-block-body">
+            <pre><code>{codeText}</code></pre>
+          </div>
+        </div>
+      ) : (
+        <DefaultCode {...codeProps} className={className}>{children}</DefaultCode>
+      )}
     </MarkdownCodeBlock>
   );
 }

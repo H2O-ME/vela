@@ -20,6 +20,7 @@ export function finalizeTurnRow(input: {
   rowId: number;
   state: ConversationRowOf<"turnHeader">["state"];
   usage: TurnUsage;
+  context?: { usedTokens: number; estimated?: boolean } | null;
   /** 本轮累计的审批等待时长；未传 = 0。 */
   permissionWaitMs?: number;
   /** 本轮 Write/Edit 汇总；没有写文件时缺省，header 不出现文件变更卡。 */
@@ -40,6 +41,11 @@ export function finalizeTurnRow(input: {
     ...(input.usage.outputTokens !== null
       ? { outputTokens: input.usage.outputTokens }
       : {}),
+    ...(input.context ? {
+      contextTokens: input.context.usedTokens,
+      contextEstimated: input.context.estimated ?? false,
+      contextThroughRowId: input.sessions.allocateRowId(input.sessionId) - 1,
+    } : {}),
     ...(input.fileChanges ? { fileChanges: input.fileChanges } : {}),
   };
   input.frames.updateRow(input.sessionId, next, {

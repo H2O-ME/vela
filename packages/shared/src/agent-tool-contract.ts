@@ -110,6 +110,18 @@ export function formatLocalAgentTaskNotification(
   return lines.join("\n");
 }
 
+/** 后台命令只通知结果，不把终端输出注入模型上下文。 */
+export function formatLocalBashTaskNotification(input: Pick<FormatTaskNotificationInput, "taskId" | "toolUseId" | "status" | "summary">): string {
+  return [
+    "<task-notification>",
+    `<task-id>${escapeXmlText(input.taskId)}</task-id>`,
+    `<tool-use-id>${escapeXmlText(input.toolUseId)}</tool-use-id>`,
+    `<status>${input.status}</status>`,
+    `<summary>${escapeXmlText(input.summary)}</summary>`,
+    "</task-notification>",
+  ].join("\n");
+}
+
 /** summary 措辞（ZCode `formatLocalAgentOutcome`）。 */
 export function formatLocalAgentOutcome(input: {
   status: "completed" | "failed" | "killed";

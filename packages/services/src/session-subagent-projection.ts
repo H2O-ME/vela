@@ -1,5 +1,7 @@
 import type {
   EndedSubagentSummary,
+  ListSessionSubagentsQuery,
+  ListSessionSubagentsResult,
   RunningSubagentSummary,
   SubagentProjectionState,
 } from "@vela/shared";
@@ -23,7 +25,7 @@ import type { SessionFramePublisher } from "./session-frame-publisher.js";
  *   ZCode `product-projection.ts` 的排序同款）。
  * - `endedTotal = childSessionIds.length - running.length`（ZCode 同式）。
  * - `ended`：尾部窗口，只保留最近 `ENDED_WINDOW` 条；完整目录走 cursor
- *   query（Vela 未实现目录页，窗口够用）。
+ *   query，沿用同一份投影，游标以 childSessionId 定位。
  *
  * 与 ZCode 的偏离：
  * - ZCode 从事件日志重放派生投影（`latestRowByChildId` + `invalidSubagentChildSessionIds`），
@@ -147,6 +149,15 @@ export class SessionSubagentProjection {
     return this.build(sessionId, this.entries.get(sessionId));
   }
 
+  listSessionSubagents({ sessionId, endedCursor, endedLimit = ENDED_WINDOW }: ListSessionSubagentsQuery): ListSessionSubagentsResult {
+    const ended = this.endedItems(Array.from(this.entries.get(sessionId)?.values() ?? []));
+    const start = endedCursor ? ended.findIndex((item) => item.childSessionId === endedCursor) + 1 : 0;
+    if (endedCursor && !start) throw new Error("subagents.stale-cursor");
+    const items = ended.slice(start, start + endedLimit);
+    const nextCursor = start + items.length < ended.length ? items.at(-1)?.childSessionId : undefined;
+    return { ended: { items, ...(nextCursor ? { nextCursor } : {}) } };
+  }
+
   hasRunning(sessionId: string): boolean {
     for (const entry of this.entries.get(sessionId)?.values() ?? []) {
       if (isRunning(entry)) return true;
@@ -215,8 +226,17 @@ export class SessionSubagentProjection {
           right.childSessionId.localeCompare(left.childSessionId),
       );
 
-    const ended: EndedSubagentSummary[] = all
-      .filter(
+    const ended = this.endedItems(all).slice(0, ENDED_WINDOW);
+    const childSessionIds = all.map((entry) => entry.childSessionId);
+    return {
+      revision, childSessionIds, running,
+      endedTotal: Math.max(0, childSessionIds.length - running.length),
+      ...(ended.length > 0 ? { ended } : {}),
+    };
+  }
+
+  private endedItems(all: MutableEntry[]): EndedSubagentSummary[] {
+    return all.filter(
         (entry) =>
           entry.status === "success" ||
           entry.status === "failed" ||
@@ -235,18 +255,7 @@ export class SessionSubagentProjection {
           : {}),
         ...(entry.endedAt !== undefined ? { endedAt: entry.endedAt } : {}),
       }))
-      .sort((left, right) => (right.endedAt ?? 0) - (left.endedAt ?? 0))
-      .slice(0, ENDED_WINDOW);
-
-    const childSessionIds = all.map((entry) => entry.childSessionId);
-    return {
-      revision,
-      childSessionIds,
-      running,
-      // 照 ZCode：结束总数由全集减运行集算出，不另存计数器；
-      // 它与 ended 窗口长度不同（窗口只带最近一批）。
-      endedTotal: Math.max(0, childSessionIds.length - running.length),
-      ...(ended.length > 0 ? { ended } : {}),
-    };
+      .sort((left, right) => (right.endedAt ?? 0) - (left.endedAt ?? 0) ||
+        right.childSessionId.localeCompare(left.childSessionId));
   }
 }

@@ -166,7 +166,7 @@ export function UserInputAttachments({
                 if (event.target === event.currentTarget) setPreview(null);
               }}
             >
-              <div className="flex max-h-[82vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-[var(--color-border)] bg-[var(--color-panel)] shadow-[var(--shadow-menu)]">
+              <div className="flex max-h-[82vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-border bg-popover shadow-[var(--shadow-menu)]">
                   <div className="flex h-10 flex-none items-center gap-2 border-b border-[var(--color-border)] px-3">
                     <FileText
                       className="size-4 shrink-0 text-[var(--color-foreground-subtle)]"

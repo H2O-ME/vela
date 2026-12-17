@@ -1,17 +1,26 @@
 import { z } from "zod";
 import {
   CHAT_ATTACHMENT_LIMITS,
+  backgroundWorkTargetSchema,
+  backgroundBashOutputSchema,
+  listSessionSubagentsQuerySchema,
+  listSessionSubagentsResultSchema,
   chatAttachmentRefSchema,
   permissionDecisionSchema,
   permissionOptionIdSchema,
   externalReadScopeSchema,
   permissionUpdateSchema,
   providerUpsertInputSchema,
+  modelSelectionSchema,
   requestedDeliverySchema,
   sessionCreateInputSchema,
   sessionListQuerySchema,
   sessionPatchInputSchema,
+  agentSendResultSchema,
   goalParamsSchema,
+  gitChangesQuerySchema,
+  gitChangesResultSchema,
+  gitDiffQuerySchema,
 } from "@vela/shared";
 
 /**
@@ -52,6 +61,12 @@ export const schemas = {
     })
     .strict(),
   projectId: z.object({ projectId: id }).strict(),
+  projectSelection: z
+    .object({ projectId: id, sessionId: id.nullable().optional() })
+    .strict(),
+  projectSelectionResult: z
+    .object({ projectId: id, sessionId: id.nullable() })
+    .nullable(),
 
   // 会话输入直接复用 `@vela/shared` 的协议 schema：Host 手里再写一份，
   // 新增字段（例如 permissionMode）时就会漏掉 RPC 校验，表现为 UI 调用被
@@ -61,6 +76,7 @@ export const schemas = {
   sessionPatch: sessionPatchInputSchema,
   sessionId: z.object({ sessionId: id }).strict(),
 
+  agentSendResult: agentSendResultSchema,
   agentSend: z
     .object({
       sessionId: id,
@@ -68,6 +84,7 @@ export const schemas = {
       text: z.string(),
       // ZCode `sendText.requestedDelivery`：修饰键发送只覆盖本次提交。
       requestedDelivery: requestedDeliverySchema.optional(),
+      modelSelection: modelSelectionSchema.optional(),
       // 附件引用由 attachment.put 换得；Host 发送时按引用读回文件内容。
       attachments: z.array(chatAttachmentRefSchema).max(CHAT_ATTACHMENT_LIMITS.maxCount).optional(),
     })
@@ -84,6 +101,12 @@ export const schemas = {
     .strict(),
   agentQueueItem: z.object({ sessionId: id, queueItemId: id }).strict(),
   agentAutoDrain: z.object({ sessionId: id, autoDrain: z.boolean() }).strict(),
+  compact: { params: z.object({ sessionId: id }).strict(), result: z.object({ compacted: z.boolean() }).strict() },
+  backgroundWork: {
+    listSessionSubagents: { params: listSessionSubagentsQuerySchema, result: listSessionSubagentsResultSchema },
+    readBackgroundBashOutput: { params: backgroundWorkTargetSchema, result: backgroundBashOutputSchema },
+    cancelBackgroundWork: { params: backgroundWorkTargetSchema, result: z.object({ stopped: z.boolean() }).strict() },
+  },
   /**
    * 停止子代理（ZCode `stopSubagent`）：`executionId` 必填——
    * 它是防"迟到停止停掉恢复后新执行"的唯一凭据，缺失即无法安全执行。
@@ -144,7 +167,8 @@ export const schemas = {
     .strict(),
 
   gitStatus: z.object({ rootPath: id }).strict(),
-  gitDiff: z.object({ rootPath: id, path: z.string().optional() }).strict(),
+  gitChanges: { params: gitChangesQuerySchema, result: gitChangesResultSchema },
+  gitDiff: gitDiffQuerySchema,
 
   terminalCreate: z
     .object({
@@ -179,4 +203,23 @@ export const schemas = {
 
   // 插件市场总览：workspacePath 必填（与 skills/subagents 同纪律）。
   pluginsOverview: z.object({ workspacePath: id }).strict(),
+  // 插件市场管理/安装：参数形状直接复用 shared 的协议 schema（与 sessionList 同纪律，
+  // 不在 Host 再写一份，漏字段会表现为 UI 调用被 Unknown key 拒绝）。
+  pluginsAddMarketplace: z.object({ workspacePath: id, source: z.string().min(1) }).strict(),
+  pluginsRemoveMarketplace: z.object({ workspacePath: id, marketplace: id }).strict(),
+  pluginsUpdateMarketplace: z.object({ workspacePath: id, marketplace: id.optional() }).strict(),
+  pluginsMutation: z.object({
+    workspacePath: id,
+    pluginName: id,
+    marketplace: id,
+    scope: z.enum(["workspace", "user"]).optional(),
+  }).strict(),
+  pluginsSetEnabled: z.object({
+    workspacePath: id,
+    pluginName: id,
+    marketplace: id,
+    scope: z.enum(["workspace", "user"]).optional(),
+    nativeScope: z.enum(["user", "project", "local"]).optional(),
+    enabled: z.boolean(),
+  }).strict(),
 } as const;

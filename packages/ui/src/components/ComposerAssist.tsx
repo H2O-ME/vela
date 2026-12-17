@@ -1,10 +1,11 @@
 import {
+  useCallback,
   useEffect,
   useMemo,
   useRef,
   useState,
-  type KeyboardEvent,
   type ReactNode,
+  type RefObject,
 } from "react";
 import { Info } from "lucide-react";
 import { useVelaServices } from "../store/StoreProvider.js";
@@ -24,13 +25,14 @@ import {
   getBestPromptInputSuggestionIndex,
   type PromptInputSuggestionItem,
 } from "../lib/promptInputTriggers.js";
-import { applyInsert, cutSlashToken } from "./composerInsert.js";
+import type { MentionEditorHandle } from "./LexicalChatInput.js";
 import { buildPanelOptions } from "./composerPanelOptions.js";
 import { useWorkspaceFileSearch } from "../lib/useWorkspaceFileSearch.js";
 import {
   useSkillsMentionProvider,
   type SkillMentionItem,
 } from "../lib/skillsMentionProvider.js";
+import { usePluginsMentionProvider } from "../lib/pluginsMentionProvider.js";
 import {
   buildFileMentionMarkdown,
   buildSkillMentionMarkdown,
@@ -60,17 +62,34 @@ import {
  * 根本不在候选里。
  */
 
+function resolvePanelSelection(options: PanelOption[], query: string, selectedId: string | null): number {
+  const activeIndex = options.findIndex((item) => item.id === selectedId && !item.plugin?.disabled);
+  if (activeIndex >= 0) return activeIndex;
+  const selectable = options.filter((item) => !item.plugin?.disabled);
+  if (!selectable.length) return -1;
+  const best = getBestPromptInputSuggestionIndex(selectable.map((item) => item.suggestion ?? {
+    id: item.id,
+    trigger: "@" as const,
+    value: item.label,
+    label: item.plugin?.displayLabel ?? item.label,
+    description: item.description,
+  }), query);
+  return options.indexOf(selectable[best]!);
+}
+
 export interface ComposerAssist {
   panel: ReactNode;
   openActionMenu(): void;
   close(): void;
   handleTextChange(value: string, cursor: number | null): void;
-  handleKeyDown(event: KeyboardEvent<HTMLTextAreaElement>): boolean;
+  onPanelArrow(delta: 1 | -1): boolean;
+  onPanelConfirm(): boolean;
+  onPanelEscape(): boolean;
 }
 
 export function useComposerAssist({
   setText,
-  textareaRef,
+  editorRef,
   rootPath,
   projectId,
   slashCommands,
@@ -78,7 +97,7 @@ export function useComposerAssist({
   disabled,
 }: {
   setText(value: string): void;
-  textareaRef: React.RefObject<HTMLTextAreaElement | null>;
+  editorRef: RefObject<MentionEditorHandle | null>;
   rootPath: string | null;
   /** 当前项目 id（命令目录按 project 拉 presentation）；草稿无项目时为 null。 */
   projectId: string | null;
@@ -87,20 +106,30 @@ export function useComposerAssist({
   attachmentAction?: { label: string; onSelect(): void };
   disabled: boolean;
 }): ComposerAssist {
-  const { skillsService, subagentsService, projectService } = useVelaServices();
+  const { skillsService, subagentsService, projectService, pluginsService } =
+    useVelaServices();
   const [mode, setMode] = useState<ComposerAssistMode | null>(null);
   const [query, setQuery] = useState("");
-  const [selectedIndex, setSelectedIndex] = useState(0);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
 
   // 只有面板开着时才搜索（ZCode provider 的 `enabled` 同语义）。
   const active = mode !== null && !disabled;
-  const fileSearch = useWorkspaceFileSearch(rootPath, query, active);
+  const fileSearch = useWorkspaceFileSearch(rootPath, query, active && mode !== "slash");
   // 技能 provider（ZCode `useSkillsMentionProvider`）：@ 与 / 面板打开时拉取。
   const skillSearch = useSkillsMentionProvider({
     workspacePath: rootPath,
     query,
     enabled: active && (mode === "mention" || mode === "slash"),
     skillsService,
+  });
+  // 插件 provider（ZCode `usePluginsMentionProvider`）：只在 @ 面板打开时拉
+  // Host 引用目录（已启用插件的只读投影），面板关闭不发请求。
+  const pluginSearch = usePluginsMentionProvider({
+    workspacePath: rootPath,
+    query,
+    enabled: active && mode === "mention",
+    conflictReason: t("chat.mention.plugins.conflict"),
+    pluginsService,
   });
   // 命令目录（Host workspace presentation）：只在 / 面板打开时拉。
   const catalog = useWorkspaceSlashCatalog({
@@ -190,18 +219,10 @@ export function useComposerAssist({
       keywords: [item.name, item.description, "subagent", "agent"],
     }));
   }, [mode, subagentItems]);
-  const filteredSlashSuggestions = useMemo(
-    () => [
-      ...visibleSuggestions,
-      ...filterPromptInputSuggestions(filteredSkillSuggestions, query),
-      ...filterPromptInputSuggestions(filteredSubagentSuggestions, query),
-    ],
-    [filteredSkillSuggestions, filteredSubagentSuggestions, query, visibleSuggestions],
-  );
 
   // 面板里的可选行：`+` 菜单最前面是「附件」动作（ZCode `ChatPromptActionMenu`
   // 的 attachmentAction 位置），其余是文件/命令候选。键盘选中序号按这个顺序算。
-  const panelOptions = useMemo<PanelOption[]>(() => buildPanelOptions({
+  const panelOptions = useMemo<PanelOption[]>(() => mode === null ? [] : buildPanelOptions({
     mode,
     attachmentAction,
     visibleSuggestions,
@@ -209,45 +230,36 @@ export function useComposerAssist({
     filteredSubagentSuggestions,
     query,
     skillItems: skillSearch.items,
+    pluginItems: pluginSearch.items,
+  }).filter((option) => {
+    // 加载期间显示骨架，不能把隐藏的旧候选保留在键盘序号池里。
+    if (option.plugin) return !pluginSearch.loading && !pluginSearch.error;
+    if (option.skill || option.group === "skills") return !skillSearch.loading && !skillSearch.error;
+    return option.suggestion?.trigger !== "@" || (!fileSearch.loading && !fileSearch.error);
   }), [
+    fileSearch.loading,
+    fileSearch.error,
+    pluginSearch.loading,
+    pluginSearch.error,
+    skillSearch.loading,
+    skillSearch.error,
     attachmentAction,
     filteredSkillSuggestions,
     filteredSubagentSuggestions,
     mode,
+    pluginSearch.items,
     query,
     skillSearch.items,
     visibleSuggestions,
   ]);
 
-  // 查询/来源变化时把选中项定到全局最佳匹配（ZCode
-  // `getBestPromptInputSuggestionIndex(filteredSuggestions)` 同款）：
-  // 分组顺序不变，但键盘默认选中不固定落在第一个分组——例如子代理名
-  // 是最佳匹配时，默认选中应落在子代理组而不是命令组的弱匹配上。
-  useEffect(() => {
-    if (mode === null) return;
-    const pool =
-      mode === "slash"
-        ? filteredSlashSuggestions
-        : mode === "mention"
-          ? [
-              ...visibleSuggestions,
-              ...skillSearch.items.map((skill) => ({
-                id: skill.id,
-                trigger: "/" as const,
-                value: skill.name,
-                label: skill.name,
-                description: skill.description,
-              })),
-            ]
-          : visibleSuggestions;
-    setSelectedIndex(getBestPromptInputSuggestionIndex(pool, query));
-    // 只跟随 query 与 mode 重置，避免数据源加载后抢走选中。
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mode, query]);
+  // 用户移动过后按 id 保留选中项。异步来源插入、禁用项占位都不能改变确认目标。
+  const selectedIndex = resolvePanelSelection(panelOptions, query, selectedId);
 
   function close(): void {
     setMode(null);
     setQuery("");
+    setSelectedId(null);
   }
 
   // 点击 composer 之外关闭面板（ZCode Popover 的 outside click 行为）。
@@ -269,69 +281,79 @@ export function useComposerAssist({
     if (disabled) return;
     setMode("action");
     setQuery("");
-    setSelectedIndex(0);
+    setSelectedId(null);
   }
 
-  function restoreCursor(cursor: number): void {
-    requestAnimationFrame(() => {
-      const element = textareaRef.current;
-      if (!element) return;
-      element.focus();
-      element.setSelectionRange(cursor, cursor);
-    });
-  }
+  // Lexical 插入必须走编辑器命令面：删除活动 token 后插入节点 + 空格，
+  // 并用 editor.focus() 恢复面板鼠标点击后的选区（ZCode MentionPlugin 同序）。
+  const focusEditor = useCallback((): void => {
+    requestAnimationFrame(() => editorRef.current?.focusAtEnd());
+  }, [editorRef]);
 
   function insertFileMention(relativePath: string): void {
-    const element = textareaRef.current;
-    if (!element) return;
-    const fileLabel = relativePath.slice(relativePath.lastIndexOf("/") + 1);
-    const markdown = buildFileMentionMarkdown(relativePath, fileLabel);
-    const next = applyInsert({
-      ctx: { value: element.value, selectionStart: element.selectionStart, selectionEnd: element.selectionEnd },
-      trigger: "@",
-      value: markdown,
-    });
-    setText(next.text);
-    restoreCursor(next.cursorOffset);
+    const editor = editorRef.current;
+    if (!editor) return;
+    const isDirectory = relativePath.endsWith("/");
+    const fileLabel = relativePath.slice(relativePath.lastIndexOf("/") + 1).replace(/\/$/, "") || relativePath;
+    const markdown = buildFileMentionMarkdown(relativePath, fileLabel, isDirectory ? "directory" : "file");
+    editor.insertMention(
+      isDirectory
+        ? { type: "directory", label: fileLabel }
+        : { type: "file", label: fileLabel, href: relativePath },
+      markdown,
+      [fileLabel, relativePath],
+    );
+    focusEditor();
   }
 
   function insertSkillMention(skill: SkillMentionItem): void {
-    const element = textareaRef.current;
-    if (!element) return;
-    const markdown = buildSkillMentionMarkdown(skill.name, skill.path);
-    const next = applyInsert({
-      ctx: { value: element.value, selectionStart: element.selectionStart, selectionEnd: element.selectionEnd },
-      trigger: "@",
-      value: markdown,
-    });
-    setText(next.text);
-    restoreCursor(next.cursorOffset);
+    const editor = editorRef.current;
+    if (!editor) return;
+    editor.insertMention(
+      { type: "skill", label: skill.name },
+      buildSkillMentionMarkdown(skill.name, skill.path),
+      [skill.name, `$${skill.name}`],
+    );
+    focusEditor();
   }
 
   function runSlashCommand(command: AppSlashCommand): void {
-    const element = textareaRef.current;
+    const editor = editorRef.current;
     let args = "";
-    if (element) {
-      const cut = cutSlashToken({
-        ctx: { value: element.value, selectionStart: element.selectionStart, selectionEnd: element.selectionEnd },
-      });
+    const cut = editor?.cutSlashToken();
+    if (cut) {
       setText(cut.remaining);
-      restoreCursor(cut.tokenStart);
       args = cut.args;
+      requestAnimationFrame(() => {
+        editorRef.current?.setCursor(cut.startDisplay);
+        editorRef.current?.focusAtEnd();
+      });
     }
     void command.run(args);
   }
 
-  function insertSlashToken(trigger: "/" | "@" | "$", value: string): void {
-    const element = textareaRef.current;
-    if (!element) return;
-    const next = applyInsert({
-      ctx: { value: element.value, selectionStart: element.selectionStart, selectionEnd: element.selectionEnd },
-      trigger: trigger === "$" ? "/" : trigger,
-      value: trigger === "$" ? `$${value}` : value,
-    });
-    setText(next.text);
-    restoreCursor(next.cursorOffset);
+  /**
+   * 插入插件引用 token（`@name` mention 节点）。
+   * ZCode canonical 是 `[@name](plugin://id)` 且运行时解析 plugin://；
+   * Vela 运行时未接 plugin:// 解析，因此仍用内联 `@name` 形态，
+   * 但必须走节点层，否则发送后气泡无法显示图标。
+   */
+  function insertMentionToken(name: string): void {
+    const editor = editorRef.current;
+    if (!editor) return;
+    editor.insertMention({ type: "mention", label: name }, `@${name}`, [name]);
+    focusEditor();
+  }
+
+  function insertSlashToken(prefix: "/" | "@", value: string): void {
+    const editor = editorRef.current;
+    if (!editor) return;
+    if (prefix === "/") {
+      editor.insertMention({ type: "command", label: value }, `/${value}`, [value]);
+    } else {
+      editor.insertMention({ type: "mention", label: value }, `@${value}`, [value]);
+    }
+    focusEditor();
   }
 
   function selectOption(index: number): void {
@@ -350,7 +372,14 @@ export function useComposerAssist({
     }
     if (option.subagentName) {
       close();
-      insertSlashToken("/", option.subagentName);
+      insertSlashToken("@", option.subagentName);
+      return;
+    }
+    if (option.plugin) {
+      // 冲突插件 fail closed（面板层 disabled 已挡点击；键盘路径同样挡住）。
+      if (option.plugin.disabled) return;
+      close();
+      insertMentionToken(option.plugin.name);
       return;
     }
     if (!suggestion) return;
@@ -384,6 +413,16 @@ export function useComposerAssist({
     if (disabled) return;
     const position = cursor ?? value.length;
     const trigger = extractActivePromptInputTrigger(value.slice(0, position));
+    if (!trigger && mode === null) {
+      dismissedSignatureRef.current = null;
+      return;
+    }
+    if (trigger?.query !== query || trigger?.trigger !== (mode === "mention" ? "@" : "/")) {
+      setSelectedId(null);
+    }
+    if (trigger?.trigger !== "/" || dismissedSignatureRef.current !== `/${trigger.query}`) {
+      dismissedSignatureRef.current = null;
+    }
     if (trigger?.trigger === "@") {
       setMode("mention");
       setQuery(trigger.query);
@@ -392,73 +431,57 @@ export function useComposerAssist({
     if (trigger?.trigger === "/") {
       const signature = `/${trigger.query}`;
       if (dismissedSignatureRef.current === signature) return;
-      if (
-        commandSuggestions.length > 0 ||
-        filteredSkillSuggestions.length > 0 ||
-        filteredSubagentSuggestions.length > 0 ||
-        catalog.loading
-      ) {
-        setMode("slash");
-        setQuery(trigger.query);
-      }
+      // 目录和子代理依赖 slash 模式才能加载，首次触发不能等待它们已有结果。
+      setMode("slash");
+      setQuery(trigger.query);
       return;
     }
     // 普通输入（或离开触发 token）关闭面板。
     if (mode !== null) close();
   }
 
-  function handleKeyDown(event: KeyboardEvent<HTMLTextAreaElement>): boolean {
-    if (mode === null || event.nativeEvent.isComposing) return false;
-
-    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-      if (panelOptions.length === 0) return false;
-      event.preventDefault();
-      const delta = event.key === "ArrowDown" ? 1 : -1;
-      setSelectedIndex((current) => {
-        for (let step = 1; step <= panelOptions.length; step += 1) {
-          const next =
-            (current + delta * step + panelOptions.length) %
-            panelOptions.length;
-          if (!panelOptions[next]) continue;
-          return next;
-        }
-        return current;
-      });
-      return true;
-    }
-
-    if (event.key === "Enter" || event.key === "Tab") {
-      if (event.key === "Enter" && event.shiftKey) return false;
-      if (panelOptions.length === 0) {
-        // 面板开着且没有候选：Enter 不应把半截 token 发出去。
-        event.preventDefault();
-        close();
-        return true;
+  // Lexical 命令层回调（EditorBridge 以 CRITICAL 优先级拦截 Arrow/Enter/Tab/Esc）：
+  // 返回 true 表示已消费，不得再落到光标移动、历史回溯或 Enter 发送。
+  const onPanelArrow = useCallback((delta: 1 | -1): boolean => {
+    if (mode === null || panelOptions.length === 0) return false;
+    for (let step = 1; step <= panelOptions.length; step += 1) {
+      const next = panelOptions[(selectedIndex + delta * step + panelOptions.length) % panelOptions.length];
+      if (next && !next.plugin?.disabled) {
+        setSelectedId(next.id);
+        break;
       }
-      event.preventDefault();
-      selectOption(selectedIndex);
-      return true;
     }
+    return true;
+  }, [mode, panelOptions, selectedIndex]);
 
-    if (event.key === "Escape") {
-      // 消费事件：window 级"Esc 停止生成"会检查 defaultPrevented，不能误停会话。
-      // 写 dismissed 签名：同签名输入不再立刻重弹（ZCode dismissedSignatureRef）。
-      event.preventDefault();
-      dismissedSignatureRef.current = mode === "slash" ? `/${query}` : null;
+  const onPanelConfirm = useCallback((): boolean => {
+    if (mode === null) return false;
+    if (selectedIndex < 0) {
+      // 无结果或所有候选均禁用，不能把半截 token 发出去。
       close();
       return true;
     }
+    selectOption(selectedIndex);
+    return true;
+  }, [mode, selectedIndex, panelOptions, slashCommands, attachmentAction]);
 
-    return false;
-  }
+  const onPanelEscape = useCallback((): boolean => {
+    if (mode === null) return false;
+    // 写 dismissed 签名：同签名输入不再立刻重弹（ZCode dismissedSignatureRef）。
+    // Lexical 层已 preventDefault，窗口级 Esc 停止生成不会误触发。
+    dismissedSignatureRef.current = mode === "slash" ? `/${query}` : mode === "mention" ? `@${query}` : null;
+    close();
+    return true;
+  }, [mode, query]);
 
-  const sections: ComposerSuggestionSection[] = buildAssistSections({
+  const sections: ComposerSuggestionSection[] = mode === null ? [] : buildAssistSections({
     mode: mode ?? "mention",
     panelOptions,
     hasAttachmentAction: Boolean(attachmentAction),
     catalogEmpty: catalog.commands.length === 0,
     fileSearch: { loading: fileSearch.loading, error: fileSearch.error },
     skillSearch: { loading: skillSearch.loading, error: skillSearch.error },
+    pluginSearch: { loading: pluginSearch.loading, error: pluginSearch.error },
   });
 
   const panel =
@@ -467,32 +490,19 @@ export function useComposerAssist({
         title={
           mode === "slash" ? t("chat.slash.title") : t("chat.mention.title")
         }
-        // ZCode `MentionPlugin` 的 panelDescription：空 query 时提示可搜索，
-        // 有 query 时不显示（footer 已经收起）。
-        description={
-          mode === "mention" && query.trim().length === 0
-            ? t("chat.mention.searchHint")
-            : undefined
-        }
         trigger={mode === "action" ? "+" : mode === "mention" ? "@" : "/"}
         sections={sections}
         selectedIndex={selectedIndex}
+        selectionScope={`${mode}:${query}`}
         hasActiveQuery={mode !== "action" && query.trim().length > 0}
-        // `+` 菜单挂在 composer 上沿，高度受可用视口限制（ZCode 用
-        // `--radix-popover-content-available-height` 算，Vela 无 Radix，
-        // 用视口高度减去 dock 占位近似同一条曲线）。
-        listMaxHeight={
-          mode === "action"
-            ? "min(24rem, max(8rem, calc(100vh - 20rem)))"
-            : undefined
-        }
+        listMaxHeight={mode === "action" ? "min(24rem, max(8rem, calc(100dvh - 20rem)))" : "min(14rem, 36dvh)"}
         emptyText={
           mode === "slash"
             ? t("chat.slash.emptyResults")
             : t("chat.mention.emptyResults")
         }
         onSelect={selectOption}
-        footer={
+        footer={mode === "action" && (
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 text-ui-sm text-[var(--color-foreground-subtle)]">
             <div className="flex shrink-0 items-center gap-1.5">
               <code className="flex size-5 shrink-0 items-center justify-center rounded bg-[var(--color-surface-hover)] font-mono text-[var(--color-foreground)]">
@@ -511,7 +521,7 @@ export function useComposerAssist({
               <span>{t("chat.composer.contextSearchHint")}</span>
             </div>
           </div>
-        }
+        )}
       />
     );
 
@@ -520,6 +530,8 @@ export function useComposerAssist({
     openActionMenu,
     close,
     handleTextChange,
-    handleKeyDown,
+    onPanelArrow,
+    onPanelConfirm,
+    onPanelEscape,
   };
 }

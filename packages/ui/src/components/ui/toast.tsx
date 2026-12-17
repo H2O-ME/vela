@@ -220,7 +220,7 @@ function ToastMessageView({
     <div
       role="status"
       className={cn(
-        "w-[min(536px,calc(100vw-2rem))] rounded-2xl border border-border bg-popover text-ui-base text-foreground shadow-[var(--shadow-composer-soft)] transition-[transform,opacity] duration-200 ease-out motion-reduce:transform-none motion-reduce:transition-opacity",
+        "w-fit max-w-[min(26rem,calc(100vw-2rem))] rounded-xl border border-border bg-popover text-ui-base text-foreground shadow-[var(--shadow-menu)] transition-[translate,scale,opacity] duration-200 ease-out motion-reduce:translate-none motion-reduce:scale-none motion-reduce:transition-opacity",
         // 右上角从右侧进入（ZCode 同语义：顶部居中的纵向缩放无法表达右滑）。
         isTopRight
           ? visible
@@ -243,7 +243,7 @@ function ToastMessageView({
           />
         ) : item.variant === "success" ? (
           <CircleCheck
-            className="size-4 shrink-0 text-foreground-subtle"
+            className="size-4 shrink-0 text-[var(--color-success)]"
             aria-hidden="true"
           />
         ) : (
@@ -252,10 +252,10 @@ function ToastMessageView({
             aria-hidden="true"
           />
         )}
-        <div className="flex min-w-0 flex-[1_0_0] flex-col gap-0.5 py-3 text-sm">
-          <div className="leading-5">{title}</div>
+        <div className="flex min-w-0 flex-1 flex-col gap-1 py-3 text-ui-base [overflow-wrap:anywhere]">
+          <div className="font-medium leading-snug">{title}</div>
           {body ? (
-            <div className="whitespace-pre-line leading-5 text-foreground-subtle">
+            <div className="whitespace-pre-line text-ui-caption leading-relaxed text-foreground-subtle">
               {body}
             </div>
           ) : null}

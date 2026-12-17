@@ -1,10 +1,6 @@
-import {
-  memo,
-  useEffect,
-  useState,
-  type Dispatch,
-  type SetStateAction,
-} from "react";
+import { memo } from "react";
+import { usePersistedToolOpen } from "../lib/usePersistedToolOpen.js";
+export { usePersistedToolOpen } from "../lib/usePersistedToolOpen.js";
 import {
   ChevronRight,
   FileText,
@@ -23,6 +19,7 @@ import { cn } from "../lib/cn.js";
 import type { OpenSubagentSideTabRequest } from "../lib/sidePaneTabs.js";
 import { t } from "../i18n/messages.js";
 import { CollapsiblePanel } from "./ui/collapsible.js";
+import { SkillToolDetails } from "./SkillToolDetails.js";
 import {
   SubagentRowStandalone,
   SubagentToolCallRow,
@@ -35,7 +32,6 @@ import {
 } from "./toolRowShared.js";
 import {
   AssistantMessage,
-  ReasoningBlock,
   ReasoningRowView,
   TimelineMarker,
   UserMessage,
@@ -78,13 +74,7 @@ export const ConversationRowView = memo(function ConversationRowView({
     case "assistantText":
       return <AssistantMessage text={row.text} state={row.state} />;
     case "reasoning":
-      return (
-        <ReasoningBlock
-          text={row.text}
-          state={row.state}
-          durationMs={row.durationMs}
-        />
-      );
+      return <ReasoningRowView row={row} />;
     case "toolCall":
       return (
         <ToolCallRow
@@ -217,29 +207,6 @@ export function summarizeToolInput(row: ToolRow): string {
   return "";
 }
 
-/**
- * 工具/工具组的展开状态，按 toolCallId 跨挂载记忆。
- *
- * ZCode `ToolLayout` 的 `toolLayoutOpenState` 是模块级 Map：收起历史区、
- * 折叠工具组或切回会话时子项会被卸载，若只用组件内 state，用户展开过的
- * 工具会全部自动收起。这里照同一做法；key 用协议稳定的 toolCallId。
- */
-const toolOpenState = new Map<string, boolean>();
-
-export function usePersistedToolOpen(
-  key: string,
-): [boolean, Dispatch<SetStateAction<boolean>>] {
-  const [open, setOpen] = useState(() => toolOpenState.get(key) ?? false);
-  useEffect(() => {
-    setOpen(toolOpenState.get(key) ?? false);
-  }, [key]);
-  useEffect(() => {
-    if (open) toolOpenState.set(key, true);
-    else toolOpenState.delete(key);
-  }, [key, open]);
-  return [open, setOpen];
-}
-
 export function ToolCallRow({
   row,
   onOpenChildSession,
@@ -263,8 +230,13 @@ export function ToolCallRow({
   return <ExpandableToolCallRow row={row} />;
 }
 
+const detailRenderers = new Map<string, React.ComponentType<{ row: ToolRow }>>([
+  ["Skill", SkillToolDetails],
+]);
+
 function ExpandableToolCallRow({ row }: { row: ToolRow }) {
-  const [expanded, setExpanded] = usePersistedToolOpen(row.toolCallId);
+  const Details = detailRenderers.get(row.toolName) ?? ToolDetails;
+  const [expanded, setExpanded] = usePersistedToolOpen(`tool:${row.turnId}:${row.toolCallId}`);
   const Icon = toolIcon(row.toolName);
   const running = isRunningStatus(row.status);
   const failed = row.status === "error";
@@ -276,7 +248,7 @@ function ExpandableToolCallRow({ row }: { row: ToolRow }) {
         type="button"
         aria-expanded={expanded}
         onClick={() => setExpanded((value) => !value)}
-        className="group/tool-summary flex min-w-0 max-w-full items-center gap-2 self-start text-left text-ui-base transition-colors"
+        className="summary-hover-text group/tool-summary flex min-w-0 max-w-full cursor-pointer items-center gap-2 self-start text-left text-ui-base"
       >
         <Icon
           data-tool-icon="true"
@@ -297,7 +269,7 @@ function ExpandableToolCallRow({ row }: { row: ToolRow }) {
           {toolKindLabel(row)}
         </span>
         {summary.length > 0 ? (
-          <code className="min-w-0 max-w-full truncate font-sans text-[var(--color-foreground-subtlest)]">
+          <code title={summary} className="min-w-0 max-w-full truncate font-mono text-ui-caption text-foreground-subtle">
             {summary}
           </code>
         ) : null}
@@ -324,8 +296,8 @@ function ExpandableToolCallRow({ row }: { row: ToolRow }) {
         />
       </button>
 
-      <CollapsiblePanel open={expanded}>
-        <ToolDetails row={row} />
+      <CollapsiblePanel open={expanded} stableLayout>
+        <Details row={row} />
       </CollapsiblePanel>
     </div>
   );
@@ -334,13 +306,13 @@ function ExpandableToolCallRow({ row }: { row: ToolRow }) {
 function ToolDetails({ row }: { row: ToolRow }) {
   const command = readCommand(row);
   return (
-    <div className="mt-2 mb-2 space-y-3 rounded-xl border border-[var(--color-border)] bg-[var(--color-panel)] px-4 py-3">
+    <div className="mt-2 mb-2 space-y-3 rounded-xl border border-border bg-card px-4 py-3">
       {command.length > 0 ? (
         <pre className="overflow-x-auto whitespace-pre-wrap break-words font-mono text-ui-base leading-relaxed text-[var(--color-foreground)]">
           {command}
         </pre>
       ) : row.input !== undefined ? (
-        <pre className="overflow-x-auto whitespace-pre-wrap break-all font-mono text-ui-xs leading-relaxed text-[var(--color-foreground-subtle)]">
+        <pre className="overflow-x-auto whitespace-pre-wrap break-all font-mono text-ui-caption leading-relaxed text-[var(--color-foreground-subtle)]">
           {JSON.stringify(row.input, null, 2)}
         </pre>
       ) : null}
@@ -354,11 +326,11 @@ function ToolDetails({ row }: { row: ToolRow }) {
       {row.error !== undefined ? (
         <div className="flex flex-col gap-1">
           {/* code 与 message 分开：code 可复制可检索，message 只给人读。 */}
-          <code className="font-mono text-ui-xs text-[var(--color-danger)]">
+          <code className="font-mono text-ui-caption text-[var(--color-danger)]">
             {row.error.code}
           </code>
           {row.error.message ? (
-            <pre className="whitespace-pre-wrap break-words font-mono text-ui-xs leading-relaxed text-[var(--color-foreground-subtle)]">
+            <pre className="whitespace-pre-wrap break-words font-mono text-ui-caption leading-relaxed text-[var(--color-foreground-subtle)]">
               {row.error.message}
             </pre>
           ) : null}

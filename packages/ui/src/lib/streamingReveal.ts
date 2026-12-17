@@ -26,7 +26,7 @@ const REVEAL_SKIP_TAGS = new Set(["pre", "svg", "math"]);
 /** 相邻单元开始淡入的最大间隔（吐得慢时逐字可辨）。 */
 const REVEAL_MAX_INTERVAL_MS = 40;
 /** 最大滞后：封住单帧大批量累计延迟（streamdown 内置动画无封顶，1000 词要 40 秒）。 */
-const REVEAL_MAX_LAG_MS = 250;
+const REVEAL_MAX_LAG_MS = 180;
 /** 快模型目标滞后下限：再小就没有缓冲，突发挤成一块。 */
 const REVEAL_MIN_LAG_MS = 80;
 /** 目标滞后 ≈ 这么多个单元的到达时间；同时盖住批间空档。 */

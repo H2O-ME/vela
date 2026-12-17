@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { cn } from "../../lib/cn.js";
 import { usePresence } from "../../lib/usePresence.js";
+import { useOverlayFocus } from "../../lib/useOverlayFocus.js";
 import { t } from "../../i18n/messages.js";
 import { Button } from "./button.js";
 import { useDismissOnApprovalNavigation } from "../../store/StoreProvider.js";
@@ -37,16 +38,8 @@ export function DialogShell({
   const { mounted, exiting } = usePresence(open, 100);
   useDismissOnApprovalNavigation(open, onCancel);
 
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      event.preventDefault();
-      onCancel();
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [onCancel, open]);
+  const panelRef = useRef<HTMLDivElement>(null);
+  useOverlayFocus(panelRef, open);
 
   if (!mounted) return null;
 
@@ -63,11 +56,20 @@ export function DialogShell({
       }}
     >
       <div
+        ref={panelRef}
         role="dialog"
+        tabIndex={-1}
+        inert={exiting}
         aria-modal="true"
         aria-labelledby={labelledBy}
+        onKeyDown={(event) => {
+          if (event.key !== "Escape" || event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229) return;
+          event.preventDefault();
+          event.stopPropagation();
+          if (!event.repeat) onCancel();
+        }}
         className={cn(
-          "w-full max-w-sm rounded-xl border border-[var(--color-border)] bg-[var(--color-panel)] p-4 shadow-[var(--shadow-menu)] duration-100",
+          "max-h-[calc(100dvh-2rem)] w-full max-w-sm overflow-y-auto overscroll-contain rounded-2xl border border-border bg-popover p-5 shadow-[var(--shadow-menu)] outline-none duration-100",
           exiting && "pointer-events-none",
           exiting
             ? "animate-out fade-out-0 zoom-out-95 fill-mode-forwards"
@@ -107,7 +109,7 @@ export function ConfirmDialog({
   onCancel(): void;
 }) {
   return (
-    <DialogShell open={open} onCancel={onCancel} labelledBy={titleId}>
+    <DialogShell open={open} onCancel={() => { if (!busy) onCancel(); }} labelledBy={titleId}>
       <h2
         id={titleId}
         className="text-ui-base font-semibold text-[var(--color-foreground)]"
@@ -115,7 +117,7 @@ export function ConfirmDialog({
         {title}
       </h2>
       {description ? (
-        <p className="mt-2 text-ui-sm leading-relaxed whitespace-pre-line text-[var(--color-foreground-subtle)]">
+        <p className="mt-2 text-ui-base leading-relaxed whitespace-pre-line [overflow-wrap:anywhere] text-foreground-subtle">
           {description}
         </p>
       ) : null}
@@ -186,7 +188,7 @@ export function PromptDialog({
   };
 
   return (
-    <DialogShell open={open} onCancel={onCancel} labelledBy={titleId}>
+    <DialogShell open={open} onCancel={() => { if (!busy) onCancel(); }} labelledBy={titleId}>
       <form
         onSubmit={(event) => {
           event.preventDefault();
@@ -210,7 +212,7 @@ export function PromptDialog({
           aria-label={label}
           placeholder={placeholder}
           onChange={(event) => setValue(event.target.value)}
-          className="mt-3 h-8 w-full rounded-md border border-[var(--color-input-border)] bg-[var(--color-input)] px-2.5 text-ui-base text-[var(--color-foreground)] outline-none placeholder:text-[var(--color-foreground-subtlest)] focus:border-[var(--color-input-border-focused)]"
+          className="mt-4 h-9 w-full rounded-lg border border-input-border bg-input px-3 text-ui-base text-foreground outline-none placeholder:text-foreground-subtlest focus:border-input-border-focused focus:ring-2 focus:ring-ring/15"
         />
         <div className="mt-4 flex justify-end gap-2">
           <Button

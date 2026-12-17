@@ -114,7 +114,12 @@ export function PermissionBar() {
   // 键盘模型照 ZCode handleOptionKeyDown：数字键直接提交、方向键循环、Enter 确认。
   // 事件挂在整个卡片上（审批卡没有焦点陷阱）；输入类控件与菜单内不接管。
   function handleKeyDown(event: React.KeyboardEvent): void {
-    if (submitting || event.nativeEvent.isComposing) return;
+    if (submitting || event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229) return;
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    if (event.repeat && (event.key === "Enter" || /^[1-9]$/.test(event.key))) {
+      event.preventDefault();
+      return;
+    }
     const target = event.target as HTMLElement | null;
     if (target?.closest('input, textarea, [role="menu"], [role="menuitem"]'))
       return;
@@ -158,10 +163,10 @@ export function PermissionBar() {
           tabIndex={-1}
           onKeyDown={handleKeyDown}
           aria-busy={submitting || undefined}
-          className="w-full overflow-hidden rounded-2xl border-[0.5px] border-[var(--color-border)] bg-[var(--color-panel)] shadow-xs animate-in fade-in-0 slide-in-from-bottom-2 duration-200 motion-reduce:animate-none"
+          className="w-full max-h-[min(70dvh,36rem)] overflow-y-auto overscroll-contain rounded-2xl border border-input-border bg-popover shadow-[var(--shadow-composer-soft)] animate-in fade-in-0 slide-in-from-bottom-1 duration-150 motion-reduce:animate-none"
         >
-          <div className="flex flex-col gap-3 p-3">
-            <div className="space-y-4">
+          <div className="flex flex-col gap-3 p-3 @md/conversation:p-4">
+            <div className="space-y-3 [overflow-wrap:anywhere]">
               <div className="flex flex-wrap items-center gap-2">
                 <p className="text-ui-base font-medium leading-tight text-[var(--color-foreground-subtle)]">
                   {t("chat.permission.title")}
@@ -205,22 +210,28 @@ export function PermissionBar() {
                       role="option"
                       aria-selected={isSelected}
                       tabIndex={isSelected ? 0 : -1}
-                      onFocus={() => setSelectedIndex(index)}
+                      disabled={submitting}
+                      onMouseDown={(event) => event.preventDefault()}
                       onClick={() => {
                         // ZCode 同语义：未选中先选中，再点（或确认键）才提交。
                         if (isSelected) respondWithOption(option);
                         else setSelectedIndex(index);
                       }}
                       className={cn(
-                        "flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left outline-none transition-colors",
+                        // 选项行顶对齐（ZCode 同为 items-center，但其序号
+                        // self-center 只在单行时居中，长命令回行后序号会按
+                        // 整行高度居中下坠——截图里「2.」掉到说明文字第二行
+                        // 就是这个原因）。顶对齐让序号与标签首行对齐，
+                        // 长命令再长也不下坠；单行时序号与文案同高，无变化。
+                        "flex w-full items-start gap-2 rounded-lg px-3 py-2 text-left transition-colors duration-100 disabled:opacity-60",
                         isSelected
-                          ? "bg-[var(--color-selected)]"
-                          : "hover:bg-[var(--color-surface-hover)]",
+                          ? "bg-selected text-selected-foreground"
+                          : "text-foreground hover:bg-menu-hover",
                       )}
                     >
                       <span
                         className={cn(
-                          "w-5 shrink-0 self-center text-ui-base font-medium",
+                          "w-5 shrink-0 text-ui-base font-medium leading-5",
                           isSelected
                             ? "text-[var(--color-foreground)]"
                             : "text-[var(--color-foreground-subtlest)]",
@@ -261,7 +272,7 @@ export function PermissionBar() {
               </div>
             </div>
 
-            <div className="flex shrink-0 items-center justify-between gap-2 px-1">
+            <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-border px-1 pt-3">
               <p className="flex items-center gap-2 text-ui-base text-[var(--color-foreground-subtle)]">
                 {/* 弹窗内切换权限模式（ZCode modeSwitch 同职责）：模式是会话状态，
                     切换立即经 patch 生效，broker 每次裁决都读库里当前值。 */}
@@ -279,7 +290,7 @@ export function PermissionBar() {
                 size="md"
                 aria-label={t("common.confirm")}
                 disabled={submitting || !selected}
-                className="bg-[var(--color-brand)] text-[var(--color-foreground-inverse)] hover:bg-[var(--color-brand)]/80"
+                variant="primary"
                 onClick={confirmSelection}
               >
                 {t("common.confirm")}

@@ -6,7 +6,7 @@ import { webFetchTool } from "./webfetch.js";
 
 export * from "./path.js";
 export { acquireFileMutation } from "./file-write.js";
-export { bashTool } from "./bash.js";
+export { bashTool, createBashTool, type BackgroundBashPort, type BashExit } from "./bash.js";
 export { listFilesTool, searchFilesTool } from "./search.js";
 export {
   builtinTools,

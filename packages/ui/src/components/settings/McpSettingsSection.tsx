@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
 import {
-  ChevronRight,
   LoaderCircle,
   PauseCircle,
   PlayCircle,
@@ -18,6 +17,11 @@ import { Button } from "../ui/button.js";
 import { ConfirmDialog } from "../ui/prompt-dialog.js";
 import { McpFailurePresentation } from "./McpFailurePresentation.js";
 import { McpServerDialog } from "./McpServerDialog.js";
+import {
+  SettingsResourceGroupHeader,
+  SettingsResourceList,
+} from "./SettingsControls.js";
+import { cn } from "../../lib/cn.js";
 import {
   buildConfig,
   draftFromServer,
@@ -196,48 +200,45 @@ export function McpSettingsSection({
     await persist(servers);
   }
 
+  const serverList = snapshot?.servers ?? [];
   return (
-    <div className="flex min-w-0 flex-col gap-3">
-      <div className="flex min-w-0 items-center justify-between gap-3">
-        <div className="min-w-0">
-          <h2 className="truncate text-ui-lg font-semibold text-[var(--color-foreground)]">
-            {t("settings.mcpTitle")}
-          </h2>
-          <p className="mt-0.5 text-ui-sm text-[var(--color-foreground-subtle)]">
-            {t("mcpSettings.emptyHint")}
-          </p>
-        </div>
-        <div className="flex shrink-0 items-center gap-2">
-          <Button
-            variant="secondary"
-            size="sm"
-            disabled={probing || saving}
-            title={t("mcpSettings.probe")}
-            onClick={() => void probe()}
-          >
-            {probing ? (
-              <LoaderCircle className="size-3.5 animate-spin" strokeWidth={2} />
-            ) : (
-              <RefreshCw className="size-3.5" strokeWidth={2} />
-            )}
-            {t("mcpSettings.probe")}
-          </Button>
-          <Button
-            variant="secondary"
-            size="sm"
-            data-settings-row="mcp-add"
-            className={highlightedSettingId === "mcp-add" ? "task-search-result-highlight" : undefined}
-            disabled={saving || !snapshot || !!snapshot.error}
-            onClick={() => {
-              setFormError(null);
-              setDraft(emptyDraft());
-            }}
-          >
-            <Plus className="size-3.5" strokeWidth={2} />
-            {t("mcpSettings.add")}
-          </Button>
-        </div>
-      </div>
+    <div className="flex min-w-0 flex-col gap-4">
+      <SettingsResourceGroupHeader
+        title="已安装"
+        count={serverList.length}
+        actions={
+          <div className="flex shrink-0 items-center gap-2">
+            <Button
+              variant="outline"
+              size="icon-md"
+              disabled={probing || saving}
+              aria-label={t("mcpSettings.probe")}
+              title={t("mcpSettings.probe")}
+              onClick={() => void probe()}
+            >
+              {probing ? (
+                <LoaderCircle className="size-3.5 animate-spin" strokeWidth={2} />
+              ) : (
+                <RefreshCw className="size-3.5" strokeWidth={2} />
+              )}
+            </Button>
+            <Button
+              variant="primary"
+              size="md"
+              data-settings-row="mcp-add"
+              className={highlightedSettingId === "mcp-add" ? "task-search-result-highlight" : undefined}
+              disabled={saving || !snapshot || !!snapshot.error}
+              onClick={() => {
+                setFormError(null);
+                setDraft(emptyDraft());
+              }}
+            >
+              <Plus className="size-3.5" strokeWidth={2} />
+              {t("mcpSettings.add")}
+            </Button>
+          </div>
+        }
+      />
 
       {snapshot?.error ? (
         <div className="rounded-lg border border-[var(--color-danger)]/30 bg-[var(--color-danger-surface)] px-3 py-2 text-ui-sm text-[var(--color-danger)]">
@@ -251,34 +252,60 @@ export function McpSettingsSection({
       ) : null}
 
       {loading && snapshot === null ? (
-        <div className="px-1 py-6 text-ui-base text-[var(--color-foreground-subtle)]">
+        <div className="px-1 py-6 text-ui-base text-foreground-subtle">
           {t("common.loading")}
         </div>
       ) : snapshot && snapshot.servers.length === 0 ? (
-        <div className="rounded-xl border border-dashed border-[var(--color-border)] px-3 py-8 text-center text-ui-base text-[var(--color-foreground-subtlest)]">
-          {t("mcpSettings.empty")}
+        <div className="overflow-hidden rounded-xl border border-dashed border-border">
+          <div className="flex flex-col items-center justify-center gap-3 px-4 py-10 text-center">
+            <p className="text-ui-base font-medium text-foreground">{t("mcpSettings.empty")}</p>
+            <p className="text-ui-base text-foreground-subtle">{t("mcpSettings.emptyHint")}</p>
+            <Button variant="outline" size="sm" onClick={() => { setFormError(null); setDraft(emptyDraft()); }}>
+              <Plus className="size-4" strokeWidth={2} />
+              {t("mcpSettings.add")}
+            </Button>
+          </div>
         </div>
       ) : (
-        <div className="flex flex-col gap-2">
-          {snapshot?.servers.map((server) => {
+        <SettingsResourceList
+          items={serverList}
+          getKey={(server) => server.name}
+          renderItem={(server) => {
             const status = server.status;
             const disabled = server.config.enabled === false;
+            const statusKind = disabled ? "disabled" : status.kind;
             return (
               <div
-                key={server.name}
-                className="flex min-w-0 items-center gap-3 rounded-xl border border-[var(--color-border)] bg-[var(--color-card)] px-3 py-2.5"
+                onClick={() => {
+                  if (saving) return;
+                  setFormError(null);
+                  setDraft(draftFromServer(server.name, server.config));
+                }}
+                className="grid cursor-default grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 px-4 py-3 transition-colors hover:bg-hover"
               >
-                <Server
-                  className="size-4 shrink-0 text-[var(--color-foreground-subtle)]"
-                  strokeWidth={1.8}
+                <div
+                  className="relative flex size-9 shrink-0 items-center justify-center rounded-xl bg-background text-foreground-subtle"
                   aria-hidden="true"
-                />
-                <div className="min-w-0 flex-1">
-                  <div className="flex min-w-0 items-center gap-2">
-                    <span className="min-w-0 truncate text-ui-base font-medium text-[var(--color-foreground)]">
+                >
+                  <Server className="size-4" strokeWidth={1.8} />
+                  <span className="absolute -bottom-1 -right-1 flex size-4 items-center justify-center rounded-full bg-background">
+                    <span
+                      className={cn(
+                        "size-2.5 rounded-full",
+                        statusKind === "connected" && "bg-success",
+                        statusKind === "connecting" && "bg-warning",
+                        statusKind === "failed" && "bg-danger",
+                        statusKind !== "connected" && statusKind !== "connecting" && statusKind !== "failed" && "bg-foreground-subtlest",
+                      )}
+                    />
+                  </span>
+                </div>
+                <div className="min-w-0">
+                  <div className="flex min-w-0 flex-wrap items-center gap-2">
+                    <span className="min-w-0 truncate text-ui-base font-medium text-foreground">
                       {server.name}
                     </span>
-                    <span className="shrink-0 rounded-sm bg-[var(--color-surface)] px-1.5 py-0.5 text-ui-xs text-[var(--color-foreground-subtle)]">
+                    <span className="inline-flex min-h-5 items-center rounded-md bg-surface px-1.5 py-0.5 text-ui-sm text-foreground-subtle ring-1 ring-border">
                       {server.config.type}
                     </span>
                   </div>
@@ -291,24 +318,21 @@ export function McpSettingsSection({
                         failureKind={status.failureKind}
                       />
                     ) : (
-                      <div className="min-w-0 truncate text-[var(--color-foreground-subtle)]">
-                        {statusLabel(snapshot.servers, server.name)}
+                      <div className="min-w-0 truncate text-foreground-subtle">
+                        {statusLabel(serverList, server.name)}
                       </div>
                     )}
                   </div>
                 </div>
-                <div className="flex shrink-0 items-center gap-0.5">
+                <div className="flex shrink-0 items-center gap-1" onClick={(event) => event.stopPropagation()}>
                   <button
                     type="button"
-                    title={
-                      disabled
-                        ? t("mcpSettings.enabled")
-                        : t("mcpSettings.status.disabled")
-                    }
+                    title={disabled ? t("mcpSettings.enabled") : t("mcpSettings.status.disabled")}
+                    aria-label={disabled ? t("mcpSettings.enabled") : t("mcpSettings.status.disabled")}
                     aria-pressed={!disabled}
                     disabled={saving}
                     onClick={() => void toggleServer(server.name, disabled)}
-                    className="flex size-7 items-center justify-center rounded-md text-[var(--color-foreground-subtle)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-foreground)] disabled:opacity-50"
+                    className="flex size-7 items-center justify-center rounded-md text-foreground-subtle hover:bg-hover hover:text-foreground disabled:opacity-50"
                   >
                     {disabled ? (
                       <PlayCircle className="size-4" strokeWidth={1.8} />
@@ -318,32 +342,19 @@ export function McpSettingsSection({
                   </button>
                   <button
                     type="button"
-                    title={t("mcpSettings.edit")}
-                    aria-label={t("mcpSettings.edit")}
-                    disabled={saving}
-                    onClick={() => {
-                      setFormError(null);
-                      setDraft(draftFromServer(server.name, server.config));
-                    }}
-                    className="flex size-7 items-center justify-center rounded-md text-[var(--color-foreground-subtle)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-foreground)] disabled:opacity-50"
-                  >
-                    <ChevronRight className="size-4" strokeWidth={1.8} />
-                  </button>
-                  <button
-                    type="button"
                     title={t("mcpSettings.delete")}
                     aria-label={t("mcpSettings.delete")}
                     disabled={saving}
                     onClick={() => setDeleteTarget(server.name)}
-                    className="flex size-7 items-center justify-center rounded-md text-[var(--color-foreground-subtle)] hover:bg-[var(--color-danger-surface)] hover:text-[var(--color-danger)] disabled:opacity-50"
+                    className="flex size-7 items-center justify-center rounded-md text-foreground-subtle hover:bg-danger-surface hover:text-danger disabled:opacity-50"
                   >
                     <Trash2 className="size-4" strokeWidth={1.8} />
                   </button>
                 </div>
               </div>
             );
-          })}
-        </div>
+          }}
+        />
       )}
 
       {draft ? (

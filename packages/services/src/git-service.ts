@@ -1,5 +1,7 @@
 import { isAbsolute, normalize, relative, resolve, sep } from "node:path";
 import { stat } from "node:fs/promises";
+import type { GitChangesResult, GitSourceId } from "@vela/shared";
+import { buildGitChanges } from "./git/changes.js";
 import { buildBaseEnv, ProcessSpawnError, runProcess, type RunProcessResult } from "./process.js";
 
 /**
@@ -52,9 +54,24 @@ export class GitService {
     };
   }
 
-  async diff(rootPath: string, path?: string): Promise<{ patch: string }> {
+  async getChanges(rootPath: string): Promise<GitChangesResult> {
+    const { branch, files } = await this.status(rootPath);
+    if (!files.length) return { branch, changes: [] };
+    const stats = async (staged: boolean) => {
+      const result = await this.run(rootPath, [
+        "diff", ...(staged ? ["--cached"] : []), "--numstat", "-z", "--relative", "--find-renames",
+        "--no-ext-diff", "--no-textconv", "--", ".",
+      ]);
+      if (result.exitCode !== 0 || result.outputTruncated) throw gitError(result);
+      return result.stdout;
+    };
+    const [unstaged, staged] = await Promise.all([stats(false), stats(true)]);
+    return { branch, changes: await buildGitChanges(rootPath, files, { unstaged, staged }) };
+  }
+
+  async diff(rootPath: string, path?: string, sourceId?: GitSourceId): Promise<{ patch: string }> {
     const pathspec = path ? relative(rootPath, assertInsideRoot(rootPath, path)).split(sep).join("/") || "." : ".";
-    const args = ["--literal-pathspecs", "diff", "--relative", "--no-color", "--no-ext-diff", "--no-textconv", "--", pathspec];
+    const args = ["--literal-pathspecs", "diff", ...(sourceId === "staged" ? ["--cached"] : []), "--relative", "--no-color", "--no-ext-diff", "--no-textconv", "--", pathspec];
 
     const result = await this.run(rootPath, args);
     if (result.exitCode !== 0 || result.outputTruncated) {
@@ -63,7 +80,7 @@ export class GitService {
 
     // 未跟踪文件不出现在 git diff 里，但用户通常期望看到它们；
     // 因此额外拼接一份 "no index" diff，让 Review 面板不出现"改了却看不到"的困惑。
-    const untracked = await this.untrackedDiff(rootPath, pathspec);
+    const untracked = sourceId === "staged" ? "" : await this.untrackedDiff(rootPath, pathspec);
     return { patch: [result.stdout, untracked].filter(Boolean).join("\n") };
   }
 

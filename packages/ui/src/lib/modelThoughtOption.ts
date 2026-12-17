@@ -1,4 +1,4 @@
-import type { ProviderView } from "@vela/shared";
+import { effectiveModel, type ProviderView } from "@vela/shared";
 
 /**
  * 照 ZCode `packages/ui/src/lib/modelThoughtOption.ts`：从模型能力目录读思考档位。
@@ -47,7 +47,7 @@ export function resolveModelThoughtOption(params: {
   const model = provider?.models.find(
     (candidate) => candidate.id === params.modelId,
   );
-  const values = model?.thoughtLevels;
+  const values = model && effectiveModel(model).thoughtLevels;
   if (!values || values.length === 0) return null;
 
   return {

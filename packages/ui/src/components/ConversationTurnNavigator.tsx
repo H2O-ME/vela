@@ -1,4 +1,5 @@
 import {
+  memo,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -8,7 +9,6 @@ import {
   type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
-import type { ConversationRow } from "@vela/shared";
 import { cn } from "../lib/cn.js";
 import {
   buildTurnNavigatorItems,
@@ -29,9 +29,7 @@ import { t } from "../i18n/messages.js";
  * - hover 120ms 后右侧弹出摘要卡（用户预览 2 行、助手预览 3 行）；
  * - `enabled` 时容器宽度 < 864px 或 query < 2 时不显示。
  *
- * 与 ZCode 的差异：Vela 时间线不做虚拟滚动，目录项直接全部渲染，
- * 跳转也不需要「先挂载虚拟行再重试」的 rAF 轮询；active 判定仍是
- * 「DOM 锚点实时几何 + 视口顶部最近」的同一条规则。
+ * 虚拟历史按轮缓存目录，流式帧只提取尾轮摘要。背景通知不产生用户导航条目。
  */
 
 const CONVERSATION_TURN_NAVIGATOR_MIN_WIDTH_PX = 864;
@@ -72,16 +70,18 @@ export interface TurnNavigatorVirtualItemGeometry {
   size: number;
 }
 
-export function ConversationTurnNavigator({
-  rows,
-  scrollerRef,
-  onReleaseFollowing,
-  enabled = true,
-  virtualItems,
-  units,
-  onJumpToQuery,
-}: {
-  rows: ConversationRow[];
+function navigatorItemsForTurn(turn: TurnGroup, unitIndex: number): TurnNavigatorItem[] {
+  if (turn.header?.origin === "backgroundResult" || turn.header?.origin === "goalContinuation") return [];
+  const rows = turn.header ? [turn.header, ...turn.rows] : turn.rows;
+  return buildTurnNavigatorItems(rows, {
+    emptyAssistant: t("chat.turnNavigator.emptyAssistant"),
+    runningAssistant: t("chat.turnNavigator.runningAssistant"),
+    userFallback: t("chat.turnNavigator.userFallback"),
+  }).map((item) => ({ ...item, unitIndex }));
+}
+
+interface NavigatorProps {
+  history: TurnGroup[];
   scrollerRef: RefObject<HTMLDivElement | null>;
   /** 跳转前解除贴底，避免流式正文下一次提交把视口拽回底部。 */
   onReleaseFollowing?: () => void;
@@ -92,21 +92,22 @@ export function ConversationTurnNavigator({
    * 跳转走 `onJumpToQuery`（scrollToIndex），DOM 不在场也能定位。
    */
   virtualItems?: TurnNavigatorVirtualItemGeometry[];
-  /** 全部轮（unitIndex 来源校验；items 已带 unitIndex 时可缺席）。 */
-  units?: TurnGroup[];
   /** 虚拟跳转入口；缺席时回退 DOM 锚点跳转（非虚拟路径）。 */
   onJumpToQuery?: (rowId: number, behavior: ScrollBehavior) => void;
-}) {
-  void units;
-  const items = useMemo(
-    () =>
-      buildTurnNavigatorItems(rows, {
-        emptyAssistant: t("chat.turnNavigator.emptyAssistant"),
-        runningAssistant: t("chat.turnNavigator.runningAssistant"),
-        userFallback: t("chat.turnNavigator.userFallback"),
-      }),
-    [rows],
-  );
+}
+
+export function ConversationTurnNavigator({ liveUnit, ...props }: NavigatorProps & { liveUnit: TurnGroup | null }) {
+  const liveItems = useMemo(() => liveUnit ? navigatorItemsForTurn(liveUnit, props.history.length) : [],
+    [liveUnit, props.history.length]);
+  return <NavigatorRail {...props} liveItems={liveItems} />;
+}
+
+// 流式正文超过预览长度后，后续追加不再更新整列导航按钮。
+const NavigatorRail = memo(function NavigatorRail({
+  history, liveItems, scrollerRef, onReleaseFollowing, enabled = true, virtualItems, onJumpToQuery,
+}: NavigatorProps & { liveItems: TurnNavigatorItem[] }) {
+  const historyItems = useMemo(() => history.flatMap(navigatorItemsForTurn), [history]);
+  const items = useMemo(() => historyItems.concat(liveItems), [historyItems, liveItems]);
   const prefersReducedMotion = usePrefersReducedMotion();
   const [activeRowId, setActiveRowId] = useState<number | undefined>(undefined);
   const [interactionItemIndex, setInteractionItemIndex] = useState<
@@ -125,9 +126,10 @@ export function ConversationTurnNavigator({
   const openTimerRef = useRef<number | null>(null);
   const closeTimerRef = useRef<number | null>(null);
 
+  const virtualMode = Boolean(virtualItems?.length);
   const queryIds = useMemo(
-    () => new Set(items.map((item) => item.rowId)),
-    [items],
+    () => virtualMode ? null : new Set(items.map((item) => item.rowId)),
+    [items, virtualMode],
   );
   const activeItemIndex = useMemo(() => {
     if (activeRowId === undefined) return -1;
@@ -153,8 +155,6 @@ export function ConversationTurnNavigator({
 
   useEffect(() => clearTimers, [clearTimers]);
 
-  const virtualMode = Boolean(virtualItems && virtualItems.length > 0);
-
   const syncActive = useCallback(() => {
     const element = scrollerRef.current;
     if (!element) return;
@@ -174,6 +174,7 @@ export function ConversationTurnNavigator({
       );
       return;
     }
+    if (!queryIds) return;
     let anchors = anchorsRef.current;
     if (
       !anchors ||
@@ -205,15 +206,17 @@ export function ConversationTurnNavigator({
     setActiveRowId((current) => (current === next ? current : next));
   }, [items, queryIds, scrollerRef, virtualItems, virtualMode]);
 
-  // 行内容与结构都可能改变 query 的纵向位置（折叠/展开、正文增长、附件加载），
-  // 因此每次 rows 变化都重测一次；滚动期间只读缓存节点，不重复 querySelectorAll。
+  // 摘要文字增长不改变虚拟单元几何。只在结构或视口变化时重新定位。
+  const syncRef = useRef(syncActive);
+  useLayoutEffect(() => { syncRef.current = syncActive; }, [syncActive]);
   useLayoutEffect(() => {
     const element = scrollerRef.current;
     if (!element) return;
-    syncActive();
-    element.addEventListener("scroll", syncActive, { passive: true });
-    return () => element.removeEventListener("scroll", syncActive);
-  }, [rows, scrollerRef, syncActive]);
+    const sync = () => syncRef.current();
+    sync();
+    element.addEventListener("scroll", sync, { passive: true });
+    return () => element.removeEventListener("scroll", sync);
+  }, [history, items.length, scrollerRef, virtualItems]);
 
   useEffect(() => {
     if (!enabled || activeItemIndex < 0 || items.length < 2) return;
@@ -373,12 +376,9 @@ export function ConversationTurnNavigator({
                     <span
                       className={cn(
                         "block h-0.5 w-3 origin-left rounded-full transition-[height,opacity,transform,background-color] duration-150 ease-out motion-reduce:transition-none",
-                        visual.colorTone === "focus" &&
-                          "bg-[var(--color-foreground)]",
-                        visual.colorTone === "muted" &&
-                          (showScrollActiveColor
-                            ? "bg-[var(--color-foreground)]"
-                            : "bg-[var(--color-foreground-subtlest)]"),
+                        visual.colorTone === "focus" || showScrollActiveColor || item.isRunning
+                          ? "bg-foreground"
+                          : "bg-foreground-subtlest",
                       )}
                       style={{
                         opacity: showScrollActiveColor
@@ -403,7 +403,7 @@ export function ConversationTurnNavigator({
               role="tooltip"
               onPointerEnter={() => clearTimers()}
               onPointerLeave={scheduleClose}
-              className="pointer-events-auto fixed z-50 w-80 max-w-[calc(100vw-2rem)] animate-in rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] p-3 text-[var(--color-foreground)] shadow-[var(--shadow-menu)] fade-in-0 zoom-in-95"
+              className="pointer-events-auto fixed z-50 w-80 max-w-[calc(100vw-2rem)] animate-in rounded-lg border border-border bg-popover p-3 text-foreground shadow-[var(--shadow-menu)] fade-in-0 zoom-in-95"
               style={{ top: cardPosition.top, left: cardPosition.left }}
             >
               <div className="space-y-2">
@@ -427,7 +427,18 @@ export function ConversationTurnNavigator({
         : null}
     </nav>
   );
-}
+}, (previous, next) =>
+  previous.history === next.history && previous.scrollerRef === next.scrollerRef &&
+  previous.enabled === next.enabled && previous.virtualItems === next.virtualItems &&
+  previous.onReleaseFollowing === next.onReleaseFollowing && previous.onJumpToQuery === next.onJumpToQuery &&
+  previous.liveItems.length === next.liveItems.length && previous.liveItems.every((item, index) => {
+    const other = next.liveItems[index];
+    return other !== undefined && item.key === other.key && item.turnId === other.turnId &&
+      item.unitIndex === other.unitIndex && item.rowId === other.rowId && item.isRunning === other.isRunning &&
+      item.userPreview === other.userPreview && item.assistantPreview === other.assistantPreview &&
+      item.assistantPreviewKind === other.assistantPreviewKind;
+  }),
+);
 
 /** 供测试与布局断言使用：与 ZCode `CONVERSATION_TURN_NAVIGATOR_MIN_WIDTH_PX` 同值。 */
 export const TURN_NAVIGATOR_MIN_WIDTH_PX =

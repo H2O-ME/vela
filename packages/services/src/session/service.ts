@@ -13,7 +13,7 @@ import type {
 import type { Event } from "@vela/rpc";
 import type { ISessionService } from "#src/session/contract.js";
 import type { SessionRepository } from "#src/session-repository.js";
-import { logEpochOf } from "#src/session-snapshot.js";
+import { logEpochOf, projectDisplayRow } from "#src/session-snapshot.js";
 
 /**
  * SessionService 实现。
@@ -29,6 +29,7 @@ export interface SessionRuntimeControl {
   isRunning(sessionId: string): boolean;
   hasActiveWork(sessionId: string): boolean;
   forgetSession(sessionId: string): void;
+  refreshContext?(sessionId: string): void;
   fileChangesFor(sessionId: string, turnId: string): TurnFileChangeItem[];
   previewFileRewind(
     sessionId: string,
@@ -76,7 +77,7 @@ export class SessionService implements ISessionService {
     unread?: boolean;
   }): Promise<Session> {
     if (input.archived && this.runtime?.hasActiveWork(input.sessionId)) throw new Error("session.active-work");
-    return this.sessions.patch(input.sessionId, {
+    const saved = this.sessions.patch(input.sessionId, {
       ...(input.title !== undefined ? { title: input.title } : {}),
       ...(input.archived !== undefined ? { archived: input.archived } : {}),
       ...(input.pinned !== undefined ? { pinned: input.pinned } : {}),
@@ -86,6 +87,8 @@ export class SessionService implements ISessionService {
         : {}),
       ...(input.unread !== undefined ? { unread: input.unread } : {}),
     });
+    if (input.model !== undefined) this.runtime?.refreshContext?.(input.sessionId);
+    return saved;
   }
 
   async remove(input: { sessionId: string }): Promise<{ ok: true }> {
@@ -156,7 +159,7 @@ export class SessionService implements ISessionService {
   }
 
   async rows(input: { sessionId: string }): Promise<ConversationRow[]> {
-    return this.sessions.readDisplayRows(input.sessionId);
+    return this.sessions.readDisplayRows(input.sessionId).map(projectDisplayRow);
   }
 
   async rowsRange(input: RowsRangeQuery): Promise<RowsRangeResult> {
@@ -173,7 +176,7 @@ export class SessionService implements ISessionService {
     // 这一页和当前快照是否来自同一代行日志，跨代数据不能拼接。
     const seq = this.sessions.currentSeq(input.sessionId);
     return {
-      rows: page.rows,
+      rows: page.rows.map(projectDisplayRow),
       atSeq: seq,
       atRevision: seq,
       atLogEpoch: logEpochOf(session),

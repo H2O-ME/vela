@@ -29,6 +29,9 @@ export function useWorkbenchShortcuts({
     const onKeyDown = (event: KeyboardEvent): void => {
       if (isShortcutEventNoise(event)) return;
       if (event.altKey || !isPrimaryModifier(event)) return;
+      const overlay = event.target instanceof Element && event.target.closest('[role="dialog"], [role="menu"]');
+      if (overlay && !overlay.hasAttribute("data-command-center")) return;
+      if (overlay && event.code !== "KeyK" && event.code !== "KeyP") return;
       const { settingsOpen: isSettingsOpen, onOpenSettings: openSettingsAction, onToggleSidebar: toggleSidebar, onToggleCommandCenter: toggleCommandCenter } =
         depsRef.current;
       if (!event.shiftKey && matchesShortcut(event, "Comma")) {

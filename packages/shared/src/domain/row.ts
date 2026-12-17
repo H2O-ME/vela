@@ -105,6 +105,10 @@ export const turnHeaderRowSchema = rowBaseSchema.extend({
    */
   activeMs: z.number().nonnegative().optional(),
   outputTokens: z.number().int().nonnegative().optional(),
+  /** 最后一次请求占用，与本轮累计输出分开保存。 */
+  contextTokens: z.number().int().nonnegative().optional(),
+  contextEstimated: z.boolean().optional(),
+  contextThroughRowId: z.number().int().nonnegative().optional(),
   modelDurationMs: z.number().nonnegative().optional(),
   /** Write/Edit 产生的文件变更汇总；没有写文件时缺省。 */
   fileChanges: turnFileChangeSummarySchema.optional(),
@@ -115,6 +119,8 @@ export type TurnHeaderRow = z.infer<typeof turnHeaderRowSchema>;
 export const userInputRowSchema = rowBaseSchema.extend({
   kind: z.literal("userInput"),
   text: z.string(),
+  /** 命令展开结果仅供 Host 历史水合。展示、标题和复制都使用 text。 */
+  modelInput: z.string().optional(),
   /** 显式引用技能时的模型输入快照。显示、标题及编辑仍使用用户原文。 */
   textWithSkillContext: z.string().optional(),
   /**

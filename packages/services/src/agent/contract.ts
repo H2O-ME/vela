@@ -1,6 +1,10 @@
 import { ServiceChannels } from "@vela/shared";
 import type {
   ApprovalInboxSnapshot,
+  BackgroundBashOutput,
+  BackgroundWorkTarget,
+  ListSessionSubagentsQuery,
+  ListSessionSubagentsResult,
   ChatAttachmentRef,
   ConversationFrame,
   ExternalReadScope,
@@ -50,9 +54,8 @@ export interface IAgentService {
   /**
    * 发送一条用户输入。
    *
-   * 立即返回（fire-and-forget）：界面必须马上显示用户说了什么，
-   * 而不是等整轮执行结束。但**前置校验同步失败**必须抛出，
-   * 否则"模型未配置"这类错误会被吞成日志。
+   * 回复表示 Host 已接纳输入。自定义命令等待展开和入队，普通输入不等待模型。
+   * 不生成消息行的控制命令通过回执返回结果，失败交给发送方恢复草稿。
    *
    * 运行中提交不会报错：Host 按 `inputRouting` 入队（ZCode 同义），
    * turn 结束后自动续跑。客户端不必先判断 `control.canStop`。
@@ -65,9 +68,10 @@ export interface IAgentService {
     sessionId: string;
     text: string;
     requestedDelivery?: RequestedDelivery;
+    modelSelection?: import("@vela/shared").ModelSelection;
     /** 已由 attachment.put 落盘的附件引用（图片 / 文本文件）。 */
     attachments?: ChatAttachmentRef[];
-  }): Promise<{ ok: true }>;
+  }): Promise<import("@vela/shared").AgentSendResult>;
   cancel(input: { sessionId: string }): Promise<{ ok: true }>;
   /** 手动压缩上下文（`/compact`）；历史不足时 compacted=false，不视为错误。 */
   compact(input: { sessionId: string }): Promise<{ compacted: boolean }>;
@@ -126,6 +130,9 @@ export interface IAgentService {
     taskId: string;
     executionId: string;
   }): Promise<{ stopped: boolean }>;
+  listSessionSubagents(input: ListSessionSubagentsQuery): Promise<ListSessionSubagentsResult>;
+  readBackgroundBashOutput(input: BackgroundWorkTarget): Promise<BackgroundBashOutput>;
+  cancelBackgroundWork(input: BackgroundWorkTarget): Promise<{ stopped: boolean }>;
   listExternalReadGrants(input: { sessionId: string }): Promise<ExternalReadScope[]>;
   revokeExternalReadGrant(input: { sessionId: string; scope: ExternalReadScope }): Promise<{ ok: true }>;
   respondPermission(input: {

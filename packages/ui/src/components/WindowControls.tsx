@@ -89,9 +89,9 @@ function WindowControlButton({
       aria-label={label}
       onClick={onClick}
       className={cn(
-        "flex size-7 items-center justify-center rounded-lg text-[var(--color-foreground)] transition-colors",
+        "flex size-7 items-center justify-center rounded-md text-foreground-subtle transition-colors duration-100",
         danger
-          ? "hover:bg-[var(--color-danger)] hover:text-white"
+          ? "hover:bg-destructive hover:text-destructive-foreground"
           : "hover:bg-[var(--color-hover)] hover:text-[var(--color-foreground)]",
       )}
     >

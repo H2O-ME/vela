@@ -48,10 +48,8 @@ export function ScopeButton({
       aria-selected={active}
       onClick={onClick}
       className={cn(
-        "inline-flex h-6 shrink-0 items-center gap-1 rounded-full border px-2 text-ui-base font-medium leading-none transition-colors",
-        active
-          ? "border-[var(--color-border)] bg-[var(--color-selected)] text-[var(--color-foreground)]"
-          : "border-transparent text-[var(--color-foreground-subtle)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-foreground)]",
+        "inline-flex h-7 shrink-0 items-center gap-1.5 rounded-lg px-2 text-ui-caption font-medium transition-colors duration-100",
+        active ? "bg-selected text-selected-foreground" : "text-foreground-subtle hover:bg-hover hover:text-foreground",
       )}
     >
       {children}
@@ -196,7 +194,7 @@ export function SearchHistory({
               onClick={() => onPickEntry(entry)}
             >
               {prefix ? (
-                <span className="font-mono text-ui-xs text-[var(--color-accent)]">
+                <span className="font-mono text-ui-xs text-foreground">
                   {prefix}
                 </span>
               ) : null}

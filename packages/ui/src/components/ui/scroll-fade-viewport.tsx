@@ -104,14 +104,15 @@ export function ScrollFadeViewport({
       window.removeEventListener("resize", scheduleUpdate);
       if (rafId !== null) cancelAnimationFrame(rafId);
     };
-  }, [children]);
+  }, []);
 
   return (
     <div
       ref={viewportRef}
       data-scroll-mask={maskState}
       className={cn(
-        "min-h-0 flex-1 overflow-y-auto",
+        // 滚动条覆盖式渲染，不预留轨道宽度，避免列表右侧多出一条空带。
+        "min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:auto]",
         SCROLL_MASK_CLASS_BY_STATE[maskState],
         className,
       )}

@@ -27,7 +27,7 @@ export function VelaLogoMark({
       draggable={false}
       className={cn(
         "shrink-0 select-none object-contain",
-        variant === "watermark" && "opacity-[0.14] grayscale",
+        variant === "watermark" && "opacity-[0.11] saturate-75 dark:opacity-20",
         className,
       )}
     />

@@ -639,7 +639,7 @@ export function DiagramPreviewDialog({
       <div
         ref={viewportRef}
         className={cn(
-          "relative min-h-0 flex-1 touch-none overflow-hidden bg-[var(--color-panel)]",
+          "relative min-h-0 flex-1 touch-none overflow-hidden bg-popover",
           "cursor-grab active:cursor-grabbing",
         )}
         onPointerCancel={handlePointerEnd}

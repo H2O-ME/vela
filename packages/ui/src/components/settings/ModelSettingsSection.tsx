@@ -1,271 +1,136 @@
 import { useEffect, useState } from "react";
-import { LoaderCircle, Plus, RefreshCw, Sparkles } from "lucide-react";
+import { LoaderCircle, Plus, RefreshCw, Server } from "lucide-react";
 import type { ModelsCatalogState, ProviderView } from "@vela/shared";
 import { useVelaServices, useVelaStore } from "../../store/StoreProvider.js";
 import { cn } from "../../lib/cn.js";
 import { t } from "../../i18n/messages.js";
 import { Button } from "../ui/button.js";
+import { ConfirmDialog } from "../ui/prompt-dialog.js";
 import { ProviderDetailForm } from "./ProviderDetailForm.js";
 import { CloudModelSetupEntry } from "./CloudModelSetup.js";
 import { ProviderGlyph } from "./SettingsControls.js";
 
-/**
- * 「模型设置」分区。
- *
- * 结构照 ZCode `ModelProviderSection` + `SectionLayout`：
- * 顶部说明与「刷新 / 添加供应商」，下方一张 `224px + 详情` 的双栏卡片，
- * 左栏按「内置供应商 / 自定义供应商」分组，右侧是当前供应商的编辑表单。
- *
- * 与 ZCode 的差异：ZCode 的供应商导航支持拖拽排序、预置卡片与 Coding Plan；
- * Vela 只有内置与自定义两类，排序沿用 position（新建追加），不提供拖拽。
- */
-export function ModelSettingsSection({
-  onDirtyChange,
-  highlightedSettingId,
-}: {
-  /** 表单脏态上报（设置页用它在分区切换/返回前弹「丢弃」确认）。 */
+/** 对应 ZCode ModelProviderSection / Navigation。浏览和编辑不写入当前会话的模型选择。 */
+export function ModelSettingsSection({ onDirtyChange, highlightedSettingId, searchNonce }: {
   onDirtyChange?: (dirty: boolean) => void;
-  /** 搜索定位目标字段 id（宿主 searchTarget 派生）。 */
   highlightedSettingId?: string | null;
+  searchNonce?: number;
 } = {}) {
   const providers = useVelaStore((state) => state.providers);
-  const loadProviders = useVelaStore((state) => state.loadProviders);
+  const loaded = useVelaStore((state) => state.providersLoaded);
+  const preferred = useVelaStore((state) => state.sessions.find((s) => s.id === state.activeSessionId)?.model?.providerId
+    ?? state.draftModel?.providerId ?? state.preferredModel?.providerId);
+  // undefined 跟随初始落点，null 明确表示新增。显式选中后，后台事件只更新对应行。
+  const [selection, setSelection] = useState<string | null | undefined>();
+  const [pending, setPending] = useState<{ id: string | null } | null>(null);
+  const [dirty, setDirty] = useState(false);
   const services = useVelaServices();
-
-  const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [drafting, setDrafting] = useState(false);
-  const [draftKey, setDraftKey] = useState(0);
-  const [refreshing, setRefreshing] = useState(false);
-  // 模型能力目录只在进入设置页时拉一次（Host 侧 24h 缓存）。目录是能力补全，
-  // 拉取失败不阻塞供应商编辑：降级为空表让表单退回手填（ZCode 智能配置不可用时同行为）。
   const [catalog, setCatalog] = useState<ModelsCatalogState | null>(null);
-  const [catalogRefreshing, setCatalogRefreshing] = useState(false);
-
+  const [refresh, setRefresh] = useState(0);
+  const [refreshing, setRefreshing] = useState(false);
   useEffect(() => {
     let alive = true;
-    void services.modelsCatalogService.list().then(
-      (state) => { if (alive) setCatalog(state); },
-      () => {
-        if (alive) setCatalog({ status: "unavailable", fetchedAt: null, entries: [] });
-      },
-    );
-    return () => { alive = false; };
-  }, [services]);
-
-  const builtinProviders = providers.filter((provider) => provider.isBuiltin);
-  const customProviders = providers.filter((provider) => !provider.isBuiltin);
-  // 没有显式选择（首次进入、删除当前项后）时回退到列表第一项。
-  // 用派生值而不是 effect 追写 selectedId：删除时"清空选择"与 effect 的自动选中
-  // 会竞争同一个状态，谁最后执行取决于批处理顺序，表现为删除后停在空状态。
-  const selected =
-    providers.find((provider) => provider.id === selectedId) ??
-    (drafting ? null : (providers[0] ?? null));
-
-  async function refresh(): Promise<void> {
     setRefreshing(true);
-    try {
-      await loadProviders();
-    } finally {
-      setRefreshing(false);
-    }
+    const request = refresh ? services.modelsCatalogService.refresh() : services.modelsCatalogService.list();
+    void request.then((next) => { if (alive) setCatalog(next); }, () => {
+      if (alive) setCatalog((previous) => ({ status: "unavailable", fetchedAt: previous?.fetchedAt ?? null, entries: previous?.entries ?? [] }));
+    }).finally(() => { if (alive) setRefreshing(false); });
+    return () => { alive = false; };
+  }, [services, refresh]);
+  useEffect(() => { onDirtyChange?.(dirty); }, [onDirtyChange, dirty]);
+
+  const drafting = selection === null;
+  const selected = drafting ? null : providers.find((p) => p.id === (selection ?? preferred))
+    ?? providers.find((p) => p.enabled && p.hasApiKey) ?? providers[0] ?? null;
+  function show(id?: string | null) {
+    setPending(null);
+    setDirty(false);
+    setSelection(id);
+  }
+  function requestSelection(id: string | null) {
+    if (id === (drafting ? null : selected?.id)) return;
+    if (dirty) setPending({ id });
+    else show(id);
   }
 
-  async function refreshCatalog(): Promise<void> {
-    setCatalogRefreshing(true);
-    try {
-      setCatalog(await services.modelsCatalogService.refresh());
-    } catch {
-      setCatalog({ status: "unavailable", fetchedAt: null, entries: [] });
-    } finally {
-      setCatalogRefreshing(false);
-    }
-  }
-
-  function startDraft(): void {
-    setDrafting(true);
-    setSelectedId(null);
-    setDraftKey((key) => key + 1);
-  }
-
+  const groups = [true, false].map((builtin) => ({
+    label: t(builtin ? "settings.modelProvider.builtinGroup" : "settings.modelProvider.customGroup"),
+    items: providers.filter((p) => p.isBuiltin === builtin),
+  }));
+  const catalogStatus = refreshing ? "正在更新能力目录" : catalog?.status === "unavailable"
+    ? catalog.entries.length ? "正在使用上次的能力目录" : "能力目录暂不可用" : "模型能力自动匹配";
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <p className="max-w-xl text-ui-base leading-6 text-[var(--color-foreground-subtle)]">
-          {t("settings.modelProviderDescription")}
-        </p>
-        <div className="flex flex-wrap items-center gap-2">
-          <CloudModelSetupEntry />
+    <div className="@container/models min-w-0 space-y-4">
+      <header className="flex flex-wrap items-start justify-between gap-3">
+        <p className="min-w-0 flex-[1_1_16rem] text-ui-base leading-6 text-foreground-subtle">{t("settings.modelProviderDescription")}</p>
+        <div className="flex shrink-0 flex-wrap items-center gap-2">
+          <CloudModelSetupEntry disabled={dirty} />
           <Button
-            variant="secondary"
-            size="sm"
+            variant="outline"
+            size="icon-md"
             disabled={refreshing}
-            onClick={() => void refresh()}
+            aria-label="刷新能力目录"
+            title={`${catalogStatus} · 刷新能力目录`}
+            onClick={() => setRefresh((n) => n + 1)}
           >
-            {refreshing ? (
-              <LoaderCircle className="size-3.5 animate-spin" strokeWidth={1.8} />
-            ) : (
-              <RefreshCw className="size-3.5" strokeWidth={1.8} />
-            )}
-            {t("settings.modelProvider.refresh")}
+            {refreshing ? <LoaderCircle className="size-4 motion-safe:animate-spin" /> : <RefreshCw className="size-4" />}
           </Button>
-          <Button
-            variant="secondary"
-            size="sm"
-            disabled={catalogRefreshing}
-            title={t("vela.settings.modelCatalog.refresh")}
-            onClick={() => void refreshCatalog()}
-          >
-            {catalogRefreshing ? (
-              <LoaderCircle className="size-3.5 animate-spin" strokeWidth={1.8} />
-            ) : (
-              <Sparkles className="size-3.5" strokeWidth={1.8} />
-            )}
-            {t("vela.settings.modelCatalog.refresh")}
-          </Button>
-          <Button
-            variant="primary"
-            size="sm"
-            data-settings-row="provider-add"
-            onClick={startDraft}
-          >
-            <Plus className="size-3.5" strokeWidth={1.8} />
-            {t("settings.modelProvider.add")}
+          <Button variant="primary" size="md" className="rounded-lg" data-settings-row="provider-add" onClick={() => requestSelection(null)}>
+            <Plus className="size-4" />{t("settings.modelProvider.add")}
           </Button>
         </div>
-      </div>
-
-      <div className="overflow-clip rounded-xl border border-[var(--color-border)] bg-[var(--color-card)]">
-        <div className="grid min-h-[36rem] grid-cols-1 md:grid-cols-[224px_minmax(0,1fr)]">
-          <div className="min-w-0 border-b border-[var(--color-border)] p-2 md:border-b-0 md:border-r">
-            <div className="flex flex-col gap-3">
-              <ProviderNavGroup
-                title={t("settings.modelProvider.builtinGroup")}
-                providers={builtinProviders}
-                selectedId={drafting ? null : selected?.id ?? null}
-                onSelect={(id) => {
-                  setDrafting(false);
-                  setSelectedId(id);
-                }}
-              />
-              {customProviders.length > 0 ? (
-                <ProviderNavGroup
-                  title={t("settings.modelProvider.customGroup")}
-                  providers={customProviders}
-                  selectedId={drafting ? null : selected?.id ?? null}
-                  onSelect={(id) => {
-                    setDrafting(false);
-                    setSelectedId(id);
-                  }}
-                />
-              ) : null}
-              {drafting ? (
-                <div className="flex h-8 items-center gap-2 rounded-lg border border-[var(--color-border-hover)] bg-[var(--color-selected)] px-2 text-ui-base font-medium text-[var(--color-foreground)]">
-                  <span className="flex size-4 shrink-0 items-center justify-center rounded border border-dashed border-[var(--color-border-hover)]" />
-                  <span className="min-w-0 truncate">{t("vela.settings.providerNewTitle")}</span>
+      </header>
+      <div className="overflow-clip rounded-xl border border-border bg-card">
+        <div className="grid min-h-[36rem] grid-cols-[56px_minmax(0,1fr)] @min-[46rem]/models:grid-cols-[224px_minmax(0,1fr)]">
+          <aside className="min-w-0 border-r border-border px-1.5 py-3 @min-[46rem]/models:px-2 @min-[46rem]/models:py-2">
+            <nav aria-label="模型供应商" className="flex min-h-0 flex-col gap-3">
+              {groups.map(({ label, items }) => items.length ? (
+                <div key={label} className="flex flex-col gap-2">
+                  <div className="flex h-7 items-center px-2 @max-[46rem]/models:hidden">
+                    <h3 className="text-ui-sm font-semibold text-foreground-subtlest">{label}</h3>
+                  </div>
+                  {items.map((item) => <ProviderItem key={item.id} provider={item} active={selected?.id === item.id} onSelect={() => requestSelection(item.id)} />)}
                 </div>
-              ) : null}
+              ) : null)}
+              {drafting && (
+                <div className="flex h-8 items-center justify-center gap-2 rounded-lg border border-border-hover bg-card-selected px-2 text-ui-base font-medium text-foreground">
+                  <Plus className="size-4 shrink-0" />
+                  <span className="hidden min-w-0 flex-1 truncate @min-[46rem]/models:block">新供应商</span>
+                </div>
+              )}
+            </nav>
+          </aside>
+          {selected || drafting ? (
+            <ProviderDetailForm key={selected?.id ?? "new-provider"} provider={selected} catalog={catalog}
+              highlightedSettingId={highlightedSettingId} searchNonce={searchNonce}
+              onDirtyChange={setDirty} onSaved={(saved) => show(saved.id)} onDeleted={() => show()} onCancelDraft={() => show()} />
+          ) : (
+            <div role="status" className="flex min-h-0 flex-col items-center justify-center gap-3 text-ui-base text-foreground-subtle">
+              <Server className="size-7" strokeWidth={1.5} />
+              {loaded ? "添加供应商，配置可用的对话模型" : "正在加载供应商…"}
             </div>
-          </div>
-
-          <div className="min-w-0 p-4 sm:p-6">
-            {drafting ? (
-              <ProviderDetailForm
-                key={`draft-${String(draftKey)}`}
-                provider={null}
-                catalog={catalog}
-                highlightedSettingId={highlightedSettingId}
-                onDirtyChange={onDirtyChange}
-                onSaved={(saved) => {
-                  setDrafting(false);
-                  setSelectedId(saved.id);
-                }}
-                onDeleted={() => setDrafting(false)}
-                onCancelDraft={() => {
-                  setDrafting(false);
-                  setSelectedId(null);
-                }}
-              />
-            ) : selected ? (
-              <ProviderDetailForm
-                key={selected.id}
-                provider={selected}
-                catalog={catalog}
-                highlightedSettingId={highlightedSettingId}
-                onDirtyChange={onDirtyChange}
-                onSaved={(saved) => setSelectedId(saved.id)}
-                onDeleted={() => setSelectedId(null)}
-                onCancelDraft={() => setSelectedId(null)}
-              />
-            ) : (
-              <div className="flex h-full min-h-64 items-center justify-center">
-                <p className="max-w-xs text-center text-ui-base leading-6 text-[var(--color-foreground-subtlest)]">
-                  {t("vela.settings.providerSelectHint")}
-                </p>
-              </div>
-            )}
-          </div>
+          )}
         </div>
       </div>
+      <ConfirmDialog open={pending !== null} titleId="provider-switch" title={t("settings.discard.title")}
+        description={t("settings.discard.description")} confirmLabel="放弃并切换" destructive
+        onCancel={() => setPending(null)} onConfirm={() => { if (pending) show(pending.id); }} />
     </div>
   );
 }
 
-function ProviderNavGroup({
-  title,
-  providers,
-  selectedId,
-  onSelect,
-}: {
-  title: string;
-  providers: ProviderView[];
-  selectedId: string | null;
-  onSelect(providerId: string): void;
-}) {
-  if (providers.length === 0) return null;
+function ProviderItem({ provider, active, onSelect }: { provider: ProviderView; active: boolean; onSelect(): void }) {
+  const status = !provider.enabled ? "已停用" : provider.hasApiKey ? "已配置" : "未配置";
   return (
-    <div className="flex flex-col gap-1">
-      <h3 className="flex h-7 items-center px-2 text-ui-sm font-semibold text-[var(--color-foreground-subtlest)]">
-        {title}
-      </h3>
-      {providers.map((provider) => {
-        const active = provider.id === selectedId;
-        return (
-          <button
-            key={provider.id}
-            type="button"
-            aria-selected={active}
-            onClick={() => onSelect(provider.id)}
-            className={cn(
-              "flex h-8 w-full items-center gap-2 rounded-lg border px-2 text-left text-ui-base font-medium transition-colors",
-              active
-                ? "border-[var(--color-border-hover)] bg-[var(--color-selected)] text-[var(--color-foreground)]"
-                : "border-transparent text-[var(--color-foreground)] hover:border-[var(--color-border-hover)]/60",
-            )}
-          >
-            <ProviderGlyph name={provider.name} />
-            <span className="min-w-0 flex-1 truncate">{provider.name}</span>
-            <span
-              title={
-                !provider.enabled
-                  ? t("settings.modelProvider.enabled")
-                  : provider.apiKeyUnavailable
-                    ? t("vela.error.credentialUnavailable")
-                    : provider.hasApiKey
-                    ? t("vela.settings.configured")
-                    : t("vela.settings.needsKey")
-              }
-              className={cn(
-                "size-1.5 shrink-0 rounded-full",
-                !provider.enabled
-                  ? "bg-[var(--color-foreground-subtlest)]/40"
-                  : provider.hasApiKey
-                    ? "bg-[var(--color-success)]"
-                    : "bg-[var(--color-warning)]",
-              )}
-            />
-          </button>
-        );
-      })}
-    </div>
+    <button type="button" title={`${provider.name} · ${status}`} aria-label={`${provider.name}，${status}`} aria-current={active}
+      className={cn(
+        "relative box-border flex h-8 w-full min-w-0 items-center justify-center gap-2 rounded-lg border px-2 py-1 text-left text-ui-base font-medium transition-colors @max-[46rem]/models:gap-0 @max-[46rem]/models:px-0",
+        active ? "border-border-hover bg-card-selected text-foreground" : "border-transparent text-foreground hover:border-border-hover/60",
+      )}
+      onClick={onSelect}>
+      <ProviderGlyph name={provider.name} className="size-5 shrink-0 text-ui-caption" />
+      <span className="hidden min-w-0 flex-1 truncate @min-[46rem]/models:block">{provider.name}</span>
+      <span className={cn("hidden size-2 shrink-0 rounded-full @min-[46rem]/models:block", provider.enabled && provider.hasApiKey ? "bg-success" : "border border-foreground-subtlest")} />
+    </button>
   );
 }

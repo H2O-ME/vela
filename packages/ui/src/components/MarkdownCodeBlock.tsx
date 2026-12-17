@@ -122,13 +122,13 @@ export function MarkdownCodeBlock({
       )}
     >
       {children}
-      <div className="pointer-events-none absolute right-2 top-2 z-10 flex items-center gap-0.5 rounded-md border border-[var(--color-border)] bg-[var(--color-panel)]/90 px-0.5 py-0.5 opacity-0 shadow-xs backdrop-blur-sm transition-opacity group-hover/vela-code:opacity-100 focus-within:opacity-100">
+      <div className="pointer-events-none absolute right-1.5 top-1 z-10 flex items-center gap-0.5 rounded-lg bg-panel p-0.5 opacity-0 shadow-[var(--shadow-panel)] transition-opacity duration-100 group-hover/vela-code:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100">
         <button
           type="button"
           className={cn(
             buttonClass,
             "pointer-events-auto",
-            wrap && "bg-[var(--color-selected)]",
+            wrap && "bg-selected text-selected-foreground",
           )}
           title={t("codeBlock.wrapLines")}
           aria-label={t("codeBlock.wrapLines")}
@@ -181,7 +181,7 @@ export function MarkdownCodeBlock({
                 if (event.target === event.currentTarget) setFullscreen(false);
               }}
             >
-              <div className="flex max-h-full w-full max-w-6xl flex-col overflow-hidden rounded-xl border border-[var(--color-border)] bg-[var(--color-panel)] shadow-[var(--shadow-menu)]">
+              <div className="flex max-h-full w-full max-w-6xl flex-col overflow-hidden rounded-xl border border-border bg-popover shadow-[var(--shadow-menu)]">
                 <div className="flex h-9 flex-none items-center justify-between border-b border-[var(--color-border)] px-3">
                   <span className="text-ui-sm font-medium text-[var(--color-foreground-subtle)]">
                     {language}

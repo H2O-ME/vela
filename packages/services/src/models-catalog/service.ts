@@ -1,4 +1,5 @@
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile, rename, writeFile, rm } from "node:fs/promises";
+import { modelCatalogEntrySchema } from "@vela/shared";
 import { createServiceLogger } from "../service-logger.js";
 import type {
   ModelCatalogEntry,
@@ -83,11 +84,12 @@ export interface ModelsCatalogOptions {
   cacheFilePath: string;
   /** 注入 fetch 便于测试；缺省用全局 fetch。 */
   fetchFn?: typeof fetch;
+  onLoaded?(entries: ModelCatalogEntry[]): void;
 }
 
 export function createModelsCatalogService(
   options: ModelsCatalogOptions,
-): IModelsCatalogService {
+): IModelsCatalogService & { restoreCache(): Promise<unknown> } {
   let memory: CachedCatalog | null = null;
   let inFlight: Promise<ModelsCatalogState> | null = null;
 
@@ -100,8 +102,10 @@ export function createModelsCatalogService(
         typeof parsed.fetchedAt === "number" &&
         Array.isArray(parsed.entries)
       ) {
-        memory = parsed;
-        return parsed;
+        const entries = modelCatalogEntrySchema.array().parse(parsed.entries);
+        memory = { fetchedAt: parsed.fetchedAt, entries };
+        options.onLoaded?.(entries);
+        return memory;
       }
     } catch {
       // 缓存缺失/损坏都当没有，走拉取。
@@ -113,15 +117,21 @@ export function createModelsCatalogService(
     assertCatalogUrl(CATALOG_URL);
     const doFetch = options.fetchFn ?? fetch;
     const response = await doFetch(CATALOG_URL, {
+      redirect: "error",
       signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
     });
     if (!response.ok) throw new Error(`catalog fetch failed: ${response.status}`);
-    const entries = parseCatalog(await response.text());
+    const entries = modelCatalogEntrySchema.array().parse(parseCatalog(await response.text()));
+    if (!entries.length) throw new Error("catalog empty");
     const cached: CachedCatalog = { fetchedAt: Date.now(), entries };
     memory = cached;
+    options.onLoaded?.(entries);
+    const temp = `${options.cacheFilePath}.${process.pid}.tmp`;
     try {
-      await writeFile(options.cacheFilePath, JSON.stringify(cached), "utf8");
+      await writeFile(temp, JSON.stringify(cached), "utf8");
+      await rename(temp, options.cacheFilePath);
     } catch (error) {
+      await rm(temp, { force: true }).catch(() => undefined);
       logger.warn("failed to cache models catalog", { error: String(error) });
     }
     return { status: "ready", fetchedAt: cached.fetchedAt, entries };
@@ -154,6 +164,7 @@ export function createModelsCatalogService(
   }
 
   return {
+    restoreCache: readCache,
     list: () => load(false),
     refresh: () => load(true),
   };

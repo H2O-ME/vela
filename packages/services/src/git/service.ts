@@ -9,7 +9,11 @@ export class GitServiceImpl implements IGitService {
     return this.git.status(input.rootPath);
   }
 
-  diff(input: { rootPath: string; path?: string }) {
-    return this.git.diff(input.rootPath, input.path);
+  getChanges(input: { rootPath: string }) {
+    return this.git.getChanges(input.rootPath);
+  }
+
+  diff(input: Parameters<IGitService["diff"]>[0]) {
+    return this.git.diff(input.rootPath, input.path, input.sourceId);
   }
 }

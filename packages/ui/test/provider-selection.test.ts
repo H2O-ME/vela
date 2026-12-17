@@ -1,7 +1,33 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { providerViewSchema } from "@vela/shared";
-import { pickDefaultModel } from "../src/lib/providerSelection.js";
+import { pickDefaultModel, resolveComposerModel } from "../src/lib/providerSelection.js";
+
+test("同一份模型信息驱动已有会话、草稿、菜单和工具栏的推理档位", () => {
+  const provider = providerViewSchema.parse({
+    id: "gateway", kind: "openai-compatible", name: "Gateway", enabled: true,
+    hasApiKey: true, isBuiltin: false, baseUrl: null,
+    models: [
+      { id: "fixed", name: "Fixed", contextWindow: null, supportsTools: true, remote: { thoughtLevels: ["high"] } },
+      { id: "multi", name: "Multi", contextWindow: null, supportsTools: true, thoughtLevels: ["low", "high"] },
+      { id: "disabled", name: "Disabled", contextWindow: null, supportsTools: true, enabled: false, thoughtLevels: ["high"] },
+    ],
+  });
+  const fixed = { providerId: provider.id, modelId: "fixed" };
+  const multi = { ...fixed, modelId: "multi" };
+  const legacy = resolveComposerModel([provider], { model: fixed }, multi);
+  assert.equal(legacy.thoughtLabel, "高");
+  assert.equal(legacy.thought?.options.length, 1);
+  assert.equal(legacy.selection?.options, undefined);
+  assert.equal(resolveComposerModel([provider], { model: multi }).thoughtLabel, "默认");
+  assert.equal(resolveComposerModel([provider], null, multi).thoughtLabel, "高");
+  assert.equal(resolveComposerModel([provider], { model: { ...multi, options: { reasoningLevel: "low" } } }).thoughtLabel, "低");
+  const retired = resolveComposerModel([provider], null, { ...fixed, modelId: "disabled" }, multi);
+  assert.equal(retired.selection?.modelId, "disabled");
+  assert.equal(retired.available, false);
+  assert.equal(retired.thought, null);
+  assert.equal(resolveComposerModel([provider], { model: null }, multi).selection, null);
+});
 
 test("a fresh draft remembers the verified model; stale preferences fall back to an enabled model", () => {
   // 首选模型由 Host 持久化（审计 A2）后经 store 传入 preferred 参数，

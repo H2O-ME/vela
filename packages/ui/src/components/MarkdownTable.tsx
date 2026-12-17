@@ -251,7 +251,7 @@ export function MarkdownTable({ className, children, node: _node, ...props }: Co
   ) : null;
 
   return (
-    <div className="my-0 flex min-w-0 flex-col gap-2">
+    <div data-markdown-table-block="" className="flex min-w-0 flex-col gap-2">
       <div className="flex items-center justify-end gap-1">
         <TableActionButton
           label={copied ? t("chat.table.copied") : t("chat.table.copy")}
@@ -299,7 +299,7 @@ export function MarkdownTable({ className, children, node: _node, ...props }: Co
           <div
             ref={trackRef}
             aria-hidden="true"
-            className="sticky bottom-2 z-10 mt-1 h-3.5 w-full touch-none rounded-full bg-[color-mix(in_srgb,var(--color-foreground)_8%,transparent)]"
+            className="sticky bottom-2 z-10 mt-1 flex h-3 w-full touch-none items-center rounded-full bg-surface"
             onPointerCancel={endDrag}
             onPointerDown={(event) => {
               thumbDragOffsetRef.current = null;
@@ -315,7 +315,7 @@ export function MarkdownTable({ className, children, node: _node, ...props }: Co
             onPointerUp={endDrag}
           >
             <div
-              className="h-3 rounded-full bg-[color-mix(in_srgb,var(--color-foreground)_20%,transparent)] transition-colors hover:bg-[color-mix(in_srgb,var(--color-foreground)_40%,transparent)]"
+              className="h-1.5 rounded-full bg-[var(--scrollbar-rest)] transition-colors hover:bg-[var(--scrollbar-hover)] active:bg-[var(--scrollbar-drag)]"
               style={{
                 width: `${String(metrics.thumbWidth)}px`,
                 transform: `translateX(${String(metrics.thumbLeft)}px)`,
@@ -380,7 +380,7 @@ function TablePreview({
       onClick={onClose}
     >
       <div
-        className="flex max-h-[calc(100vh-2rem)] w-max max-w-[calc(100vw-2rem)] flex-col gap-3 overflow-hidden rounded-2xl border border-[var(--color-border)] bg-[var(--color-panel)] p-4 shadow-[var(--shadow-panel)]"
+        className="flex max-h-[calc(100vh-2rem)] w-max max-w-[calc(100vw-2rem)] flex-col gap-3 overflow-hidden rounded-2xl border border-border bg-popover p-4 shadow-[var(--shadow-menu)]"
         onClick={(event) => event.stopPropagation()}
       >
         <div className="flex items-start justify-between gap-4">
@@ -397,7 +397,7 @@ function TablePreview({
         <div className="min-h-0 overflow-auto rounded-xl border border-[var(--color-border)]">
           <table
             className={cn(
-              "w-max min-w-full border-separate border-spacing-0 text-ui-base [&_th]:sticky [&_th]:top-0 [&_th]:z-10 [&_th]:bg-[var(--color-panel)]",
+              "w-max min-w-full border-separate border-spacing-0 text-ui-base [&_th]:sticky [&_th]:top-0 [&_th]:z-10 [&_th]:bg-popover",
               className,
             )}
             {...tableProps}

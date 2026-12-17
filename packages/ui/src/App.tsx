@@ -80,6 +80,7 @@ function AppBootstrap({ client }: { client: VelaClient }) {
       });
       try {
         await state.loadProjects();
+        if (active) await state.restoreInitialSelection();
       } catch (error) {
         if (active) state.setError(describeError(error));
       }

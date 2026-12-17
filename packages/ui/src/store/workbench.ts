@@ -75,6 +75,15 @@ function requireServices(): ServiceAccess {
   return serviceAccess;
 }
 
+/** 按已落位的时间取最近打开的工作区（移除当前工作区时的回退用）。 */
+function pickRecentProject(projects: readonly { id: string; lastOpenedAt: number | null }[]) {
+  let best: { id: string; lastOpenedAt: number | null } | null = null;
+  for (const project of projects) {
+    if (!best || (project.lastOpenedAt ?? -1) > (best.lastOpenedAt ?? -1)) best = project;
+  }
+  return best;
+}
+
 export const useWorkbench = create<WorkbenchState & WorkbenchActions>(
   (set, get) => ({
     connected: false,
@@ -106,12 +115,14 @@ export const useWorkbench = create<WorkbenchState & WorkbenchActions>(
     queue: EMPTY_QUEUE,
     todos: [],
     subagents: EMPTY_SUBAGENTS,
+    backgroundWorks: [],
     goal: null,
     queueEditing: null,
     revision: 0,
     seq: 0,
 
     composerDrafts: readComposerDrafts(),
+    submittingDraftScope: null,
     errorMessage: null,
     loadingSessions: false,
     loadingOlder: false,
@@ -121,7 +132,13 @@ export const useWorkbench = create<WorkbenchState & WorkbenchActions>(
     draftPermissionMode: null,
     draftFocusVersion: 0,
     sidePaneCollapseRequestVersion: 0,
+    chatFocusRequestVersion: 0,
     highlightedSession: null,
+
+    requestChatFocus: () =>
+      set((state) => ({
+        chatFocusRequestVersion: state.chatFocusRequestVersion + 1,
+      })),
 
     highlightSession: (sessionId) =>
       set((state) => ({
@@ -155,6 +172,11 @@ export const useWorkbench = create<WorkbenchState & WorkbenchActions>(
     },
 
     async loadProjects() {
+      // 目录刷新只更新项目与会话列表，不做任何选择：启动恢复由
+      // restoreInitialSelection 单独承担。以前这里在 activeProjectId 为空时
+      // 自动选 projects[0]，且 loadSessions 会把草稿态补选成第一条历史会话，
+      // 结果无论用户上次停在哪个项目/草稿都先跳到第一项目再跳到历史会话。
+      // 审批重试、取消归档等调用 loadProjects 只为刷新目录，不应抢走当前草稿。
       const services = requireServices();
       const generation = ++directoryGeneration;
       set({ directoryStatus: "loading" });
@@ -162,10 +184,19 @@ export const useWorkbench = create<WorkbenchState & WorkbenchActions>(
         const projects = await services.projectService.list();
         if (generation !== directoryGeneration) return;
         set({ projects });
+        const activeProjectId = get().activeProjectId;
+        if (activeProjectId && !projects.some((project) => project.id === activeProjectId)) {
+          // 当前项目已不在目录里（被移除）：清成无项目，由 removeProject 等
+          // 调用方决定回退到哪个剩余项目；这里不替用户选新项目。
+          const previous = get().activeSessionId;
+          if (previous) releaseSession(previous);
+          set({
+            activeProjectId: null, activeSessionId: null, sessionLoading: false,
+            sessionLoadError: null, ...emptySessionProjection(),
+          });
+        }
         await get().loadSessions();
         if (generation !== directoryGeneration) return;
-        const first = projects[0];
-        if (!get().activeProjectId && first) await get().selectProject(first.id);
         if (generation === directoryGeneration && get().connected) set({ directoryStatus: "ready" });
       } catch (error) {
         if (generation === directoryGeneration && get().connected) set({ directoryStatus: "error", errorMessage: describeError(error) });
@@ -177,11 +208,13 @@ export const useWorkbench = create<WorkbenchState & WorkbenchActions>(
     ...createProviderActions(requireServices, get, set),
 
     async addProject(rootPath) {
+      // 添加目录成功后进该目录的草稿页（startNewTask），不再经 selectProject
+      // 去恢复历史会话——刚打开的目录第一眼应是草稿，不是它的旧任务。
       const services = requireServices();
       try {
         const project = await services.projectService.add({ rootPath });
         await get().loadProjects();
-        await get().selectProject(project.id);
+        await get().startNewTask(project.id);
       } catch (error) {
         set({ errorMessage: describeError(error) });
       }
@@ -198,8 +231,11 @@ export const useWorkbench = create<WorkbenchState & WorkbenchActions>(
     },
 
     async removeProject(projectId) {
+      // 只有移除的就是当前工作区时才回退（按剩余项目打开时间取最近一条进草稿）；
+      // 移除其他项目仅更新目录，不触发任何选择切换。
       const services = requireServices();
       try {
+        const wasActive = get().activeProjectId === projectId;
         await services.projectService.remove({ projectId });
         const projects = await services.projectService.list();
         set({ projects });
@@ -209,7 +245,7 @@ export const useWorkbench = create<WorkbenchState & WorkbenchActions>(
           if (session.projectId === projectId) forgetSession(session.id);
         }
 
-        if (get().activeProjectId === projectId) {
+        if (wasActive) {
           const previous = get().activeSessionId;
           if (previous) releaseSession(previous);
           set({
@@ -217,14 +253,15 @@ export const useWorkbench = create<WorkbenchState & WorkbenchActions>(
             activeSessionId: null,
             sessionLoading: false,
             sessionLoadError: null,
+            selectedApproval: null,
             ...emptySessionProjection(),
           });
+          await get().loadSessions();
+          const fallback = pickRecentProject(projects);
+          if (fallback) await get().startNewTask(fallback.id);
+        } else {
+          await get().loadSessions();
         }
-
-        // 列表按剩余项目过滤；活跃会话若属被移除项目由 loadSessions 清掉补选。
-        await get().loadSessions();
-        if (!get().activeSessionId && projects[0])
-          await get().selectProject(projects[0].id);
       } catch (error) {
         set({ errorMessage: describeError(error) });
       }
@@ -353,14 +390,15 @@ export const useWorkbench = create<WorkbenchState & WorkbenchActions>(
           return { queueEditing: { ...state.queueEditing, text } };
         }
         const scope = composerScopeKey(state);
-        if (!scope) return {};
+        if (!scope) return state;
+        const claimed = state.submittingDraftScope === scope;
+        if (!claimed && (state.composerDrafts[scope] ?? "") === text) return state;
         const drafts = { ...state.composerDrafts };
-        // 对齐 ZCode：空白草稿等同于删除，不持久化一串空格；
-        // 按键不直接写盘，走 350ms 防抖合并（关窗/失焦由生命周期 flush 兜底）。
-        if (text.trim().length === 0) delete drafts[scope];
+        // 编辑期间保留缩进、空格与换行，避免受控输入回退光标。落盘时过滤纯空白。
+        if (text.length === 0) delete drafts[scope];
         else drafts[scope] = text;
         scheduleComposerDraftsPersist(drafts);
-        return { composerDrafts: drafts };
+        return { composerDrafts: drafts, ...(claimed ? { submittingDraftScope: null } : {}) };
       }),
     setDraftModel: (draftModel) => set({ draftModel }),
     setDraftPermissionMode: (draftPermissionMode) =>

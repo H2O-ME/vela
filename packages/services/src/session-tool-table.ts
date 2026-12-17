@@ -1,5 +1,8 @@
 import {
   ToolRegistry,
+  type BackgroundBashPort,
+  bashTool,
+  createBashTool,
   createAgentTools,
   createSkillTool,
   defaultTools,
@@ -67,8 +70,9 @@ export function buildToolRegistry(
   skillPort?: SkillPort,
   subagentPort?: SubagentPort,
   toolPolicy?: ToolPolicy,
+  backgroundBash?: BackgroundBashPort,
 ): ToolRegistry {
-  const tools = [...defaultTools];
+  const tools = defaultTools.map((tool) => tool === bashTool && backgroundBash ? createBashTool(backgroundBash) : tool);
   if (skillPort) {
     tools.push(createSkillTool(skillPort));
   }
@@ -115,15 +119,12 @@ export function createToolTableRefresher(
   skillPort?: SkillPort,
   subagentPort?: SubagentPort,
   toolPolicy?: ToolPolicy,
+  backgroundBash?: BackgroundBashPort,
 ): ToolTable | null {
   if (!mcp) return null;
   // toolListRevision 是端口上的可选能力：不提供时退化为"整轮一张表"。
-  let current = buildToolRegistry(
-    mcp,
-    skillPort,
-    subagentPort,
-    toolPolicy,
-  );
+  const build = () => buildToolRegistry(mcp, skillPort, subagentPort, toolPolicy, backgroundBash);
+  let current = build();
   let revision = mcp.toolListRevision?.() ?? 0;
   return {
     tools: current,
@@ -131,12 +132,7 @@ export function createToolTableRefresher(
       const latest = mcp.toolListRevision?.() ?? revision;
       if (latest !== revision) {
         revision = latest;
-        current = buildToolRegistry(
-          mcp,
-          skillPort,
-          subagentPort,
-          toolPolicy,
-        );
+        current = build();
       }
       return current;
     },

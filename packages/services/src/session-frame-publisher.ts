@@ -1,4 +1,5 @@
 import type {
+  BackgroundBashJob,
   ConversationFrame,
   ConversationRow,
   DeltaOp,
@@ -16,7 +17,7 @@ import type {
 import { PROTOCOL_LIMITS, nowMs } from "@vela/shared";
 import { Emitter, type Event } from "@vela/rpc";
 import type { SessionRepository } from "./session-repository.js";
-import { buildSnapshotFrame } from "./session-snapshot.js";
+import { buildSnapshotFrame, projectDisplayRow } from "./session-snapshot.js";
 import type { NewRowPartial } from "./session-turn-projection.js";
 
 /**
@@ -37,6 +38,7 @@ export interface SessionFrameSnapshotInput {
   queue: QueueState;
   todos: TodoItem[];
   subagents: SubagentProjectionState;
+  backgroundWorks?: BackgroundBashJob[];
   /** 会话目标投影；缺席 = 从未设过（快照不带该键，客户端按 null 处理）。 */
   goal?: GoalState | null;
 }
@@ -49,6 +51,12 @@ export interface SessionFramePublisherDeps {
 
 export class SessionFramePublisher {
   private readonly emitters = new Map<string, Emitter<ConversationFrame>>();
+  private readonly streaming = new Map<string, {
+    fromSeq: number;
+    toSeq: number;
+    delta: Extract<DeltaOp, { op: "row.delta" }>;
+    timer: ReturnType<typeof setTimeout>;
+  }>();
 
   constructor(private readonly deps: SessionFramePublisherDeps) {}
 
@@ -66,6 +74,8 @@ export class SessionFramePublisher {
     }
     const target = emitter;
     return (listener) => {
+      // 先给旧监听者发完已持久化的增量。新监听者从快照水位起步，不重复追加。
+      this.flushStreaming(sessionId);
       const disposable = target.event(listener);
       // snapshot 在订阅**之后**投递：既要保证新订阅者立刻有数据，
       // 也要保证它不会错过 snapshot 与首帧 delta 之间的任何一条。
@@ -80,6 +90,7 @@ export class SessionFramePublisher {
             target.listenerCount() === 0 &&
             this.emitters.get(sessionId) === target
           ) {
+            this.flushStreaming(sessionId, false);
             this.emitters.delete(sessionId);
           }
         },
@@ -162,18 +173,21 @@ export class SessionFramePublisher {
       queue: input.queue,
       todos: input.todos,
       subagents: input.subagents,
+      backgroundWorks: input.backgroundWorks,
       ...(input.goal !== undefined ? { goal: input.goal } : {}),
     });
   }
 
   /** 会话删除后的通道清理；订阅者迟到的 dispose 由上面的 identity 检查兜住。 */
   forget(sessionId: string): void {
+    this.flushStreaming(sessionId, false);
     const emitter = this.emitters.get(sessionId);
     emitter?.dispose();
     this.emitters.delete(sessionId);
   }
 
   dispose(): void {
+    for (const sessionId of this.streaming.keys()) this.flushStreaming(sessionId, false);
     for (const emitter of this.emitters.values()) emitter.dispose();
     this.emitters.clear();
   }
@@ -189,14 +203,49 @@ export class SessionFramePublisher {
    * 进而停在一个更糟的状态。
    */
   private broadcast(sessionId: string, seq: number, deltas: DeltaOp[]): void {
-    const emitter = this.emitters.get(sessionId);
-    if (!emitter || emitter.listenerCount() === 0) return;
+    if (!this.emitters.get(sessionId)?.listenerCount()) return;
+    // 首段是 row.appended，立即发。仅合并连续且目标相同的文本追加，
+    // 结构变化、审批、终态和断档都是硬边界。持久层 seq 不变。
+    const delta = deltas[0];
+    const pending = this.streaming.get(sessionId);
+    if (deltas.length === 1 && delta?.op === "row.delta") {
+      if (pending && pending.toSeq === seq - 1 && pending.delta.rowId === delta.rowId &&
+          pending.delta.path === delta.path && pending.delta.append.length + delta.append.length <= 32768) {
+        pending.toSeq = seq;
+        pending.delta.append += delta.append;
+        return;
+      }
+      this.flushStreaming(sessionId);
+      this.streaming.set(sessionId, {
+        fromSeq: seq - 1, toSeq: seq, delta: { ...delta },
+        timer: setTimeout(() => this.flushStreaming(sessionId), 16),
+      });
+      return;
+    }
+    this.flushStreaming(sessionId);
+    this.emit(sessionId, seq - 1, seq, deltas);
+  }
 
+  private flushStreaming(sessionId: string, deliver = true): void {
+    const pending = this.streaming.get(sessionId);
+    if (!pending) return;
+    clearTimeout(pending.timer);
+    this.streaming.delete(sessionId);
+    if (deliver) this.emit(sessionId, pending.fromSeq, pending.toSeq, [pending.delta]);
+  }
+
+  private emit(sessionId: string, fromSeq: number, seq: number, deltas: DeltaOp[]): void {
+    const emitter = this.emitters.get(sessionId);
+    if (!emitter?.listenerCount()) return;
+    // 只有结构行能携带模型上下文。高频文本追加不做额外映射。
+    const visible = deltas.length === 1 && deltas[0]?.op === "row.delta" ? deltas : deltas.map((op) =>
+      op.op === "row.appended" || op.op === "row.upserted" ? { ...op, row: projectDisplayRow(op.row) } : op,
+    );
     const frame: ConversationFrame = {
       subscriptionId: sessionId,
-      fromSeq: seq - 1,
+      fromSeq,
       toSeq: seq,
-      payload: { kind: "deltas", deltas },
+      payload: { kind: "deltas", deltas: visible },
     };
     if (
       Buffer.byteLength(JSON.stringify(frame), "utf8") >

@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import type { PromptInputSuggestionItem } from "../lib/promptInputTriggers.js";
 import type { SkillMentionItem } from "../lib/skillsMentionProvider.js";
+import type { PluginMentionItem } from "../lib/pluginsMentionProvider.js";
 import type { ComposerSuggestionOption, ComposerSuggestionSection } from "./ComposerSuggestionPanel.js";
 import { t } from "../i18n/messages.js";
 
@@ -11,7 +12,7 @@ import { t } from "../i18n/messages.js";
  * 三种模式共用同一套 PanelOption 池，键盘序号与展示顺序严格同源：
  * - slash：commands（catalog+App）→ skills → subagents 三组；
  * - action：附件动作 + 文件；
- * - mention：文件 + 技能（无候选时隐藏技能组）。
+ * - mention：文件 → 插件 → 技能，保留各自的加载与错误状态。
  */
 
 export type ComposerAssistMode = "action" | "mention" | "slash";
@@ -30,6 +31,8 @@ export interface PanelOption {
   group?: "commands" | "skills" | "subagents";
   /** 子代理候选：选中插入 `@name` plain token（模型侧按类型名解析）。 */
   subagentName?: string;
+  /** 插件候选（mention 面板插件分组）：选中插入 `@name`，冲突禁选。 */
+  plugin?: PluginMentionItem;
 }
 
 export function toSectionOption(option: PanelOption): ComposerSuggestionOption {
@@ -38,6 +41,10 @@ export function toSectionOption(option: PanelOption): ComposerSuggestionOption {
     label: option.label,
     description: option.description,
     content: option.content,
+    ...(option.plugin?.disabled ? { disabled: true } : {}),
+    ...(option.plugin?.disabledReason
+      ? { disabledReason: option.plugin.disabledReason }
+      : {}),
   };
 }
 
@@ -48,15 +55,25 @@ export function buildAssistSections(input: {
   catalogEmpty: boolean;
   fileSearch: { loading: boolean; error: string | null };
   skillSearch: { loading: boolean; error: string | null };
+  pluginSearch: { loading: boolean; error: string | null };
 }): ComposerSuggestionSection[] {
   const { mode, panelOptions } = input;
   const byGroup = (group: PanelOption["group"]) =>
     panelOptions.filter((option) => option.group === group).map(toSectionOption);
   const suggestionOptions = panelOptions
-    .filter((option) => option.action === "suggestion" && !option.skill && !option.subagentName)
+    .filter(
+      (option) =>
+        option.action === "suggestion" &&
+        !option.skill &&
+        !option.subagentName &&
+        !option.plugin,
+    )
     .map(toSectionOption);
   const skillOptions = panelOptions
     .filter((option) => option.skill)
+    .map(toSectionOption);
+  const pluginOptions = panelOptions
+    .filter((option) => option.plugin)
     .map(toSectionOption);
   const attachOptions =
     mode === "action" && input.hasAttachmentAction
@@ -124,7 +141,20 @@ export function buildAssistSections(input: {
       emptyText: t("chat.mention.files.empty"),
       showHeader: false,
     },
-    ...(skillOptions.length > 0
+    ...(pluginOptions.length > 0 || input.pluginSearch.loading || input.pluginSearch.error
+      ? [
+          {
+            id: "plugins",
+            title: t("chat.mention.plugins.title"),
+            options: pluginOptions,
+            loading: input.pluginSearch.loading,
+            errorText: input.pluginSearch.error ?? undefined,
+            emptyText: t("chat.mention.plugins.empty"),
+            showHeader: true,
+          },
+        ]
+      : []),
+    ...(skillOptions.length > 0 || input.skillSearch.loading || input.skillSearch.error
       ? [
           {
             id: "skills",

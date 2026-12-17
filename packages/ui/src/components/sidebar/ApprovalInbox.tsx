@@ -39,7 +39,7 @@ export function ApprovalInbox() {
         />
         {t("approval.inbox")}
         {tasks.length > 0 && (
-          <span className="ml-auto rounded-md bg-[var(--color-selected)] px-1.5 tabular-nums">
+          <span className="ml-auto rounded-md bg-selected px-1.5 tabular-nums">
             {tasks.length}
           </span>
         )}

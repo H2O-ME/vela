@@ -1,7 +1,7 @@
 // composer parity：Esc → stop 的忽略判定（照 ZCode `v4/composer/escapeStop.ts`，
 // 纯函数，无宿主依赖）。
 export function shouldIgnoreEscapeForStopGeneration(event: KeyboardEvent): boolean {
-  if (event.defaultPrevented) {
+  if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.repeat) {
     return true;
   }
 

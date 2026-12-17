@@ -101,7 +101,7 @@ export class AppErrorBoundary extends Component<
         role="alert"
         className="flex h-full min-h-0 justify-center overflow-y-auto bg-[var(--color-background)] p-6"
       >
-        <div className="w-full max-w-xl self-start rounded-2xl border border-[var(--color-danger)]/20 bg-[var(--color-surface)] p-6 shadow-sm">
+        <div className="my-auto w-full max-w-xl rounded-2xl border border-border bg-card p-6 shadow-[var(--shadow-panel)]">
           <div className="flex size-10 items-center justify-center rounded-2xl bg-[var(--color-danger)]/10 text-[var(--color-danger)]">
             <AlertTriangle className="size-5" />
           </div>

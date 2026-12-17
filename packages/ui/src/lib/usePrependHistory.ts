@@ -1,89 +1,99 @@
-import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, type RefObject } from "react";
 import type { ConversationRow } from "@vela/shared";
 import {
-  historyPrefetchTriggerPx,
-  shouldTriggerLoadOlder,
+  historyPrefetchTriggerPx, prependScrollAdjustment, prependVirtualAnchorAdjustment,
+  shouldTriggerLoadOlder, type PrependVirtualAnchor,
 } from "./timelineScrollAnchor.js";
 
-/**
- * 向上补拉历史：到顶预取 + 前插锚定（ZCode `ConversationTimeline` 的两段逻辑）。
- *
- * 抽成 hook 的原因：这两段共享同一份"触发时基线"状态，分散在组件里既过不了
- * 600 行上限，也让"何时记基线 / 何时补偿"两个决策离得太远。
- *
- * 前插锚定用**首行 id 是否变小**作为门，而不是"任意 rows 变化"：
- * 补拉在途期间流式 delta 也会改 rows，只按高度差补偿会把流式增长误当成前插，
- * 视口整体上跳（ZCode `prependScrollAdjustment` 同样要求 `nextFirstRowId < prevFirstRowId`）。
- */
-export function usePrependHistory(input: {
+type Measurement = { key: string | number | bigint; start: number; end: number };
+interface HistoryInput {
   rows: readonly ConversationRow[];
-  scroller: React.RefObject<HTMLDivElement | null>;
+  scroller: RefObject<HTMLDivElement | null>;
   hasOlder: boolean;
   loadingOlder: boolean;
   onLoadOlder?: () => void;
-}): () => void {
-  const { rows, scroller, hasOlder, loadingOlder, onLoadOlder } = input;
-  const baselineRef = useRef<{
-    firstRowId: number | null;
-    scrollHeight: number;
+  sessionId: string | null;
+  virtualSize: number;
+  following: RefObject<boolean>;
+  virtualizer: {
+    getVirtualItemForOffset(offset: number): Measurement | undefined;
+    measurementsCache: readonly Measurement[];
+  };
+}
+
+function captureAnchor(current: HistoryInput, element: HTMLElement): PrependVirtualAnchor | null {
+  const top = element.scrollTop;
+  const item = current.virtualizer.getVirtualItemForOffset(top);
+  if (!item || top >= item.end) return null;
+  return { key: String(item.key), start: item.start, offsetTop: item.start - top };
+}
+
+/** 对齐 ConversationTimeline 的稳定轮锚点，前插时旧轮可能已经离开虚拟窗口。 */
+export function usePrependHistory(input: HistoryInput): () => void {
+  const { rows, scroller, sessionId, virtualSize, following, loadingOlder, virtualizer } = input;
+  const latest = useRef(input);
+  const pending = useRef<{
+    sessionId: string | null;
+    firstRowId: number;
+    virtualSize: number;
+    height: number;
+    anchor: PrependVirtualAnchor | null;
   } | null>(null);
-  const rowsRef = useRef(rows);
-  rowsRef.current = rows;
-  const hasOlderRef = useRef(hasOlder);
-  const loadingOlderRef = useRef(loadingOlder);
-  hasOlderRef.current = hasOlder;
-  loadingOlderRef.current = loadingOlder;
+  useLayoutEffect(() => { latest.current = input; });
 
   const trigger = useCallback(() => {
     const element = scroller.current;
-    if (!element || !onLoadOlder) return;
-    if (!hasOlderRef.current || loadingOlderRef.current) return;
-    baselineRef.current = {
-      firstRowId: rowsRef.current[0]?.rowId ?? null,
-      scrollHeight: element.scrollHeight,
+    const current = latest.current;
+    const firstRowId = current.rows[0]?.rowId;
+    if (!element || pending.current || !current.onLoadOlder || !current.hasOlder || current.loadingOlder || firstRowId == null) return;
+    pending.current = {
+      sessionId: current.sessionId, firstRowId, virtualSize: current.virtualSize,
+      height: element.scrollHeight, anchor: captureAnchor(current, element),
     };
-    onLoadOlder();
-  }, [onLoadOlder, scroller]);
+    current.onLoadOlder();
+  }, [scroller]);
 
-  // 到顶触发（ZCode `shouldTriggerLoadOlder` + 两屏预取）。按钮是同一入口，
-  // 覆盖"内容不足一屏滚不动、scroll 事件永不触发"的情形。
   useEffect(() => {
     const element = scroller.current;
     if (!element) return;
     const onScroll = () => {
-      if (
-        shouldTriggerLoadOlder({
-          scrollTop: element.scrollTop,
-          canLoadOlder: hasOlderRef.current,
-          loadingOlder: loadingOlderRef.current,
-          triggerPx: historyPrefetchTriggerPx(element.clientHeight),
-        })
-      ) {
-        trigger();
+      const current = latest.current;
+      if (pending.current && current.loadingOlder) {
+        // 网络请求在途时仍允许继续阅读，保留最后一次阅读位置。
+        pending.current.anchor = captureAnchor(current, element);
+        return;
       }
+      if (!following.current && shouldTriggerLoadOlder({
+        scrollTop: element.scrollTop, canLoadOlder: current.hasOlder, loadingOlder: current.loadingOlder,
+        triggerPx: historyPrefetchTriggerPx(element.clientHeight),
+      })) trigger();
     };
     element.addEventListener("scroll", onScroll, { passive: true });
     return () => element.removeEventListener("scroll", onScroll);
-  }, [scroller, trigger]);
+  }, [scroller, following, trigger]);
 
+  const firstRowId = rows[0]?.rowId ?? null;
   useLayoutEffect(() => {
-    const baseline = baselineRef.current;
-    if (baseline === null) return;
+    const baseline = pending.current;
     const element = scroller.current;
-    if (!element) return;
-    const firstRowId = rows[0]?.rowId ?? null;
-    // 尚未前移（请求在途 / 返回空页）：保留基线，等真正前插或窗口被替换。
-    if (baseline.firstRowId === null || firstRowId === baseline.firstRowId) {
+    if (!baseline || !element) return;
+    if (baseline.sessionId === sessionId && firstRowId === baseline.firstRowId && loadingOlder) {
+      baseline.virtualSize = virtualSize;
+      baseline.height = element.scrollHeight;
       return;
     }
-    baselineRef.current = null;
-    // 窗口被整体替换（resync / 切会话）时首行不是"更早"，不做补偿。
-    if (firstRowId === null || firstRowId >= baseline.firstRowId) return;
-    element.scrollTop += Math.max(
-      0,
-      element.scrollHeight - baseline.scrollHeight,
-    );
-  }, [rows, scroller]);
-
+    pending.current = null;
+    if (baseline.sessionId !== sessionId || following.current || firstRowId == null || firstRowId >= baseline.firstRowId) return;
+    const anchor = baseline.anchor;
+    const match = anchor && virtualizer.measurementsCache.find((item) => String(item.key) === anchor.key);
+    const adjustment = anchor && match
+      ? prependVirtualAnchorAdjustment(anchor, { ...anchor, start: match.start }, element.scrollTop)
+      : prependScrollAdjustment({
+          prevFirstRowId: baseline.firstRowId, nextFirstRowId: firstRowId,
+          prevTotalSize: virtualizer.measurementsCache.length ? baseline.virtualSize : baseline.height,
+          nextTotalSize: virtualizer.measurementsCache.length ? virtualSize : element.scrollHeight,
+        });
+    if (adjustment) element.scrollTop += adjustment;
+  }, [firstRowId, scroller, sessionId, virtualSize, following, loadingOlder, virtualizer]);
   return trigger;
 }

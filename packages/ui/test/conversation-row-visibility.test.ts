@@ -32,7 +32,7 @@ test("有内容的正文行可见", () => {
   assert.equal(isVisibleWorkRow(textRow("\n\n当前可用工具")), true);
 });
 
-test("非正文行一律可见（reasoning / toolCall 等由各自渲染器处理空态）", () => {
+test("空的流式思考不占位，首字到达或结束后保留思考行", () => {
   const reasoning: ConversationRow = {
     rowId: 2,
     turnId: "turn_1",
@@ -41,5 +41,7 @@ test("非正文行一律可见（reasoning / toolCall 等由各自渲染器处�
     text: "",
     state: "complete",
   };
+  assert.equal(isVisibleWorkRow({ ...reasoning, state: "streaming" }), false);
+  assert.equal(isVisibleWorkRow({ ...reasoning, state: "streaming", text: "分析" }), true);
   assert.equal(isVisibleWorkRow(reasoning), true);
 });

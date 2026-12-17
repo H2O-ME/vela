@@ -6,8 +6,7 @@ import {
   getChatToolbarShortcutKey,
   getNextConfigSelectValue,
 } from "../lib/toolbarShortcuts.js";
-import { resolveModelThoughtOption } from "../lib/modelThoughtOption.js";
-import { pickDefaultModel } from "../lib/providerSelection.js";
+import { resolveComposerModel } from "../lib/providerSelection.js";
 import { requestPermissionModeChange, permissionScopeKey } from "../store/yoloConfirmation.js";
 
 /**
@@ -45,7 +44,7 @@ export function useToolbarShortcuts(enabled: boolean): {
   const draftModel = useVelaStore((state) => state.draftModel);
   const preferredModel = useVelaStore((state) => state.preferredModel);
   const patchActiveSession = useVelaStore((state) => state.patchActiveSession);
-  const setDraftModel = useVelaStore((state) => state.setDraftModel);
+  const chooseModel = useVelaStore((state) => state.chooseModel);
   const setDraftPermissionMode = useVelaStore(
     (state) => state.setDraftPermissionMode,
   );
@@ -86,18 +85,8 @@ export function useToolbarShortcuts(enabled: boolean): {
       }
 
       // thought：按目录声明顺序循环，写入当前选模的完整对象。
-      const selection: ModelSelection | null =
-        session ? session.model : pickDefaultModel(providers, draftModel, null, preferredModel);
-      if (!selection) return;
-      const option = resolveModelThoughtOption({
-        providers,
-        providerId: selection.providerId,
-        modelId: selection.modelId,
-        currentValue: selection.options?.reasoningLevel,
-      });
-      if (!option) return;
-      // 照 ZCode `getNextThoughtLevelValue`：单档位/无档位不循环。
-      if (option.options.length < 2) return;
+      const { selection, thought: option } = resolveComposerModel(providers, session, draftModel, preferredModel);
+      if (!selection || !option || option.options.length < 2) return;
       const next = getNextConfigSelectValue(
         option.options.map((entry) => entry.value),
         option.currentValue || undefined,
@@ -108,8 +97,7 @@ export function useToolbarShortcuts(enabled: boolean): {
         modelId: selection.modelId,
         options: { ...selection.options, reasoningLevel: next },
       };
-      if (session) void patchActiveSession({ model: nextSelection });
-      else setDraftModel(nextSelection);
+      void chooseModel(nextSelection);
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
@@ -124,7 +112,7 @@ export function useToolbarShortcuts(enabled: boolean): {
     draftModel,
     preferredModel,
     patchActiveSession,
-    setDraftModel,
+    chooseModel,
     setDraftPermissionMode,
   ]);
 

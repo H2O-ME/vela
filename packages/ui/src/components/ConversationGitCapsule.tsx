@@ -1,155 +1,82 @@
-import { useEffect, useRef, useState } from "react";
-import { FileDiff } from "lucide-react";
-import { useVelaServices, useVelaStore } from "../store/StoreProvider.js";
+import { FileDiff, GitBranch } from "lucide-react";
+import type { GitFileChange } from "@vela/shared";
 import { t } from "../i18n/messages.js";
-import { cn } from "../lib/cn.js";
-import {
-  getGitStatusIndicator,
-  getGitStatusTextClassName,
-  resolveWorkspaceFileGitStatus,
-} from "../lib/gitStatus.js";
-import { MenuPopover } from "./ui/menu-popover.js";
+import { FileDisplayIcon, FileDisplayInline, resolveFileDisplayDescriptor } from "../lib/fileDisplay.js";
+import { getGitStatusIndicator, getGitStatusTextClassName, resolveWorkspaceFileGitStatus } from "../lib/gitStatus.js";
+import type { GitReviewTarget } from "../lib/sidePaneTabs.js";
+import { StatusCapsule, StatusCapsuleTitle } from "./ComposerStatusRow.js";
+import { useGitChanges } from "./GitStatusRepositoryContext.js";
+import { ScrollFadeViewport } from "./ui/scroll-fade-viewport.js";
+import { Button } from "./ui/button.js";
 
-/**
- * Git 变更胶囊（照 ZCode `ConversationStatusPanel` 的 `StatusCapsule id="git"`）。
- *
- * 挂在 composer 状态行，与计划/活动胶囊同形（h-8 全圆药丸）；有未提交变更才出现
- * （ZCode `canGit` 同判据：是仓库且有变更文件）。文案「N 个文件已更改」+ 状态计数，
- * 展开列出变更文件，点击走 onOpenFilePreview（ZCode gitData.openChange 同职责）。
- *
- * 偏离 ZCode：Vela 的 `git.status` 只返回路径 + porcelain code，没有逐文件
- * +A/−D 行数，因此次级信息显示 M/A/D 状态计数而非增删行数；分支名由
- * ComposerWorkspaceHeader 展示，胶囊不重复。
- */
-export function ConversationGitCapsule({
-  onOpenFilePreview,
-}: {
-  onOpenFilePreview?: (relativePath: string) => void;
-}) {
-  const { gitService } = useVelaServices();
-  const rootPath = useVelaStore((state) =>
-    state.projects.find((project) => project.id === state.activeProjectId)
-      ?.rootPath ?? null,
-  );
-  const phase = useVelaStore((state) => state.control.phase);
-  const [error, setError] = useState<string | null>(null);
-  const [files, setFiles] = useState<Array<{ path: string; status: string }>>(
-    [],
-  );
-  const [open, setOpen] = useState(false);
-  const triggerRef = useRef<HTMLButtonElement>(null);
-
-  useEffect(() => {
-    setError(null);
-    if (!rootPath) {
-      setFiles([]);
-      return;
-    }
-    let disposed = false;
-    // 项目和阶段变化时查询，流式文字增量不触发 Git 子进程。
-    void gitService
-      .status({ rootPath })
-      .then((result) => {
-        if (disposed) return;
-        setFiles(result.isRepository ? result.files : []);
-      })
-      .catch((error: unknown) => {
-        if (!disposed) {
-          setFiles([]);
-          setError(error instanceof Error ? error.message : String(error));
-        }
-      });
-    return () => {
-      disposed = true;
-    };
-  }, [gitService, rootPath, phase]);
-
-  if (error) return <span role="status" title={error} className="max-w-72 truncate text-ui-xs text-[var(--color-foreground-subtle)]">{error}</span>;
-  if (files.length === 0) return null;
-
-  // 浮层向上展开（side="top"，照 ZCode ConversationStatusPanel）：胶囊在
-  // composer 之上，向下开会直接盖住输入框与队列面板。
-
-  const counts = files.reduce(
-    (acc, file) => {
-      const kind = resolveWorkspaceFileGitStatus(file.status);
-      if (kind === "added" || kind === "untracked") acc.added += 1;
-      else if (kind === "deleted") acc.deleted += 1;
-      else acc.modified += 1;
-      return acc;
-    },
-    { added: 0, deleted: 0, modified: 0 },
-  );
-
+function ChangeStats({ added, removed }: { added: number; removed: number }) {
   return (
-    <div className="relative flex min-w-0 items-center">
-      <button
-        ref={triggerRef}
-        type="button"
-        aria-haspopup="menu"
-        aria-expanded={open}
-        title={t("chat.capsule.gitTooltip")}
-        onClick={() => setOpen((value) => !value)}
-        className="flex h-8 shrink-0 items-center gap-1.5 rounded-full border border-[var(--color-border)] bg-[var(--color-input)] px-3 text-ui-base text-[var(--color-foreground)] shadow-[var(--shadow-composer)] backdrop-blur-sm transition-colors hover:bg-[var(--color-surface-hover)]"
-      >
-        <FileDiff className="size-4 shrink-0 text-[var(--color-foreground-subtle)]" strokeWidth={1.8} />
-        <span className="whitespace-nowrap">
-          {t("chat.capsule.files", { count: files.length })}
-        </span>
-        {/* Vela 的 git.status 不含逐文件增删行数，次级信息只能显示状态计数；
-            用 A/D 前缀而非 +/−，避免被误读成 diff 行数（ZCode 那里是真实行数）。 */}
-        <span className="flex items-center gap-1 text-ui-xs">
-          {counts.added > 0 ? (
-            <span className="text-[var(--color-git-added)]">A{counts.added}</span>
-          ) : null}
-          {counts.deleted > 0 ? (
-            <span className="text-[var(--color-git-deleted)]">D{counts.deleted}</span>
-          ) : null}
-        </span>
-      </button>
+    <span className="flex shrink-0 items-center gap-1 tabular-nums">
+      <span className="text-diff-added">+{added}</span>
+      <span className="text-diff-removed">−{removed}</span>
+    </span>
+  );
+}
 
-      <MenuPopover
-        open={open}
-        onClose={() => setOpen(false)}
-        anchorRef={triggerRef}
-        align="center"
-        side="top"
-        // 尺寸照 ZCode 状态胶囊 PopoverContent：w-80 + 视口宽上限 + 60dvh 高上限。
-        className="max-h-[min(60dvh,26rem)] w-80 max-w-[calc(100vw-1.5rem)] overflow-y-auto"
-      >
-        <div className="px-2 py-1 text-ui-sm text-[var(--color-foreground-subtle)]">
-          {t("chat.capsule.gitTitle")}
-        </div>
-        {files.map((file) => {
-          const kind = resolveWorkspaceFileGitStatus(file.status);
-          return (
-            <button
-              key={file.path}
-              type="button"
-              disabled={!onOpenFilePreview}
-              title={file.path}
-              onClick={() => {
-                setOpen(false);
-                onOpenFilePreview?.(file.path);
-              }}
-              className={cn(
-                "flex w-full items-center gap-2 rounded-lg p-2 text-left text-ui-base hover:bg-[var(--color-surface-hover)]",
-                "disabled:pointer-events-none",
-              )}
-            >
-              <span
-                className={cn(
-                  "w-4 shrink-0 font-mono text-ui-xs",
-                  kind ? getGitStatusTextClassName(kind) : "",
-                )}
-              >
-                {kind ? getGitStatusIndicator(kind) : "M"}
-              </span>
-              <span className="min-w-0 flex-1 truncate">{file.path}</span>
-            </button>
-          );
-        })}
-      </MenuPopover>
-    </div>
+export function GitChangeLabel({ file }: { file: GitFileChange }) {
+  const kind = resolveWorkspaceFileGitStatus(file.status);
+  return (
+    <>
+      <FileDisplayInline path={file.path} options={{
+        showFilePath: true, className: "flex min-w-0 flex-1 items-center gap-2",
+        fileNameClassName: "max-w-[70%] shrink-0 truncate text-ui-base last:max-w-full last:shrink",
+        filePathClassName: "min-w-0 truncate text-ui-caption text-foreground-subtlest",
+      }} />
+      {file.added + file.removed > 0 ? <ChangeStats {...file} /> : kind && (
+        <span className={getGitStatusTextClassName(kind)}>{getGitStatusIndicator(kind)}</span>
+      )}
+    </>
+  );
+}
+
+export function ConversationGitCapsule({ onOpenGitReview }: { onOpenGitReview(target: GitReviewTarget): void }) {
+  const { result } = useGitChanges();
+  if (!result?.changes.length) return null;
+  const { changes, branch } = result;
+  const counts = changes.reduce((sum, file) => ({ added: sum.added + file.added, removed: sum.removed + file.removed }), { added: 0, removed: 0 });
+  const count = new Set(changes.map((file) => file.path)).size;
+  const sources = ["unstaged", "staged"] as const;
+  return (
+    <StatusCapsule id="git" label={t("chat.capsule.files", { count })} title={t("chat.capsule.gitTooltip")}
+      icon={<FileDiff className="size-4" />} secondary={<ChangeStats {...counts} />}>
+      {(close) => (
+        <>
+          <ScrollFadeViewport className="-mx-2 max-h-64 flex-none overscroll-y-contain px-2">
+            {sources.flatMap((sourceId) => changes.filter((file) => file.sourceId === sourceId).map((file) => {
+              const { fileIconSrc, fileName } = resolveFileDisplayDescriptor(file.path);
+              const title = `${file.path} · ${t(`git.source.${sourceId}`)}`;
+              return (
+                <button key={`${sourceId}:${file.path}`} type="button" title={title} aria-label={title}
+                  className="flex w-full items-center gap-2 rounded-lg p-2 text-left text-ui-base hover:bg-hover focus-visible:bg-hover"
+                  onClick={() => { close(); onOpenGitReview({ sourceId, path: file.path }); }}>
+                  <FileDisplayIcon src={fileIconSrc} size={16} className="shrink-0" />
+                  <span className="min-w-0 flex-1 truncate">{fileName}</span>
+                  {file.added + file.removed > 0 && <ChangeStats {...file} />}
+                </button>
+              );
+            }))}
+          </ScrollFadeViewport>
+          <div className="shrink-0">
+            <div aria-hidden className="my-1 border-t-[0.5px] border-border/50" />
+            <Button variant="ghost" data-status-git-view-all=""
+              className="h-8 w-full justify-start gap-2 rounded-lg border-0 px-2 text-left text-ui-base font-normal text-foreground"
+              onClick={() => { close(); onOpenGitReview({ sourceId: changes.some((file) => file.sourceId === "unstaged") ? "unstaged" : "staged" }); }}>
+              <FileDiff className="size-4" />
+              <span className="min-w-0 flex-1 text-left">{t("chat.statusPanel.viewAllChanges")}</span>
+              <span className="shrink-0 text-ui-sm text-foreground-subtle">{count}</span>
+            </Button>
+            {branch && <div title={branch} className="flex h-8 w-full min-w-0 items-center gap-2 px-2 text-ui-base">
+              <GitBranch className="size-4 shrink-0" />
+              <StatusCapsuleTitle title={branch} />
+            </div>}
+          </div>
+        </>
+      )}
+    </StatusCapsule>
   );
 }

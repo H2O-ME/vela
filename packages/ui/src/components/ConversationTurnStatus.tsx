@@ -25,7 +25,7 @@ export function WorkingIndicator({ startedAt }: { startedAt: number | null }) {
       className="inline-flex w-fit items-center gap-2 text-ui-base text-[var(--color-foreground-subtle)]"
     >
       <LoaderCircle
-        className="size-4 shrink-0 animate-spin"
+        className="size-3.5 shrink-0 motion-safe:animate-spin"
         strokeWidth={2}
         aria-hidden="true"
       />
@@ -53,15 +53,19 @@ export function TurnHistoryStatus({
   collapsible: boolean;
   onToggle: () => void;
 }) {
-  const label = workStatusLabel(header);
+  const running = header.state === "running";
+  const now = useSecondClock(running);
+  const label = running
+    ? t("chat.history.workingFor", { duration: formatWorkDuration(Math.max(0, now - header.startedAt)) })
+    : workStatusLabel(header);
   const content = (
     <>
-      <span className="truncate">{label}</span>
+      <span className={cn("truncate", running && "animated-gradient-text")}>{label}</span>
       {collapsible ? (
         <ChevronRight
           aria-hidden="true"
           className={cn(
-            "size-4 shrink-0 text-[var(--color-foreground-subtlest)] opacity-70 transition-transform duration-200",
+            "size-4 shrink-0 text-foreground-subtlest transition-transform duration-150 group-hover/history-message:text-foreground motion-reduce:transition-none",
             open ? "rotate-90" : "rotate-0",
           )}
           strokeWidth={2}
@@ -71,18 +75,18 @@ export function TurnHistoryStatus({
   );
 
   return (
-    <div className="flex w-full flex-wrap items-center justify-between gap-2 border-b border-[var(--color-border)]/50 pb-2">
+    <div className="flex w-full min-w-0 flex-wrap items-center justify-between gap-2 border-b border-border/50 pb-2">
       {collapsible ? (
         <button
           type="button"
           aria-expanded={open}
           onClick={onToggle}
-          className="group/history-message inline-flex max-w-full items-center gap-2 text-left text-ui-base text-[var(--color-foreground-subtle)] transition-colors focus-visible:outline-none"
+          className="summary-hover-text group/history-message inline-flex max-w-full cursor-pointer items-center gap-2 text-left text-ui-base tabular-nums text-foreground-subtle"
         >
           {content}
         </button>
       ) : (
-        <span className="inline-flex max-w-full items-center gap-2 text-ui-base text-[var(--color-foreground-subtle)]">
+        <span className="inline-flex max-w-full items-center text-ui-base tabular-nums text-foreground-subtle">
           {content}
         </span>
       )}

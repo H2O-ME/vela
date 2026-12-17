@@ -5,12 +5,12 @@ import { useVelaStore } from "../store/StoreProvider.js";
 import { useAddProject } from "../lib/useAddProject.js";
 import {
   isPrimaryModifier,
+  isShortcutEventNoise,
   matchesShortcut,
 } from "../lib/keyboardShortcuts.js";
 import { Sidebar, SidebarDragRegion } from "./Sidebar.js";
 import { SidebarTaskRow } from "./SidebarTaskRow.js";
 import { EmptyProjects } from "./sidebar/SidebarParts.js";
-import { PluginStoreDialog } from "./sidebar/PluginStoreDialog.js";
 import { SidebarSessionViews } from "./sidebar/SidebarSessionViews.js";
 import {
   ProjectContextItems,
@@ -65,6 +65,8 @@ export function ProjectSidebar({
   onToggleSidebar,
   onOpenCommandCenter,
   shortcutsEnabled = true,
+  onTogglePluginStore,
+  pluginStoreActive = false,
 }: {
   onOpenSettings(): void;
   onToggleSidebar?(): void;
@@ -72,6 +74,9 @@ export function ProjectSidebar({
   onOpenCommandCenter?(): void;
   /** 设置页覆盖工作区时关闭全局快捷键，避免 Ctrl+K 同时打开两个搜索框。 */
   shortcutsEnabled?: boolean;
+  /** 插件市场主视图切换（ZCode 同职责：侧栏只展示选中态，路由由 Shell 持有）。 */
+  onTogglePluginStore?(): void;
+  pluginStoreActive?: boolean;
 }) {
   const projects = useVelaStore((state) => state.projects);
   const sessions = useVelaStore((state) => state.sessions);
@@ -90,7 +95,6 @@ export function ProjectSidebar({
   const removeSession = useVelaStore((state) => state.removeSession);
 
   const { adding, addProject: handleAddProject } = useAddProject();
-  const [pluginStoreOpen, setPluginStoreOpen] = useState(false);
   const [view, setView] = useState<ProjectSidebarView>(readProjectSidebarView);
   // 任务列表分页（照 ZCode `ProjectTaskRows` 的 pageSize 逻辑）：
   // timeline/unread 每页 20 累增，pinned 视图前 20 与全量间切换。
@@ -181,7 +185,8 @@ export function ProjectSidebar({
   useEffect(() => {
     if (!shortcutsEnabled) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.shiftKey || event.altKey || !isPrimaryModifier(event)) return;
+      if (isShortcutEventNoise(event) || event.shiftKey || event.altKey || !isPrimaryModifier(event)) return;
+      if (event.target instanceof Element && event.target.closest('[role="dialog"], [role="menu"]')) return;
       if (!matchesShortcut(event, "KeyN")) return;
       event.preventDefault();
       if (activeProjectId) void startNewTask();
@@ -373,49 +378,45 @@ export function ProjectSidebar({
     <Sidebar>
       <SidebarDragRegion onToggleSidebar={onToggleSidebar} />
 
-      {/* 对齐 ZCode ProjectSidebarNavigation：px-2 py-3，行高 h-8，快捷键靠右。 */}
-      <div className="flex flex-none flex-col gap-1 px-2 py-3 app-no-drag">
+      {/* 新建任务入口与下方导航项共用左侧图标基线。 */}
+      <div className="flex flex-none flex-col gap-1 px-2 pb-3 pt-1 app-no-drag">
         <button
           type="button"
           disabled={!activeProjectId}
           // 没有项目时 Vela 无法建会话：禁用按钮必须说明原因，不能让点击没有反应。
           title={activeProjectId ? undefined : t("vela.newTaskRequiresProject")}
           onClick={() => void startNewTask()}
-          className="inline-flex h-8 w-full shrink-0 cursor-pointer items-center justify-stretch gap-2 overflow-hidden rounded-lg pl-2.5 pr-2.5 text-left transition-colors hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-foreground)] disabled:cursor-not-allowed disabled:text-[var(--color-foreground-subtlest)] disabled:hover:bg-transparent disabled:hover:text-[var(--color-foreground-subtlest)]"
+          className="inline-flex min-h-8 w-full shrink-0 items-center gap-2 rounded-lg px-2.5 text-left font-medium text-foreground transition-colors hover:bg-hover enabled:active:bg-selected disabled:cursor-not-allowed disabled:text-foreground-subtlest"
         >
           <span className="flex min-w-0 flex-1 items-center gap-2 text-ui-base">
             <MessageCirclePlus className="size-4 shrink-0" strokeWidth={1.8} />
             <span className="truncate">{t("taskList.newThread")}</span>
-            <span className="ml-auto shrink-0 text-ui-xs font-normal text-[var(--color-foreground-subtlest)]">
+            <kbd className="ml-auto shrink-0 font-sans text-ui-sm font-normal text-foreground-subtle">
               {shortcutLabel}
-            </span>
+            </kbd>
           </span>
         </button>
         {/* 「添加项目」不是导航行：照 ZCode 放进项目分区标题的 action（见下方分区头），
             导航块只剩新建任务 + 插件市场（自动化子系统一期无，据实裁剪）。 */}
         <button
           type="button"
-          aria-pressed={pluginStoreOpen}
+          aria-pressed={pluginStoreActive}
           data-testid="plugin-store-sidebar-open"
-          onClick={() => setPluginStoreOpen(true)}
-          className="inline-flex h-8 w-full shrink-0 cursor-pointer items-center gap-2 overflow-hidden rounded-lg px-2.5 text-left text-[var(--color-foreground)] transition-colors hover:bg-[var(--color-surface-hover)]"
+          onClick={() => onTogglePluginStore?.()}
+          className={
+            pluginStoreActive
+              ? "inline-flex h-8 w-full shrink-0 cursor-pointer items-center gap-2 overflow-hidden rounded-lg bg-selected px-2.5 text-left text-selected-foreground transition-colors hover:bg-selected"
+              : "inline-flex h-8 w-full shrink-0 cursor-pointer items-center gap-2 overflow-hidden rounded-lg px-2.5 text-left text-[var(--color-foreground)] transition-colors hover:bg-[var(--color-surface-hover)]"
+          }
         >
           <Blocks className="size-4 shrink-0" strokeWidth={1.8} />
           <span className="min-w-0 truncate text-ui-base">
             {t("workspace.openPluginsSettings")}
           </span>
         </button>
-        <PluginStoreDialog
-          open={pluginStoreOpen}
-          workspacePath={
-            projects.find((project) => project.id === activeProjectId)
-              ?.rootPath ?? null
-          }
-          onClose={() => setPluginStoreOpen(false)}
-        />
       </div>
 
-      <div className="flex min-h-0 flex-1 flex-col border-t border-[var(--color-border)]/50 pt-3">
+      <div className="flex min-h-0 flex-1 flex-col pt-1">
         <ProjectSidebarHeader
           view={view}
           onChangeView={changeView}
@@ -484,7 +485,7 @@ export function ProjectSidebar({
       </div>
 
       {/* 对齐 ZCode WorkspaceSidebarFooter：ZCode 这里是账号区，Vela 无账号体系，放 Settings。 */}
-      <footer className="flex flex-none flex-col gap-2.5 px-4 pb-4 pt-2 app-no-drag">
+      <footer className="flex flex-none flex-col border-t border-border px-2 py-2 app-no-drag">
         <button
           type="button"
           onClick={onOpenSettings}

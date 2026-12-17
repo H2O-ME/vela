@@ -47,7 +47,8 @@ export function ConversationFileSummary({
   const summary = header.fileChanges;
   const rewindLocked = useVelaStore(
     (state) =>
-      state.control.phase === "running" || state.subagents.running.length > 0 || state.pendingInteractions.length > 0,
+      state.control.phase === "running" || state.subagents.running.length > 0 ||
+      state.backgroundWorks.some((work) => work.status === "running") || state.pendingInteractions.length > 0,
   );
   const interrupted = summary?.state === "interrupted";
   const reverted = summary?.state === "reverted";
@@ -151,8 +152,8 @@ export function ConversationFileSummary({
 
   return (
     <>
-      <div className="overflow-hidden rounded-xl border border-[var(--color-border)] bg-[var(--color-card)]">
-        <div className="flex h-10 items-center justify-between gap-3 px-2 transition-colors hover:bg-[var(--color-hover)]">
+      <div className="overflow-hidden rounded-xl border border-border bg-card shadow-none">
+        <div className="flex h-10 items-center justify-between gap-3 px-2 transition-colors hover:bg-hover">
           <button
             type="button"
             aria-expanded={open}
@@ -174,10 +175,10 @@ export function ConversationFileSummary({
             />
             <span className="min-w-0 truncate font-medium">{changedLabel}</span>
             <span className="shrink-0 tabular-nums">
-              <span className="text-[var(--color-success)]">
+              <span className="text-diff-added">
                 +{summary.additions}
               </span>{" "}
-              <span className="text-[var(--color-danger)]">
+              <span className="text-diff-removed">
                 -{summary.deletions}
               </span>
             </span>
@@ -285,12 +286,12 @@ export function ConversationFileSummary({
                     </div>
                     <span className="flex shrink-0 items-center gap-2 tabular-nums text-ui-base">
                       {item.additions > 0 ? (
-                        <span className="text-[var(--color-success)]">
+                        <span className="text-diff-added">
                           +{item.additions}
                         </span>
                       ) : null}
                       {item.deletions > 0 ? (
-                        <span className="text-[var(--color-danger)]">
+                        <span className="text-diff-removed">
                           -{item.deletions}
                         </span>
                       ) : null}
@@ -385,7 +386,7 @@ function RewindDialog({
         role="dialog"
         aria-modal="true"
         aria-labelledby="file-rewind-dialog-title"
-        className="w-full max-w-lg rounded-xl border border-[var(--color-border)] bg-[var(--color-panel)] p-4 shadow-[var(--shadow-menu)] animate-in fade-in-0 zoom-in-95 duration-100"
+        className="w-full max-w-lg rounded-xl border border-border bg-popover p-4 shadow-[var(--shadow-menu)] animate-in fade-in-0 zoom-in-95 duration-100"
       >
         <h2
           id="file-rewind-dialog-title"
@@ -438,10 +439,10 @@ function RewindDialog({
                       {item.relativePath}
                     </span>
                     <span className="shrink-0 tabular-nums text-ui-sm">
-                      <span className="text-[var(--color-success)]">
+                      <span className="text-diff-added">
                         +{item.additions}
                       </span>{" "}
-                      <span className="text-[var(--color-danger)]">
+                      <span className="text-diff-removed">
                         -{item.deletions}
                       </span>
                     </span>

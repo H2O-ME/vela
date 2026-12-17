@@ -11,6 +11,7 @@ import { createServiceDescriptor } from "../descriptors.js";
  */
 export interface IProviderService {
   list(): Promise<ProviderView[]>;
+  discoverModels(input: import("@vela/shared").ProviderDiscoveryInput): Promise<import("@vela/shared").ProviderDiscoveryResult>;
   /**
    * 首选模型偏好（向导验证并选用后记住；审计 A2）。
    *
@@ -21,22 +22,7 @@ export interface IProviderService {
   /** 记住首选模型（传入完整 ModelSelection JSON）；null = 清除偏好。 */
   setPreferredModel(input: { value: string | null }): Promise<void>;
   connectCloudModel(input: CloudModelSetupInput): Promise<CloudModelSetupResult>;
-  upsert(input: {
-    id?: string;
-    name: string;
-    kind: string;
-    baseUrl?: string | null;
-    /** 空字符串或缺省表示"保留现有密钥"；UI 从不回传密钥本体。 */
-    apiKey?: string;
-    models?: Array<{
-      id: string;
-      name: string;
-      contextWindow: number | null;
-      supportsTools: boolean;
-      enabled: boolean;
-    }>;
-    enabled?: boolean;
-  }): Promise<ProviderView>;
+  upsert(input: import("@vela/shared").ProviderUpsertInput): Promise<ProviderView>;
   remove(input: { providerId: string }): Promise<{ ok: true }>;
   /** Provider 视图的实时源（ZCode onDidChange 双通道）：upsert / remove 都推。 */
   onDynamicProviderChanged(params: Record<string, never>): Event<ProviderChange>;

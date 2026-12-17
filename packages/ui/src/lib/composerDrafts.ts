@@ -51,11 +51,9 @@ export function readComposerDrafts(): Record<string, string> {
 export function writeComposerDrafts(drafts: Record<string, string>): void {
   if (typeof localStorage === "undefined") return;
   try {
-    if (Object.keys(drafts).length === 0) {
-      localStorage.removeItem(STORAGE_KEY);
-    } else {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(drafts));
-    }
+    const entries = Object.entries(drafts).filter(([, text]) => text.trim().length > 0);
+    if (entries.length === 0) localStorage.removeItem(STORAGE_KEY);
+    else localStorage.setItem(STORAGE_KEY, JSON.stringify(Object.fromEntries(entries)));
   } catch {
     // 持久化失败只影响下次启动能否恢复草稿；内存状态仍然可用。
   }
@@ -67,8 +65,7 @@ export function writeComposerDrafts(drafts: Record<string, string>): void {
  * 模块级单例：所有 scope 共用同一防抖窗口与同一 pending 快照——
  * 按键只更新 pending 并重置 350ms 计时；`pagehide`/`blur` 触发
  * `flushPendingComposerDrafts` 立即落盘尚未到期的那一拍。
- * 发送后清草稿走 `cancelPendingComposerDrafts` 取消未落盘的写入，
- * 避免已发送文本在 350ms 内被"复活"回草稿。
+ * 发送成功用删除后的整份快照替换 pending，避免旧文本再次落盘。
  */
 let pendingDrafts: Record<string, string> | null = null;
 let persistTimer: ReturnType<typeof setTimeout> | null = null;

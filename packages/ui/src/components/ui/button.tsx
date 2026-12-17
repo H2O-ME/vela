@@ -1,5 +1,5 @@
 import { cva, type VariantProps } from "class-variance-authority";
-import type { ButtonHTMLAttributes, ReactNode } from "react";
+import type { ComponentProps, ReactNode } from "react";
 import { cn } from "../../lib/cn.js";
 
 /**
@@ -13,17 +13,19 @@ import { cn } from "../../lib/cn.js";
  * 过大的点击目标会让密集列表与工具条变得稀疏。
  */
 const buttonVariants = cva(
-  "inline-flex items-center justify-center gap-1.5 rounded-md font-medium whitespace-nowrap transition-colors select-none disabled:pointer-events-none disabled:opacity-50 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--color-accent)]",
+  "inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg font-medium whitespace-nowrap select-none transition-[background-color,border-color,color,opacity,scale] duration-100 ease-out motion-safe:enabled:active:scale-[0.97] disabled:pointer-events-none disabled:opacity-50 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--color-ring)] [&>svg]:shrink-0",
   {
     variants: {
       variant: {
         primary:
-          "bg-[var(--color-foreground)] text-[var(--color-background)] hover:opacity-88 active:opacity-78",
+          "bg-primary text-primary-foreground enabled:hover:bg-primary/80 enabled:active:opacity-90",
+        outline:
+          "border border-border text-foreground hover:border-border-hover hover:bg-input/50 aria-expanded:bg-input/50",
         secondary:
-          "border border-[var(--color-border)] bg-[var(--color-panel)] text-[var(--color-foreground)] hover:bg-[var(--color-surface-hover)]",
+          "bg-secondary text-foreground hover:bg-secondary/80 aria-expanded:bg-secondary aria-expanded:text-foreground",
         ghost:
-          "text-[var(--color-foreground-subtle)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-foreground)]",
-        danger: "bg-[var(--color-danger)] text-white hover:opacity-90",
+          "text-foreground-subtle hover:bg-hover hover:text-foreground aria-expanded:bg-selected aria-expanded:text-selected-foreground",
+        danger: "bg-destructive text-destructive-foreground hover:opacity-90",
       },
       size: {
         xs: "h-6 px-2 text-ui-sm",
@@ -42,7 +44,7 @@ const buttonVariants = cva(
 );
 
 export interface ButtonProps
-  extends ButtonHTMLAttributes<HTMLButtonElement>,
+  extends ComponentProps<"button">,
     VariantProps<typeof buttonVariants> {
   children?: ReactNode;
 }

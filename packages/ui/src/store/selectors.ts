@@ -11,7 +11,7 @@ export function selectComposerText(state: WorkbenchState): string {
   const editing = selectQueueEditing(state);
   if (editing) return editing.text;
   const scope = composerScopeKey(state);
-  return scope ? state.composerDrafts[scope] ?? "" : "";
+  return scope && scope !== state.submittingDraftScope ? state.composerDrafts[scope] ?? "" : "";
 }
 
 export function selectQueueEditing(state: WorkbenchState) {

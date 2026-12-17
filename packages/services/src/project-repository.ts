@@ -1,7 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { VelaDb } from "@vela/db";
 import { projects } from "@vela/db/schema";
-import { createId, nowMs, type Project, type ProjectAddInput, type ProjectChange } from "@vela/shared";
+import { createId, nowMs, type Project, type ProjectAddInput, type ProjectChange, type ProjectSelection, type ProjectSelectionInput } from "@vela/shared";
 import { Emitter, type Event } from "@vela/rpc";
 import { readRow, readRows } from "./sqlite-util.js";
 
@@ -122,6 +122,71 @@ export class ProjectRepository {
     this.changes.fire({ kind: "removed", projectId });
   }
 
+  /**
+   * 上次落位（`settings` KV，键 `lastProjectSelection`，值 JSON）。
+   * 与项目列表关系：只认仍存在的项目；会话单独复验，避免已归档/已删会话
+   * 被启动恢复重新订阅。旧行里删除只是丢弃会话位，项目位仍可用。
+   * 解析形状由 shared schema 把关：坏 JSON 按缺席处理，与首选模型偏好同纪律。
+   */
+  readLastSelection(): ProjectSelection | null {
+    const row = readRow<{ value: string }>(
+      this.sqlite,
+      "SELECT value FROM settings WHERE key = ?",
+      LAST_PROJECT_SELECTION_SETTING_KEY,
+    );
+    if (!row) return null;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(row.value);
+    } catch {
+      return null;
+    }
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+    const candidate = parsed as Record<string, unknown>;
+    const projectId = candidate.projectId;
+    if (typeof projectId !== "string" || projectId.length === 0) return null;
+    if (!this.findById(projectId)) return null;
+    let sessionId: string | null = null;
+    if (typeof candidate.sessionId === "string" && candidate.sessionId.length > 0) {
+      sessionId = candidate.sessionId;
+      const session = readRow<{ project_id: string; archived: number }>(
+        this.sqlite,
+        "SELECT project_id, archived FROM sessions WHERE id = ? AND deleted_at IS NULL",
+        sessionId,
+      );
+      if (!session || session.project_id !== projectId || session.archived === 1) {
+        sessionId = null;
+      }
+    } else if (candidate.sessionId !== null && candidate.sessionId !== undefined) {
+      return null;
+    }
+    return { projectId, sessionId };
+  }
+
+  /** 已落位选择才允许写入（照 pane 选择持久化：导航完整落地后再记，不记在途意图）。 */
+  writeLastSelection(input: ProjectSelectionInput): ProjectSelection {
+    const projectId = input.projectId;
+    if (!this.findById(projectId)) throw new Error("project.not-found");
+    const sessionId = input.sessionId ?? null;
+    if (sessionId !== null) {
+      const session = readRow<{ project_id: string; archived: number }>(
+        this.sqlite,
+        "SELECT project_id, archived FROM sessions WHERE id = ? AND deleted_at IS NULL",
+        sessionId,
+      );
+      if (!session || session.project_id !== projectId || session.archived === 1) {
+        throw new Error("session.not-found");
+      }
+    }
+    const value: ProjectSelection = { projectId, sessionId };
+    this.sqlite
+      .prepare(
+        "INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+      )
+      .run(LAST_PROJECT_SELECTION_SETTING_KEY, JSON.stringify(value), nowMs());
+    return value;
+  }
+
   private nextPosition(): number {
     const row = readRow<{ max_position: number }>(
       this.sqlite,
@@ -136,6 +201,9 @@ export class ProjectRepository {
     return rows.length;
   }
 }
+
+/** 工作区落位记录的 settings KV 键（与 preferredModel 同表不同键）。 */
+const LAST_PROJECT_SELECTION_SETTING_KEY = "lastProjectSelection";
 
 interface ProjectRow {
   id: string;

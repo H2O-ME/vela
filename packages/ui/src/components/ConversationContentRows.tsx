@@ -1,6 +1,5 @@
 import {
   useEffect,
-  useLayoutEffect,
   useRef,
   useState,
   type CSSProperties,
@@ -12,20 +11,19 @@ import {
   Check,
   ChevronRight,
   Copy,
-  Goal,
-  ScrollText,
-  SquareSlash,
   WandSparkles,
 } from "lucide-react";
 import type { ConversationRowOf } from "@vela/shared";
 import { cn } from "../lib/cn.js";
 import { formatMessageTimeLabel } from "../lib/messageTimeLabel.js";
 import { useSecondClock } from "../lib/secondClock.js";
+import { useBottomFollowingScroll } from "../lib/scrollMask.js";
+import { usePersistedToolOpen } from "../lib/usePersistedToolOpen.js";
 import {
   formatSkillMentionDisplayLabel,
   mentionTextParts,
-  type MentionTextPart,
 } from "../lib/mentionMarkdown.js";
+import { commandMentionIcon, MENTION_CHIP_CLASS, mentionChipClassName } from "../lib/mentionChip.js";
 import { FileDisplayInline } from "../lib/fileDisplay.js";
 import { t } from "../i18n/messages.js";
 import { CollapsiblePanel } from "./ui/collapsible.js";
@@ -46,19 +44,17 @@ export function UserMessage({ row }: { row: ConversationRowOf<"userInput"> }) {
   return (
     // data-row-id 是轮导航的滚动锚点（ZCode 同款 `[data-row-id]` 查询）；
     // 锚点挂在用户行而不是气泡内层，空文本只发附件的 query 也能被定位。
-    <div className="flex justify-end" data-row-id={row.rowId}>
-      <div className="flex max-w-full flex-col items-end gap-2">
-        {row.attachments && row.attachments.length > 0 ? (
-          <UserInputAttachments attachments={row.attachments} />
-        ) : null}
-        {row.text.length > 0 ? (
-          <div className="flex max-w-full flex-col gap-2 rounded-xl rounded-tr-xs border border-[var(--color-border)] bg-[var(--color-surface)] px-4 py-3 text-ui-base leading-relaxed whitespace-pre-wrap break-words text-[var(--color-foreground)] select-text @min-[624px]/conversation:max-w-xl">
-            <UserInputBody contentText={row.text} rowId={row.rowId}>
-              <UserMessageText text={row.text} />
-            </UserInputBody>
-          </div>
-        ) : null}
-      </div>
+    <div className="flex w-full min-w-0 flex-col items-end gap-2" data-user-message="" data-row-id={row.rowId}>
+      {row.attachments && row.attachments.length > 0 ? (
+        <UserInputAttachments attachments={row.attachments} />
+      ) : null}
+      {row.text.length > 0 ? (
+        <div className="flex min-w-0 max-w-full flex-col gap-2 rounded-2xl rounded-tr-md border border-border bg-surface px-4 py-2.5 text-ui-base leading-relaxed whitespace-pre-wrap text-foreground select-text [overflow-wrap:anywhere] @min-[624px]/conversation:max-w-xl">
+          <UserInputBody contentText={row.text} rowId={row.rowId}>
+            <UserMessageText text={row.text} />
+          </UserInputBody>
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -71,29 +67,6 @@ export function UserMessage({ row }: { row: ConversationRowOf<"userInput"> }) {
  * 芯片基类照 ZCode `PROMPT_MENTION_BASE_CLASS_NAME`（inline-flex、align-top
  * 与行盒顶部对齐、font-medium），前景色按类别取 `-foreground` token 变体。
  */
-const MENTION_CHIP_CLASS =
-  "mx-0.5 inline-flex items-center gap-1 rounded-md px-1 align-top text-ui-base leading-5 font-medium";
-
-function mentionChipClassName(part: MentionTextPart): string {
-  switch (part.type) {
-    case "skill":
-      return "bg-[var(--color-skill-node)] text-[var(--color-skill-node-foreground)]";
-    case "command":
-      return "bg-[var(--color-command-node)] text-[var(--color-command-node-foreground)] capitalize";
-    case "file":
-    case "directory":
-      return "bg-[var(--color-file-node)] text-[var(--color-file-node-foreground)]";
-    case "mention":
-      return "bg-[var(--color-subagent-node)] text-[var(--color-subagent-node-foreground)]";
-    default:
-      return "";
-  }
-}
-
-function normalizeCommandMentionLabel(label: string): string {
-  return label.trim().replace(/^\/+/, "").toLowerCase();
-}
-
 function UserMessageText({ text }: { text: string }) {
   const parts = mentionTextParts(text);
   if (parts.length === 1 && parts[0]?.type === "text") return <>{text}</>;
@@ -108,7 +81,7 @@ function UserMessageText({ text }: { text: string }) {
             <span
               key={index}
               data-mention-chip={part.type}
-              className={cn(MENTION_CHIP_CLASS, mentionChipClassName(part))}
+              className={cn("mx-0.5 max-w-full", MENTION_CHIP_CLASS, mentionChipClassName(part))}
             >
               <FileDisplayInline
                 path={part.label}
@@ -129,7 +102,7 @@ function UserMessageText({ text }: { text: string }) {
             <span
               key={index}
               data-mention-chip={part.type}
-              className={cn(MENTION_CHIP_CLASS, mentionChipClassName(part))}
+              className={cn("mx-0.5 max-w-full", MENTION_CHIP_CLASS, mentionChipClassName(part))}
             >
               <WandSparkles aria-hidden="true" className="size-4 shrink-0" />
               {formatSkillMentionDisplayLabel(part.label)}
@@ -141,7 +114,7 @@ function UserMessageText({ text }: { text: string }) {
             <span
               key={index}
               data-mention-chip={part.type}
-              className={cn(MENTION_CHIP_CLASS, mentionChipClassName(part))}
+              className={cn("mx-0.5 max-w-full", MENTION_CHIP_CLASS, mentionChipClassName(part))}
             >
               <Bot
                 aria-hidden="true"
@@ -152,21 +125,18 @@ function UserMessageText({ text }: { text: string }) {
             </span>
           );
         }
-        const commandName = normalizeCommandMentionLabel(part.label);
+        const CommandIcon = commandMentionIcon(part.label);
         return (
           <span
             key={index}
             data-mention-chip={part.type}
-            className={cn(MENTION_CHIP_CLASS, mentionChipClassName(part))}
+            // 照 ZCode V4UserInputMention：命令 chip 带 mx-0.5 外边距，
+            // 文本只显示命令名（capitalize 变体类渲染为 Goal/Compact），
+            // 不带斜杠——斜杠回显会把控制语法暴露在用户气泡里。
+            className={cn("mx-0.5 max-w-full", MENTION_CHIP_CLASS, mentionChipClassName(part))}
           >
-            {commandName === "goal" || commandName === "target" ? (
-              <Goal aria-hidden="true" className="size-4 shrink-0" />
-            ) : commandName === "compact" ? (
-              <ScrollText aria-hidden="true" className="size-4 shrink-0" />
-            ) : (
-              <SquareSlash aria-hidden="true" className="size-4 shrink-0" />
-            )}
-            {part.label}
+            <CommandIcon aria-hidden="true" className="size-4 shrink-0" />
+            {part.label.replace(/^\/+/, "")}
           </span>
         );
       })}
@@ -219,12 +189,10 @@ export function AssistantMessage({
   text: string;
   state: ConversationRowOf<"assistantText">["state"];
 }) {
-  // provider 会单独流出只有换行的 text part；行存在但没有内容，
-  // 渲染空 DOM 会占住工作项节奏（原因与过滤规则见
-  // lib/conversationRowVisibility.ts）。
-  if (text.trim().length === 0) return null;
+  // 空白片段不占位，长回复只需找到第一个可见字符。
+  if (!/\S/u.test(text)) return null;
   return (
-    <div className="group/assistant-row flex w-full flex-col gap-1">
+    <div data-assistant-text="" className="group/assistant-row flex w-full min-w-0 flex-col gap-1">
       {/* 终态由轮状态行（已停止/失败）和历史区呈现；ZCode 不在正文下重复
           渲染 interrupted/failed 标签，避免同一事实出现两次。 */}
       <MarkdownMessage text={text} streaming={state === "streaming"} />
@@ -249,13 +217,13 @@ export function AssistantTextActions({
   const [copied, setCopied] = useState(false);
   useEffect(() => {
     if (!copied) return;
-    const timer = window.setTimeout(() => setCopied(false), 1500);
+    const timer = window.setTimeout(() => setCopied(false), 1200);
     return () => window.clearTimeout(timer);
   }, [copied]);
 
   const timeLabel = formatMessageTimeLabel(row.createdAt);
   return (
-    <div className="flex items-center gap-1.5 opacity-0 transition-opacity duration-150 focus-within:opacity-100 group-hover/text-actions:opacity-100">
+    <div className="flex w-fit items-center gap-1 opacity-0 transition-opacity duration-100 focus-within:opacity-100 group-hover/assistant-turn:opacity-100 [@media(hover:none)]:opacity-100 motion-reduce:transition-none">
       <button
         type="button"
         aria-label={t("chat.message.copy")}
@@ -269,13 +237,13 @@ export function AssistantTextActions({
         }
       >
         {copied ? (
-          <Check className="size-3.5" strokeWidth={2} aria-hidden="true" />
+          <Check className="size-3.5 text-success" strokeWidth={2} aria-hidden="true" />
         ) : (
           <Copy className="size-3.5" strokeWidth={2} aria-hidden="true" />
         )}
       </button>
       {timeLabel ? (
-        <span className="text-ui-caption text-[var(--color-foreground-subtlest)]">
+        <span className="select-none text-ui-sm text-foreground-subtlest">
           {timeLabel}
         </span>
       ) : null}
@@ -287,47 +255,21 @@ export function ReasoningBlock({
   text,
   state,
   durationMs,
+  startedAt,
+  rowKey,
 }: {
   text: string;
   state: ConversationRowOf<"reasoning">["state"];
   durationMs?: number;
+  startedAt: number;
+  rowKey: string;
 }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = usePersistedToolOpen(rowKey);
   const streaming = state === "streaming";
-  const contentRef = useRef<HTMLDivElement>(null);
-  const startedAtRef = useRef<number | null>(null);
-
-  // ZCode ReasoningTrigger：运行中且展开时按秒刷新耗时；收起时只显示
-  // 扫光"正在思考"与末行摘要，不为隐藏内容保留每秒重渲染。
-  // 秒数从共享时钟派生：计时起点仍记在 startedAtRef（流式开始时写入），
-  // 时钟只负责每秒推进——收起时不订阅，展开后立即按当前时刻补齐秒数。
   const secondNow = useSecondClock(streaming && open);
-  const liveDurationSeconds =
-    !streaming || startedAtRef.current === null
-      ? undefined
-      : Math.max(
-          1,
-          Math.ceil((secondNow - startedAtRef.current) / 1000),
-        );
-  useEffect(() => {
-    if (!streaming) {
-      startedAtRef.current = null;
-      return;
-    }
-    if (startedAtRef.current === null) startedAtRef.current = Date.now();
-  }, [streaming]);
-
-  // 展开的思考内容随流式增长自动贴底；只有用户本来就在底部（距底 ≤2px）才跟随。
-  // ZCode `useBottomFollowingScroll` 的阈值就是 ≤2px；用 64px 会把"向上滚一点
-  // 想停住"的用户反复拽回底部。
-  useEffect(() => {
-    if (!open) return;
-    const element = contentRef.current;
-    if (!element) return;
-    const distance =
-      element.scrollHeight - element.scrollTop - element.clientHeight;
-    if (distance <= 2) element.scrollTop = element.scrollHeight;
-  }, [text, open]);
+  const liveDurationSeconds = Math.max(1, Math.ceil((secondNow - startedAt) / 1000));
+  // 在新内容写入前记住跟随意图。一次追加多行也能跟上，手动上翻后停在原处。
+  const scroll = useBottomFollowingScroll(open && streaming);
 
   // ZCode：流式但一个字都还没有时整行不占位。
   if (streaming && text.length === 0) return null;
@@ -338,16 +280,16 @@ export function ReasoningBlock({
       : streaming
         ? liveDurationSeconds
         : undefined;
-  // 收起态的流式摘要取最后一行非空文本，让用户知道它现在想到哪了。
+  // 收起态只显示最后一行，保持固定行高。
   const streamingSummary = streaming && !open ? lastNonEmptyLine(text) : null;
 
   return (
-    <div className="flex w-full min-w-0 flex-col">
+    <div className="flex w-full min-w-0 flex-col" data-reasoning-block="">
       <button
         type="button"
         aria-expanded={open}
         onClick={() => setOpen((value) => !value)}
-        className="group/reasoning inline-flex max-w-full min-w-0 items-center gap-2 self-start text-left text-ui-base transition-colors"
+        className="summary-hover-text group/reasoning inline-flex max-w-full min-w-0 cursor-pointer items-center gap-2 self-start text-left text-ui-base"
       >
         <Brain
           className="size-4 shrink-0 text-[var(--color-foreground-subtle)] group-hover/reasoning:text-[var(--color-foreground)]"
@@ -382,24 +324,24 @@ export function ReasoningBlock({
         ) : null}
         <ChevronRight
           className={cn(
-            "size-4 shrink-0 text-[var(--color-foreground-subtlest)] transition-[transform,opacity] duration-200",
-            open
-              ? "rotate-90 opacity-100"
-              : "rotate-0 opacity-0 group-hover/reasoning:opacity-100",
+            "size-4 shrink-0 text-foreground-subtlest opacity-0 transition-[transform,opacity] duration-150 group-hover/reasoning:opacity-100 group-focus-visible/reasoning:opacity-100 motion-reduce:transition-none",
+            open && "rotate-90 opacity-100",
           )}
           strokeWidth={2}
           aria-hidden="true"
         />
       </button>
 
-      <CollapsiblePanel open={open}>
+      <CollapsiblePanel open={open} stableLayout>
         <div className="pt-3">
           <div
-            ref={contentRef}
+            ref={scroll.scrollRef}
+            onScroll={streaming ? scroll.onScroll : undefined}
+            style={streaming ? scroll.maskStyle : undefined}
             data-reasoning-content="true"
-            className="ml-2 max-h-60 overflow-auto border-l border-[var(--color-border)] pl-3.5 text-ui-base leading-relaxed whitespace-pre-wrap break-words text-[var(--color-foreground-subtlest)] select-text"
+            className="ml-2 max-h-[min(15rem,36dvh)] overflow-y-auto overscroll-contain border-l border-border pl-3.5 pr-2 text-ui-base leading-relaxed whitespace-pre-wrap wrap-anywhere text-foreground-subtle select-text"
           >
-            {text}
+            <div ref={scroll.contentRef}>{text}</div>
           </div>
         </div>
       </CollapsiblePanel>
@@ -417,6 +359,8 @@ export function ReasoningRowView({
     <ReasoningBlock
       text={row.text}
       state={row.state}
+      startedAt={row.createdAt}
+      rowKey={`reasoning:${row.turnId}:${row.rowId}`}
       durationMs={row.durationMs}
     />
   );
@@ -434,31 +378,23 @@ const REASONING_SUMMARY_MASK =
 function ReasoningStreamingSummary({ text }: { text: string }) {
   const viewportRef = useRef<HTMLSpanElement>(null);
   const [overflowing, setOverflowing] = useState(false);
-  // 原因/修复依据（ZCode `components/ai-elements/reasoning.tsx:293-316`）：
-  // 摘要随每个 token 增长，但 ResizeObserver 不该跟着 text 反复建/拆——
-  // 那会在 layout 阶段每帧读 scrollWidth/clientWidth 再写 scrollLeft。
-  // 改为只挂一次 observer（只负责几何变化），每次文本增长的滚动/溢出同步
-  // 交给下面的 layout effect，避免把 observer 本身反复建/拆。
+  // 只观察摘要和可用宽度；溢出判定随内容/视口尺寸同步更新，空内容时清零。
   useEffect(() => {
     const viewport = viewportRef.current;
-    if (!viewport || typeof ResizeObserver === "undefined") return;
-    const sync = () => {
-      const next = viewport.scrollWidth > viewport.clientWidth + 1;
-      setOverflowing((previous) => (previous === next ? previous : next));
-      viewport.scrollLeft = viewport.scrollWidth;
-    };
-    const observer = new ResizeObserver(sync);
+    const content = viewport?.firstElementChild;
+    if (!viewport || !content) return;
+    const observer = new ResizeObserver(() => {
+      setOverflowing(content.clientWidth > viewport.clientWidth + 1);
+    });
     observer.observe(viewport);
+    observer.observe(content);
     return () => observer.disconnect();
   }, []);
 
-  useLayoutEffect(() => {
+  // 每次流入新 token 后把单行视口滚到最右；内容缩短时 scrollLeft 自动夹紧。
+  useEffect(() => {
     const viewport = viewportRef.current;
     if (!viewport) return;
-    setOverflowing((previous) => {
-      const next = viewport.scrollWidth > viewport.clientWidth + 1;
-      return previous === next ? previous : next;
-    });
     viewport.scrollLeft = viewport.scrollWidth;
   }, [text]);
 
@@ -473,10 +409,12 @@ function ReasoningStreamingSummary({ text }: { text: string }) {
       }
     : undefined;
 
+  if (!text) return null;
+
   return (
     <span
       ref={viewportRef}
-      className="min-w-0 flex-1 overflow-hidden whitespace-nowrap text-[var(--color-foreground-subtlest)]"
+      className="min-w-0 flex-1 overflow-x-auto overflow-y-hidden whitespace-nowrap text-foreground-subtlest [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       data-reasoning-streaming-line="true"
       aria-hidden="true"
       style={maskStyle}
@@ -487,12 +425,10 @@ function ReasoningStreamingSummary({ text }: { text: string }) {
 }
 
 function lastNonEmptyLine(text: string): string | null {
-  const lines = text.replace(/\r\n?/gu, "\n").split("\n");
-  for (let index = lines.length - 1; index >= 0; index -= 1) {
-    const line = lines[index]?.trim() ?? "";
-    if (line.length > 0) return line;
-  }
-  return null;
+  const value = text.trimEnd();
+  if (!value) return null;
+  const start = Math.max(value.lastIndexOf("\n"), value.lastIndexOf("\r")) + 1;
+  return value.slice(Math.max(start, value.length - 512)).trimStart();
 }
 
 /** turn 终态标记（上下文压缩）。 */

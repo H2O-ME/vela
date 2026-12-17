@@ -204,13 +204,26 @@ async function discoverSkills(params: {
   workspacePath: string;
   includeUserSkills: boolean;
   homeDirectory: string;
+  extraSkillRoots?: string[];
 }): Promise<DiscoverResult> {
   const allRoots = await resolveSkillRoots(params.workspacePath, {
     homeDirectory: params.homeDirectory,
   });
-  const roots = params.includeUserSkills
+  const baseRoots = params.includeUserSkills
     ? allRoots
     : allRoots.filter((root) => root.scope !== "user");
+  // 插件根排最后：用户/工作区同名技能先到先赢；scope="plugin" 与
+  // SkillRootDescriptor.kind 的 "zcode" 同形复用扫描器（kind 只影响
+  // .agents 覆盖判定，plugin 根不参与该判定）。
+  const roots: SkillRootDescriptor[] = [
+    ...baseRoots,
+    ...(params.extraSkillRoots ?? []).map((path) => ({
+      path,
+      scope: "plugin" as const,
+      kind: "zcode" as const,
+      workspaceBoundary: undefined,
+    })),
+  ];
 
   const diagnostics: SkillDiagnostic[] = [];
   const skills: SkillSummary[] = [];
@@ -349,6 +362,14 @@ export interface SkillsServiceOptions {
   /** 用户主目录（`~`）。由 Host 注入，服务不自己读 `os.homedir()`。 */
   homeDirectory: string;
   /**
+   * 插件技能根（可选）：启用插件的 `skills/` 目录列表，由 Host 的插件服务
+   * 投影注入。发现时排在全部根之后（与 ZCode 的插件根排序一致：
+   * 插件技能不覆盖用户/工作区同名技能，realpath 去重时同名先到先赢）。
+   * scope 记为 "plugin"——设置页对 plugin 作用域不显示开关（启停在插件市场）。
+   * 不传 = 无插件投影（测试、纯技能装配时）。
+   */
+  extraSkillRoots?: () => Promise<string[]>;
+  /**
    * 启停状态文件。
    *
    * **已确认偏离**：ZCode 写 `~/.zcode/cli/config.json` 的 `skills` 字段
@@ -439,12 +460,22 @@ export function createSkillsService(options: SkillsServiceOptions): {
     userScopeAvailable: true,
   });
 
+  async function resolveExtraSkillRoots(): Promise<string[]> {
+    if (!options.extraSkillRoots) return [];
+    try {
+      return await options.extraSkillRoots();
+    } catch {
+      return [];
+    }
+  }
+
   async function listSkills(workspacePath: string): Promise<SkillsListResult> {
     const capability = resolveCapability();
     const { skills: discovered, diagnostics } = await discoverSkills({
       workspacePath,
       includeUserSkills: capability.userScopeAvailable,
       homeDirectory: options.homeDirectory,
+      extraSkillRoots: await resolveExtraSkillRoots(),
     });
     const enabledByPath = await readSkillEnabledMap();
     return {
@@ -478,6 +509,7 @@ export function createSkillsService(options: SkillsServiceOptions): {
           workspacePath: input.workspacePath,
           includeUserSkills: capability.userScopeAvailable,
           homeDirectory: options.homeDirectory,
+          extraSkillRoots: await resolveExtraSkillRoots(),
         });
         const skill = skills.find((item) => item.id === input.skillId);
         if (!skill) {

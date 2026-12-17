@@ -13,6 +13,7 @@ export * from "./skills-port.js";
 // 子代理（Agent 工具）契约：agent-core 声明端口，services 注入实现。
 export * from "./subagent-port.js";
 export * from "./agent-tool-contract.js";
+export * from "./background-bash-output.js";
 // Agent 类型清单公告（ZCode subagent/listing.ts）：纯函数，services 每轮调用。
 export * from "./agent-listing.js";
 // 子智能体（agents）契约与 Markdown 解析：设置页、服务与运行时共用同一份发现规则。
@@ -29,5 +30,6 @@ export * from "./permission-rules.js";
 // 与 WebFetch 的 SSRF 策略不同——理由见文件头。
 export * from "./endpoint-url.js";
 export * from "./text-diff.js";
+export * from "./git.js";
 // 插件市场契约（总览形状 + 能力位）：Host 服务与设置页共用同一份定义。
 export * from "./plugin-types.js";

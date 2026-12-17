@@ -65,7 +65,8 @@ async function createHarness(
   provider: ModelProvider,
   options: {
     subscribeFrames?: boolean;
-    createProvider?: () => ModelProvider;
+    createProvider?: SessionRuntimeDeps["createProvider"];
+    resolveModelLimits?: SessionRuntimeDeps["resolveModelLimits"];
     microcompactPolicy?: SessionRuntimeDeps["microcompactPolicy"];
     attachmentReader?: SessionRuntimeDeps["attachmentReader"];
     skills?: SessionRuntimeDeps["skills"];
@@ -88,6 +89,7 @@ async function createHarness(
     sessions,
     projects,
     createProvider: options.createProvider ?? (() => provider),
+    resolveModelLimits: options.resolveModelLimits,
     attachmentReader: options.attachmentReader,
     skills: options.skills,
     resolveProviderConfig: () => ({
@@ -745,12 +747,18 @@ test("queue: cold restart restores pending handoff and attachments, then resumes
     queue.setAutoDrain(sessionId, false);
     queue.sendNow(sessionId, accepted.queueItemId);
     await waitFor(() => !warm.runtime.isRunning(sessionId));
+    // 用户行现在同步写入。在 header 已经提交、用户行尚未消费交接项时保存进程映像。
+    let captured: string[] | undefined;
+    const capture = warm.runtime.onDidEmitFrame(sessionId)((frame) => {
+      if (frame.payload.kind !== "deltas" || !frame.payload.deltas.some((delta) =>
+        delta.op === "row.appended" && delta.row.kind === "turnHeader")) return;
+      captured = warm.sessions.readRows(sessionId).flatMap((row) => row.kind === "userInput" ? [row.text] : []);
+      warm.database.sqlite.prepare("VACUUM INTO ?").run(coldPath);
+    });
     queue.sendNow(sessionId, inFlight.queueItemId);
-    // Capture a durable process image between the turnHeader and its awaited userInput append.
-    const rows = latestSnapshot(warm.runtime, sessionId).rows.window;
-    assert.deepEqual(rows.flatMap(row => row.kind === "userInput" ? [row.text] : []), ["accepted"]);
+    capture.dispose();
+    assert.deepEqual(captured, ["accepted"]);
     assert.equal(warm.runtime.isRunning(sessionId), true);
-    warm.database.sqlite.prepare("VACUUM INTO ?").run(coldPath);
   } finally {
     await warm.close();
   }
@@ -1384,6 +1392,95 @@ test("上下文接近窗口时自动压缩，summary 进入下一轮历史", asy
   } finally {
     harness.dispose();
   }
+});
+
+test("工具轮越过阈值时只压缩历史，工具调用与结果完整保留", async () => {
+  const provider = scriptedProvider([
+    [{ type: "finish", reason: "stop" }],
+    [{ type: "finish", reason: "stop" }],
+    [
+      { type: "toolCall.start", toolCallId: "count-once", toolName: "Read" },
+      { type: "toolCall.input", toolCallId: "count-once", input: { file_path: "sample.txt" } },
+      { type: "toolCall.end", toolCallId: "count-once" },
+      { type: "usage", inputTokens: 165_999, outputTokens: 1 },
+      { type: "finish", reason: "toolUse" },
+    ],
+    [{ type: "text.delta", text: "<summary>old history</summary>" }, { type: "finish", reason: "stop" }],
+    [{ type: "usage", inputTokens: 100, outputTokens: 9 }, { type: "finish", reason: "stop" }],
+  ]);
+  const h = await createHarness(provider);
+  try {
+    writeFileSync(join(h.projectRoot, "sample.txt"), "tool data");
+    for (const text of ["old", "recent", "current"]) await h.runtime.startTurn(h.sessionId, text);
+    assert.equal(provider.calls.length, 5);
+    assert.equal(provider.calls[3]?.tools.length, 0);
+    assert.equal(provider.calls[3]?.messages.some((m) => m.content === "current"), false);
+    const main = provider.calls[4]!.messages;
+    assert.match(String(main[0]?.content), /old history/);
+    assert.ok(main.some((m) => m.content === "current"));
+    assert.deepEqual(main.slice(-2).map((m) => m.role), ["assistant", "tool"]);
+    assert.equal(main.at(-1)?.toolCallId, "count-once");
+    assert.equal(h.sessions.readRows(h.sessionId).filter((row) => row.kind === "toolCall").length, 1);
+    const usage = latestSnapshot(h.runtime, h.sessionId).usage;
+    assert.equal(usage.contextWindow?.usedTokens, 109);
+    assert.equal(usage.cumulative.inputTokens, 166_099);
+    assert.equal(usage.contextWindow?.windowSource, "estimate");
+    assert.deepEqual(h.sessions.readContextBaseline(h.sessionId), { usedTokens: 109, estimated: false });
+  } finally { h.dispose(); }
+});
+
+for (const partial of [false, true]) {
+  test(`超窗恢复只允许无输出请求重试一次，partial=${partial}`, async () => {
+    let calls = 0;
+    let summaries = 0;
+    const provider: ModelProvider = {
+      id: "mock", modelId: "mock-1",
+      async *streamChat(params) {
+        if (params.tools.length === 0) {
+          summaries++;
+          yield { type: "text.delta", text: "<summary>reduced</summary>" };
+        } else if (++calls > 2) {
+          if (partial) yield { type: "text.delta", text: "written" };
+          throw new Error("context_length_exceeded");
+        }
+        yield { type: "finish", reason: "stop" };
+      },
+    };
+    const h = await createHarness(provider);
+    try {
+      for (const text of ["old", "recent", "overflow"]) await h.runtime.startTurn(h.sessionId, text);
+      assert.equal(summaries, partial ? 0 : 1);
+      assert.equal(calls, partial ? 3 : 4);
+      const snapshot = latestSnapshot(h.runtime, h.sessionId);
+      assert.equal(snapshot.control.lastError?.code, "fault.contextExceeded");
+      assert.equal(snapshot.rows.window.filter((row) => row.kind === "userInput").length, 3);
+    } finally { h.dispose(); }
+  });
+}
+
+test("切换模型时窗口与输出上限一起更新，排队消息仍用提交时的模型和档位", async () => {
+  const provider = scriptedProvider([[{ type: "usage", inputTokens: 20, outputTokens: 5 }, { type: "finish", reason: "stop" }]]);
+  const used: string[] = [];
+  const h = await createHarness(provider, {
+    createProvider(input) { used.push(`${input.modelId}/${input.reasoningLevel}`); return provider; },
+    resolveModelLimits: (model) => model.modelId === "other"
+      ? { contextWindow: 128_000, maxOutputTokens: 4096, windowSource: "provider" }
+      : { contextWindow: 64_000, maxOutputTokens: 2048, windowSource: "catalog" },
+  });
+  try {
+    const selection = { providerId: "mock", modelId: "mock-1", options: { reasoningLevel: "low" } };
+    h.runtime.submit(h.sessionId, "queued", "queue", undefined, selection);
+    h.sessions.patch(h.sessionId, { model: { providerId: "mock", modelId: "other" } });
+    h.runtime.queue.setAutoDrain(h.sessionId, true);
+    await waitFor(() => used.length === 1 && !h.runtime.isRunning(h.sessionId));
+    assert.deepEqual(used, ["mock-1/low"]);
+    assert.equal(provider.calls[0]?.maxTokens, 2048);
+    const ctx = latestSnapshot(h.runtime, h.sessionId).usage.contextWindow;
+    assert.equal(ctx?.usedTokens, 25);
+    assert.equal(ctx?.maxTokens, 128_000);
+    assert.equal(ctx?.autoCompactThresholdTokens, 110_904);
+    assert.equal(ctx?.windowSource, "provider");
+  } finally { h.dispose(); }
 });
 
 test("手动压缩期间收到新输入，迟到的摘要不能覆盖历史", async () => {

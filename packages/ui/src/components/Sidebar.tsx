@@ -38,7 +38,7 @@ export function Sidebar({ children, className }: { children: ReactNode; classNam
  */
 export function SidebarDragRegion({ onToggleSidebar }: { onToggleSidebar?(): void }) {
   return (
-    <div className="relative h-12 flex-none app-drag">
+    <div className="relative mt-[var(--workspace-outer-gap)] h-12 flex-none app-drag">
       <button
         type="button"
         onClick={onToggleSidebar}
@@ -58,8 +58,8 @@ export function SidebarDragRegion({ onToggleSidebar }: { onToggleSidebar?(): voi
 /** 列表头：ZCode `ProjectSidebarListHeader`（标题 + 右侧 icon 动作）。 */
 export function SidebarListHeader({ title, action }: { title: string; action?: ReactNode }) {
   return (
-    <div className="flex min-w-0 shrink-0 items-center gap-1 px-2 pb-2">
-      <span className="min-w-0 flex-1 truncate px-2.5 text-ui-base font-medium text-[var(--color-foreground-subtle)]">
+    <div className="flex min-w-0 shrink-0 items-center gap-1 px-2 pb-1">
+      <span className="min-w-0 flex-1 truncate px-2.5 text-ui-caption font-medium text-foreground-subtle">
         {title}
       </span>
       {action}
@@ -93,7 +93,7 @@ export function SidebarSection({
           type="button"
           aria-expanded={open}
           onClick={() => setOpen((value) => !value)}
-          className="flex h-7 min-w-0 flex-1 items-center gap-1 px-2.5 text-left text-ui-base font-medium text-[var(--color-foreground-subtlest)] transition-colors hover:text-[var(--color-foreground)] focus-visible:text-[var(--color-foreground)] focus-visible:outline-none"
+          className="flex h-7 min-w-0 flex-1 items-center gap-1 rounded-md px-2.5 text-left text-ui-caption font-medium text-foreground-subtle transition-colors hover:text-foreground focus-visible:text-foreground"
         >
           <span className="min-w-0 truncate">{title}</span>
           {open ? (
@@ -142,7 +142,7 @@ export function SidebarRow({
       className={cn(
         "ml-2 mr-1 flex h-8 min-w-0 items-center gap-2 rounded-lg pl-2.5 pr-1 text-left transition-colors",
         active
-          ? "bg-[var(--color-selected)] text-[var(--color-foreground)]"
+          ? "bg-selected text-selected-foreground"
           : "text-[var(--color-foreground-subtle)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-foreground)]",
       )}
     >
@@ -181,7 +181,7 @@ export function SidebarIconButton({
       className={cn(
         "flex size-6 shrink-0 items-center justify-center rounded-md transition-colors [&>svg]:size-3.5",
         active
-          ? "bg-[var(--color-selected)] text-[var(--color-foreground)]"
+          ? "bg-selected text-selected-foreground"
           : "text-[var(--color-foreground-subtle)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-foreground)]",
         disabled && "cursor-not-allowed opacity-50 hover:bg-transparent",
       )}

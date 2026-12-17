@@ -36,6 +36,12 @@ test("阈值 = 窗口 - 输出预留 - 安全缓冲（ZCode preflight-v1）", ()
   assert.equal(resolveCompactThreshold(1_000_000, 128_000), 907_000);
 });
 
+test("小窗口采用比例预留，不会在第二条消息时因阈值为零而压缩", () => {
+  assert.equal(resolveCompactThreshold(8_000), 5_600);
+  assert.equal(resolveCompactThreshold(16_000, 1_024), 13_376);
+  assert.equal(resolveCompactThreshold(32_000), 22_400);
+});
+
 test("token 估算覆盖文本、tool-call 参数与图片", () => {
   const messages: ChatMessage[] = [
     { role: "user", content: "x".repeat(300) },

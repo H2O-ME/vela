@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type {
   ContextUsageBreakdownItem,
   SessionUsageState,
@@ -6,7 +6,9 @@ import type {
 import { useVelaStore } from "../store/StoreProvider.js";
 import { t } from "../i18n/messages.js";
 import { cn } from "../lib/cn.js";
-import { MenuPopover } from "./ui/menu-popover.js";
+import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover.js";
+import { Button } from "./ui/button.js";
+import { formatContextWindow } from "./settings/SettingsControls.js";
 
 /**
  * 上下文容量圆环与明细（移植 ZCode `chat-input-toolbar/contextUsage.tsx`
@@ -15,8 +17,7 @@ import { MenuPopover } from "./ui/menu-popover.js";
  * 与 ZCode 的裁剪（照 Vela 数据面，如实说明）：
  * - ZCode 面板还含 Coding Plan / Start Plan 额度段——Vela 没有对应账单
  *   能力，不做；
- * - ZCode 是 HoverCard（hover 打开）；Vela 用既有 `MenuPopover`
- *   （点击切换，与胶囊浮层同一套行为）；
+ * - 复用非模态 Popover。悬停不会抢编辑器焦点，点击固定后可操作压缩。
  * - 分段色用 ZCode 的 `--color-usage-chart-1` color-mix 递减
  *   （主题 token 名已同名，色值在 styles.css 落地前用 currentColor 兜底）。
  *
@@ -140,9 +141,29 @@ function ContextIcon({ percent }: { percent: number }) {
 
 export function ComposerContextUsage() {
   const usage = useVelaStore((state) => state.usage);
-  const [open, setOpen] = useState(false);
-  const triggerRef = useRef<HTMLButtonElement>(null);
+  const sessionId = useVelaStore((state) => state.activeSessionId);
+  const running = useVelaStore((state) => state.control.canStop);
+  const compactSession = useVelaStore((state) => state.compactSession);
+  const [mode, setMode] = useState<"hover" | "pinned" | null>(null);
+  const [feedback, setFeedback] = useState("");
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const ctx = renderableWindow(usage);
+  const open = mode !== null;
+  useEffect(() => {
+    setMode(null);
+    setFeedback("");
+    return () => clearTimeout(timer.current);
+  }, [sessionId]);
+  function hover(enter: boolean) {
+    clearTimeout(timer.current);
+    if (mode === "pinned") return;
+    timer.current = setTimeout(() => setMode(enter ? "hover" : null), enter ? 220 : 130);
+  }
+  function toggle(next: boolean) {
+    clearTimeout(timer.current);
+    setMode(next ? "pinned" : null);
+    setFeedback("");
+  }
 
   const segments = useMemo(
     () => buildSegments(ctx?.breakdown),
@@ -177,29 +198,24 @@ export function ComposerContextUsage() {
   });
 
   return (
-    <>
-      <button
-        ref={triggerRef}
-        type="button"
-        aria-expanded={open}
-        aria-label={triggerLabel}
-        title={triggerLabel}
-        data-chat-context-usage-trigger="true"
-        onClick={() => setOpen((value) => !value)}
-        className="flex size-7 shrink-0 items-center justify-center rounded-lg text-[var(--color-foreground-subtle)] transition-colors hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-foreground)]"
-      >
-        <ContextIcon percent={percent} />
-      </button>
-      <MenuPopover
-        open={open}
-        onClose={() => setOpen(false)}
-        anchorRef={triggerRef}
-        align="end"
-        side="top"
-        className="w-80 max-w-[calc(100vw-1.5rem)] rounded-xl p-3 shadow-[var(--shadow-status-panel)]"
-      >
-        <div className="space-y-3">
-          <div className="space-y-2">
+    <Popover open={open} onOpenChange={toggle}>
+      <PopoverTrigger asChild>
+        <button type="button" aria-label={triggerLabel} data-chat-context-usage-trigger="true"
+          onPointerEnter={(e) => { if (e.pointerType === "mouse") hover(true); }}
+          onPointerLeave={() => hover(false)}
+          onClick={(event) => { if (mode === "hover") { event.preventDefault(); toggle(true); } }}
+          className={cn("flex size-7 shrink-0 items-center justify-center rounded-lg transition-colors hover:bg-hover hover:text-foreground",
+            ctx.autoCompactThresholdTokens && ctx.usedTokens >= ctx.autoCompactThresholdTokens ? "text-warning" : "text-foreground-subtle")}>
+          <ContextIcon percent={percent} />
+        </button>
+      </PopoverTrigger>
+      <PopoverContent align="end" side="top" collisionPadding={12} aria-label="上下文明细"
+        onPointerEnter={() => clearTimeout(timer.current)} onPointerLeave={() => hover(false)}
+        onOpenAutoFocus={(e) => { if (mode === "hover") e.preventDefault(); }}
+        onCloseAutoFocus={(e) => { if (mode !== "pinned") e.preventDefault(); }}
+        className="w-80 max-w-[calc(100vw-1.5rem)] rounded-xl p-3 shadow-[var(--shadow-status-panel)]">
+        <div className="flex flex-col gap-3">
+          <div className="flex flex-col gap-2">
             <div className="mb-3 flex min-w-0 items-center gap-3">
               <span className="shrink-0 text-ui-base font-medium text-foreground">
                 {t("chat.contextUsage.title")}
@@ -223,7 +239,7 @@ export function ComposerContextUsage() {
                       key={segment.source}
                       className="h-full min-w-0"
                       style={{
-                        width: `${segment.percent * 100}%`,
+                        width: `${segment.percent * percent * 100}%`,
                         backgroundColor:
                           BREAKDOWN_COLORS[
                             Math.min(index, BREAKDOWN_COLORS.length - 1)
@@ -292,8 +308,22 @@ export function ComposerContextUsage() {
               ) : null}
             </>
           ) : null}
+          <div className="flex flex-col gap-1.5 border-t border-border pt-3 text-ui-sm text-foreground-subtle">
+            <div className="flex justify-between"><span>剩余窗口</span><span className="tabular-nums text-foreground">{formatContextWindow(Math.max(0, ctx.maxTokens - ctx.usedTokens)) ?? "0"} tokens</span></div>
+            <div className="flex justify-between"><span>窗口来源</span><span className="text-foreground">{({ manual: "手动设置", provider: "供应商", catalog: "能力目录", estimate: "默认估算" })[ctx.windowSource ?? "estimate"]}</span></div>
+            {ctx.autoCompactThresholdTokens != null && <div className="flex justify-between"><span>自动压缩阈值</span><span className="tabular-nums text-foreground">{formatContextWindow(ctx.autoCompactThresholdTokens)} tokens</span></div>}
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <span role="status" className="mr-auto text-ui-xs text-foreground-subtle">{ctx.compacting ? "正在压缩上下文…" : feedback || (ctx.estimated ? "当前用量为估算值" : "按模型用量计算")}</span>
+            <Button size="sm" variant="secondary" disabled={running || ctx.compacting || !sessionId}
+              onClick={async () => {
+                setFeedback("");
+                const done = await compactSession();
+                setFeedback(done ? "已压缩" : "未压缩，请检查历史或连接");
+              }}>立即压缩</Button>
+          </div>
         </div>
-      </MenuPopover>
-    </>
+      </PopoverContent>
+    </Popover>
   );
 }

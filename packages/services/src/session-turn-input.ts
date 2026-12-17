@@ -100,7 +100,7 @@ export async function hydrateChatHistory(
       history.push({
         role: "user",
         content: await buildUserMessageContent(
-          row.textWithSkillContext ?? row.text,
+          row.modelInput ?? row.textWithSkillContext ?? row.text,
           row.attachments,
           attachmentReader,
         ),

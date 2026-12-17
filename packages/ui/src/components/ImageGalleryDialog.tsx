@@ -94,7 +94,7 @@ export function ImageGalleryDialog({
         aria-label={t("common.close")}
         title={t("common.close")}
         onClick={() => onOpenChange(false)}
-        className="absolute right-4 top-4 z-20 flex size-9 items-center justify-center rounded-full border border-[var(--color-border)] bg-[var(--color-panel)] text-[var(--color-foreground)] shadow-[var(--shadow-menu)] transition-colors hover:bg-[var(--color-surface-hover)]"
+        className="absolute right-4 top-4 z-20 flex size-9 items-center justify-center rounded-full border border-border bg-popover text-foreground shadow-[var(--shadow-menu)] transition-colors hover:bg-accent-surface hover:text-selected-foreground"
       >
         <X className="size-4" strokeWidth={2} />
       </button>
@@ -105,7 +105,7 @@ export function ImageGalleryDialog({
             aria-label={t("markdownImage.previous")}
             title={t("markdownImage.previous")}
             onClick={() => navigate(-1)}
-            className="absolute bottom-4 left-4 z-20 flex size-9 items-center justify-center rounded-full border border-[var(--color-border)] bg-[var(--color-panel)] text-[var(--color-foreground)] shadow-[var(--shadow-menu)] transition-colors hover:bg-[var(--color-surface-hover)]"
+            className="absolute bottom-4 left-4 z-20 flex size-9 items-center justify-center rounded-full border border-border bg-popover text-foreground shadow-[var(--shadow-menu)] transition-colors hover:bg-accent-surface hover:text-selected-foreground"
           >
             <ArrowLeft className="size-4" strokeWidth={2} />
           </button>
@@ -114,7 +114,7 @@ export function ImageGalleryDialog({
             aria-label={t("markdownImage.next")}
             title={t("markdownImage.next")}
             onClick={() => navigate(1)}
-            className="absolute bottom-4 right-4 z-20 flex size-9 items-center justify-center rounded-full border border-[var(--color-border)] bg-[var(--color-panel)] text-[var(--color-foreground)] shadow-[var(--shadow-menu)] transition-colors hover:bg-[var(--color-surface-hover)]"
+            className="absolute bottom-4 right-4 z-20 flex size-9 items-center justify-center rounded-full border border-border bg-popover text-foreground shadow-[var(--shadow-menu)] transition-colors hover:bg-accent-surface hover:text-selected-foreground"
           >
             <ArrowRight className="size-4" strokeWidth={2} />
           </button>
@@ -122,7 +122,7 @@ export function ImageGalleryDialog({
       ) : null}
       <div className="flex max-h-full max-w-full flex-col items-center gap-2 animate-in zoom-in-95 duration-100 motion-reduce:animate-none">
         {imageError ? (
-          <span className="rounded-lg bg-[var(--color-panel)] px-3 py-2 text-ui-base text-[var(--color-foreground-subtle)]">
+          <span className="rounded-lg bg-popover px-3 py-2 text-ui-base text-foreground-subtle">
             {t("chat.attachments.preview.unavailable")}
           </span>
         ) : (
@@ -134,7 +134,7 @@ export function ImageGalleryDialog({
             className="max-h-[82vh] max-w-[92vw] rounded-lg object-contain shadow-[var(--shadow-menu)]"
           />
         )}
-        <span className="max-w-[80vw] truncate text-ui-sm text-white/80">
+        <span className="max-w-[80vw] truncate rounded-lg bg-popover px-3 py-1.5 text-ui-caption tabular-nums text-foreground-subtle shadow-[var(--shadow-panel)]">
           {activeItem.name}
           {hasMultiple ? ` · ${activeIndex + 1} / ${items.length}` : ""}
         </span>

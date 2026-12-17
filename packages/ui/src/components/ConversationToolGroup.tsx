@@ -5,6 +5,7 @@ import { cn } from "../lib/cn.js";
 import { FileDisplayIcon, resolveFileDisplayDescriptor } from "../lib/fileDisplay.js";
 import type { OpenSubagentSideTabRequest } from "../lib/sidePaneTabs.js";
 import { useBottomFollowingScroll } from "../lib/scrollMask.js";
+import { isWorkItemOpen } from "../lib/usePersistedToolOpen.js";
 import { t, type MessageId } from "../i18n/messages.js";
 import { CollapsiblePanel } from "./ui/collapsible.js";
 import {
@@ -166,9 +167,10 @@ export const ToolGroupRow = memo(
   }) {
     const first = rows[0];
     const [open, setOpen] = usePersistedToolOpen(
-      first ? `group:${first.rowId}` : "group:empty",
+      first ? `group:${first.turnId}:${first.rowId}` : "group:empty",
+      first?.kind === "reasoning" && isWorkItemOpen(`reasoning:${first.turnId}:${first.rowId}`),
     );
-    const scroll = useBottomFollowingScroll(open, rows);
+    const scroll = useBottomFollowingScroll(open);
     // 组图标 = 组首行的代表图标；纯思考组用 Brain（ZCode reasoning 组同语义）。
     const Icon = first
       ? first.kind === "reasoning"
@@ -208,7 +210,8 @@ export const ToolGroupRow = memo(
           type="button"
           aria-expanded={open}
           onClick={() => setOpen((value) => !value)}
-          className="group/tool-summary flex w-fit max-w-full min-w-0 items-center gap-2 text-left text-ui-base"
+          data-summary-group-trigger=""
+          className="summary-hover-text group/tool-summary flex w-fit max-w-full min-w-0 cursor-pointer items-center gap-2 text-left text-ui-base"
         >
           <Icon
             data-tool-icon="true"
@@ -267,7 +270,7 @@ export const ToolGroupRow = memo(
           />
         </button>
 
-        <CollapsiblePanel open={open}>
+        <CollapsiblePanel open={open} stableLayout>
           {/* 分组内容照 ZCode ConsecutiveSummaryGroup：左侧导线 + gap-2，
             子项不再重复图标与思考导线。展开上限 16lh + 30 spacing，
             超出后在组内滚动；否则 20 条工具会把整轮撑到无限高。
@@ -277,9 +280,9 @@ export const ToolGroupRow = memo(
             onScroll={scroll.onScroll}
             style={scroll.maskStyle}
             data-scroll-mask={scroll.maskData}
-            className="relative mt-2 ml-2 flex max-h-[calc(16lh+30*var(--spacing))] flex-col gap-2 overflow-y-auto pl-4 before:absolute before:inset-y-0 before:left-0 before:border-l before:border-[var(--color-border)] [&_[data-reasoning-content]]:ml-0 [&_[data-reasoning-content]]:border-l-0 [&_[data-reasoning-content]]:pl-0 [&_[data-tool-icon]]:hidden"
+            className="relative mt-2 ml-2 flex max-h-[calc(16lh+30*var(--spacing))] flex-col gap-2 overflow-y-auto overscroll-contain pl-4 before:absolute before:inset-y-0 before:left-0 before:border-l before:border-[var(--color-border)] [&_[data-reasoning-content]]:ml-0 [&_[data-reasoning-content]]:border-l-0 [&_[data-reasoning-content]]:pl-0 [&_[data-tool-icon]]:hidden"
           >
-            <div ref={scroll.contentRef} className="flex flex-col gap-2">
+            <div ref={scroll.contentRef} data-conversation-work-items="group" className="flex min-w-0 shrink-0 flex-col gap-1">
               {rows.map((row) =>
                 row.kind === "toolCall" ? (
                   <ToolCallRow

@@ -1,4 +1,6 @@
-import type { ReactNode } from "react";
+import { useRef, type ReactNode } from "react";
+import { useOverlayFocus } from "../../lib/useOverlayFocus.js";
+import { settingsInputClass } from "./SettingsControls.js";
 import type { McpServerTransportType } from "@vela/shared";
 import { cn } from "../../lib/cn.js";
 import { t } from "../../i18n/messages.js";
@@ -29,10 +31,10 @@ export function McpServerDialog({
   onCancel(): void;
   onSave(): void;
 }) {
-  const inputClass =
-    "h-8 w-full rounded-md border border-[var(--color-input-border)] bg-[var(--color-input)] px-2.5 text-ui-base text-[var(--color-foreground)] outline-none placeholder:text-[var(--color-foreground-subtlest)] focus:border-[var(--color-input-border-focused)]";
-  const textareaClass =
-    "min-h-16 w-full resize-y rounded-md border border-[var(--color-input-border)] bg-[var(--color-input)] px-2.5 py-1.5 font-mono text-ui-sm text-[var(--color-foreground)] outline-none placeholder:text-[var(--color-foreground-subtlest)] focus:border-[var(--color-input-border-focused)]";
+  const panelRef = useRef<HTMLDivElement>(null);
+  useOverlayFocus(panelRef, true);
+  const inputClass = settingsInputClass;
+  const textareaClass = cn(settingsInputClass, "h-auto min-h-20 resize-y py-2 font-mono text-ui-caption leading-relaxed");
 
   return (
     <div
@@ -42,10 +44,18 @@ export function McpServerDialog({
       }}
     >
       <div
+        ref={panelRef}
+        tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-labelledby="mcp-server-dialog-title"
-        className="flex max-h-[85vh] w-full max-w-lg flex-col overflow-hidden rounded-xl border border-[var(--color-border)] bg-[var(--color-panel)] shadow-[var(--shadow-menu)] animate-in fade-in-0 zoom-in-95 duration-100"
+        onKeyDown={(event) => {
+          if (event.key !== "Escape" || event.nativeEvent.isComposing || event.keyCode === 229) return;
+          event.preventDefault();
+          event.stopPropagation();
+          if (!saving && !event.repeat) onCancel();
+        }}
+        className="flex max-h-[85vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-border bg-popover shadow-[var(--shadow-menu)] outline-none animate-in fade-in-0 zoom-in-95 duration-150"
       >
         <div className="min-h-0 flex-1 overflow-y-auto p-4">
           <h2

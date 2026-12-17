@@ -40,7 +40,7 @@ export type NewRowPartial =
       startedAt: number;
       outputTokens?: number;
     }
-  | { kind: "userInput"; text: string }
+  | Pick<ConversationRowOf<"userInput">, "kind" | "text" | "attachments" | "modelInput">
   | {
       kind: "timelineMarker";
       lane?: "assistantWork" | "turnTailBoundary" | "lightBoundary";
@@ -350,8 +350,8 @@ export class TurnProjection implements AgentLoopEvents {
       outputTokens: add(this.usage.outputTokens, usage.outputTokens),
     };
     // 最近一次模型请求的输入 token = 当时的上下文占用（累计值不能判断窗口）。
-    if (usage.inputTokens !== null) this.lastInputTokens = usage.inputTokens;
-    if (usage.outputTokens !== null) this.lastOutputTokens = usage.outputTokens;
+    this.lastInputTokens = usage.inputTokens;
+    this.lastOutputTokens = usage.outputTokens;
   }
 
   /** 最近一次模型请求的输入 token（上下文基线）；没有 usage 时为 null。 */

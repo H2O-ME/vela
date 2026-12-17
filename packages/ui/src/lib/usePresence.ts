@@ -15,24 +15,21 @@ export function usePresence(
   open: boolean,
   durationMs = 100,
 ): { mounted: boolean; exiting: boolean } {
-  const [mounted, setMounted] = useState(open);
-  const [exiting, setExiting] = useState(false);
-
+  // 打开当帧挂载，让布局测量与焦点交接在首次绘制前完成。只延迟退出。
+  const [retained, setRetained] = useState(open);
   useEffect(() => {
     if (open) {
-      setMounted(true);
-      setExiting(false);
+      setRetained(true);
       return;
     }
-    if (!mounted) return;
-
-    setExiting(true);
-    const timer = window.setTimeout(() => {
-      setMounted(false);
-      setExiting(false);
-    }, durationMs);
+    if (!retained) return;
+    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
+      setRetained(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setRetained(false), durationMs);
     return () => window.clearTimeout(timer);
-  }, [durationMs, mounted, open]);
+  }, [durationMs, retained, open]);
 
-  return { mounted, exiting };
+  return { mounted: open || retained, exiting: !open && retained };
 }

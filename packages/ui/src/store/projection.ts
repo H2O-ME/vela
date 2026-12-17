@@ -1,5 +1,7 @@
 import { emptySessionUsage } from "@vela/shared";
+import { advanceConversationRowsPartition } from "../lib/conversationRowsPartition.js";
 import type {
+  BackgroundBashJob,
   ConversationRow,
   DeltaOp,
   GoalState,
@@ -37,6 +39,7 @@ export interface ProjectionState {
   todos: TodoItem[];
   /** 子智能体运行态投影（整体替换，不做集合合并）。 */
   subagents: SubagentProjectionState;
+  backgroundWorks: BackgroundBashJob[];
   /** 会话目标投影（`null` = 没有目标；整体替换）。 */
   goal: GoalState | null;
   /** 行日志代际（快照携带）；loadOlder 用它拒绝跨代拼接。 */
@@ -89,6 +92,7 @@ export function emptySessionProjection(): ProjectionState & { seq: number } {
     queue: EMPTY_QUEUE,
     todos: [],
     subagents: EMPTY_SUBAGENTS,
+    backgroundWorks: [],
     goal: null,
     logEpoch: "",
     revision: 0,
@@ -103,8 +107,8 @@ export function applyDelta(
   switch (delta.op) {
     case "row.appended": {
       // 去重：重连后可能收到重叠帧，重复 append 会让同一行出现两次。
-      if (state.rows.some((entry) => entry.rowId === delta.row.rowId))
-        return state;
+      const last = state.rows.at(-1);
+      if (last && last.rowId >= delta.row.rowId && state.rows.some((entry) => entry.rowId === delta.row.rowId)) return state;
       return {
         ...state,
         rows: [...state.rows, delta.row],
@@ -127,8 +131,11 @@ export function applyDelta(
       );
       const target = index === -1 ? undefined : state.rows[index];
       if (target === undefined) return state;
-      const rows = [...state.rows];
-      rows[index] = appendToRow(target, delta.path, delta.append);
+      const updated = appendToRow(target, delta.path, delta.append);
+      if (updated === target) return state;
+      const rows = state.rows.slice();
+      rows[index] = updated;
+      advanceConversationRowsPartition(state.rows, rows, index);
       return { ...state, rows };
     }
     case "row.removed": {
@@ -158,6 +165,7 @@ export function applyDelta(
         queue: patch.queue ?? state.queue,
         todos: patch.todos ?? state.todos,
         subagents: patch.subagents ?? state.subagents,
+        backgroundWorks: patch.backgroundWorks ?? state.backgroundWorks,
         // goal 键缺席（旧 Host 或无关补丁）保持原值；显式 null = 已清除。
         goal: patch.goal !== undefined ? patch.goal : state.goal,
         revision: patch.revision ?? state.revision,

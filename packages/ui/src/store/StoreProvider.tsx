@@ -7,11 +7,9 @@
  * 注入服务访问器；将来加 broadcast 时按 ZCode 的方式作为第二个 prop 传入。
  */
 import {
-  createContext,
   useCallback,
   useContext,
   useEffect,
-  useRef,
   useSyncExternalStore,
   type ReactNode,
 } from "react";
@@ -19,10 +17,9 @@ import { useStore } from "zustand";
 import type { ServiceAccess } from "@vela/client";
 import { setServiceAccess, useWorkbench, type WorkbenchActions, type WorkbenchState } from "./workbench.js";
 
-/**
- * 导出 Context 供测试直接注入已构造的 store 实例。
- */
-export const StoreContext = createContext<typeof useWorkbench | null>(null);
+import { ServicesContext, StoreContext } from "./workbenchContext.js";
+
+export { StoreContext };
 
 /** 精确的审批卡就绪并提交导航后，再收起挡住它的界面。过期点击保留输入框和草稿。 */
 export function useDismissOnApprovalNavigation(open: boolean, dismiss: () => void): void {
@@ -42,8 +39,6 @@ export function useDismissOnApprovalNavigation(open: boolean, dismiss: () => voi
  * 的域直接拿服务访问器更合适：把它们塞进全局 store 会让每个终端输出
  * 都触发整个工作台重渲染。ZCode 同样通过 context 暴露远端服务。
  */
-const ServicesContext = createContext<ServiceAccess | null>(null);
-
 export function StoreProvider({
   services,
   children,
@@ -51,12 +46,9 @@ export function StoreProvider({
   services: ServiceAccess;
   children: ReactNode;
 }) {
-  // 只在首次渲染时注入，避免 HMR 重复注入
-  const injectedRef = useRef(false);
-  if (!injectedRef.current) {
-    setServiceAccess(services);
-    injectedRef.current = true;
-  }
+  // 热更新可能保留组件的 ref，但 workbench 模块中的服务引用已重新初始化。
+  // 同步赋值是幂等的，且必须早于子组件首次读取服务。
+  setServiceAccess(services);
 
   return (
     <ServicesContext.Provider value={services}>

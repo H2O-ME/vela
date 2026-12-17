@@ -7,6 +7,7 @@ import type {
   StreamEvent,
   ToolCallPart,
 } from "./provider.js";
+import { runModelStep, type ModelAttempt, type ModelStepContext } from "./model-step.js";
 import type { PermissionBroker } from "./permission.js";
 import type { ToolContext, ToolRegistry } from "./tool.js";
 import type { ReadFileStateMap } from "./read-state.js";
@@ -30,35 +31,8 @@ import {
  *      → 无工具调用：结束
  *      → 有工具调用：逐个授权 + 分派 → 把结果追加为 tool 消息 → 回到第一步
  *
- * 对齐 ZCode `runtime/methods/turn-loop.ts` 的骨架（`while(true)` + 每轮重建工具清单
- * + 完整工具批次处理完再进入下一轮）。ZCode 在此之上还叠了 compaction、hooks、skills、
- * 子代理等机制；Vela 先保证骨架正确、可中断、事件可观察，再按真实需求增补。
- *
- * ## 事件契约（严格对齐 ZCode，不做合并）
- *
- * ZCode 把工具生命周期拆成**两套互不重叠的事件**，Vela 保持同样的拆分：
- *
- *   模型流事实（ZCode: canonical fact `tool_input_*`）
- *     onToolInputStart  → 建行，status = inputStreaming
- *     onToolInputDelta  → row.delta 追加 inputText
- *     onToolInputEnd    → 结束流式参数
- *
- *   执行器事实（ZCode: `ToolCallScheduled / Started / Result / Error`）
- *     onToolCallScheduled → 参数已定稿（含解析后的 input）
- *     onToolCallStarted   → status = running，记 startedAt
- *     onToolCallResult    → status = success|error，写 output，记 endedAt
- *     onToolCallError     → status = error|cancelled，记 error 与 endedAt
- *
- * 为什么不能合并成"一个 status 事件 + 一个 settled 事件"：ZCode 的
- * `product-projection.ts` 里 `onToolCallResult` 与 `onToolCallError` 走的是**不同的
- * 字段路径**（result 带 `result.content/truncated`，error 带 `error.type/code`，
- * 且只有 error 路径会把 `TOOL_CANCELLED` 翻译成 cancelled）。合并后这两条路径
- * 的信息必然互相妥协，迟早丢字段。
- *
- * `pendingApproval` 不在本组事件里：ZCode 由 `PermissionRequested` 投影
- * （见 `onPermissionRequested`），Vela 对应的是 `SessionRuntime` 的
- * `pendingInteractions` 状态投影。授权等待属于"交互"，不属于"工具执行"，
- * 混在一起会让"谁来推进状态"变成两处都能写。
+ * 每个模型步骤只在完整工具批次之间检查预算。重试由 model-step 限制在模型请求内，
+ * 流式工具参数与执行器生命周期分开投递，审批仍由 pendingInteractions 持有。
  *
  * 安全边界：
  * - 工具调用前必须先获得 broker 裁决；裁决结果只有 allow / deny 两类走向。
@@ -155,6 +129,7 @@ export interface RunTurnInput {
    * 替换为占位符。缺省关闭；thresholdTokens 由 runtime 按
    * buildDefaultMicrocompactThreshold(resolveCompactThreshold(contextWindow)) 计算。
    */
+  context?: ModelStepContext;
   microcompact?: MicrocompactPolicyConfig;
   /** 上一轮 assistant 完成时间（microcompact 的空闲触发依据）；缺省不做时间触发。 */
   lastAssistantCompletedAtMs?: number;
@@ -253,10 +228,11 @@ export async function runTurn(input: RunTurnInput): Promise<void> {
         messages.length = 0;
         messages.push(...result.messages);
         input.events.onMicrocompact?.(result.payload);
+        input.context?.historyChanged();
       }
     }
 
-    const round = await runModelRound(messages, input, activeTools);
+    const { round, usage } = await runModelStep(messages, input, activeTools, runModelRound);
     // 流结束后再查一次 abort：Stop 可能恰好落在最后一个 chunk 与收尾之间，
     // 只看事件循环内的检查会让整轮被标成 completed。
     throwIfAborted(input.signal);
@@ -267,6 +243,7 @@ export async function runTurn(input: RunTurnInput): Promise<void> {
     if (text) parts.push({ type: "text", text });
     for (const call of round.toolCalls.values()) parts.push(call);
     if (parts.length > 0) messages.push({ role: "assistant", content: parts });
+    input.context?.committed(messages, usage);
 
     // 没有工具调用即为终点。某些 Provider 在带工具调用时仍返回 stop，
     // 因此以"是否真的有工具调用"为准。
@@ -479,6 +456,7 @@ async function runModelRound(
   messages: ChatMessage[],
   input: RunTurnInput,
   tools: ToolRegistry,
+  attempt: ModelAttempt,
 ): Promise<ModelRound> {
   const assistantText: string[] = [];
   const toolCalls = new Map<string, ToolCallPart>();
@@ -493,11 +471,13 @@ async function runModelRound(
     tools: tools.schemas(),
     systemPrompt: input.systemPrompt,
     signal: input.signal,
+    ...(attempt.maxTokens !== undefined ? { maxTokens: attempt.maxTokens } : {}),
   });
 
   let finalReason: FinishReason | undefined;
   for await (const event of stream) {
     throwIfAborted(input.signal);
+    attempt.onEvent(event);
     switch (event.type) {
       case "text.delta":
         assistantText.push(event.text);

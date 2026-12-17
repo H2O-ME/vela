@@ -65,7 +65,7 @@ export function SidebarProjectRow({
             <Folder className="size-4" strokeWidth={1.6} />
           )}
         </span>
-        <span className="min-w-0 truncate text-ui-base text-[var(--color-foreground-subtle)]">
+        <span className="min-w-0 truncate text-ui-base font-medium text-foreground" title={project.name}>
           {project.name}
         </span>
         {/* ZCode：未读点只在折叠时显示（展开后逐行有未读点，聚合点会重复表达）。 */}
@@ -134,7 +134,7 @@ export function SidebarProjectsSectionHeader({
           type="button"
           aria-expanded={open}
           onClick={onToggle}
-          className="flex h-7 min-w-0 flex-1 touch-none items-center gap-1 px-2.5 text-left text-ui-base font-medium text-[var(--color-foreground-subtlest)] outline-none transition-colors hover:text-[var(--color-foreground)] focus-visible:text-[var(--color-foreground)]"
+          className="flex h-7 min-w-0 flex-1 items-center gap-1 rounded-md px-2.5 text-left text-ui-caption font-medium text-foreground-subtle transition-colors hover:text-foreground focus-visible:text-foreground"
         >
           <span className="min-w-0 truncate">{t("project.projects")}</span>
           {open ? (
@@ -188,7 +188,7 @@ export function SessionDateHeading({
   return (
     <h3
       data-sidebar-timeline-date-heading={heading.key}
-      className="px-2.5 pb-1 pt-2 text-ui-base font-medium text-[var(--color-foreground-subtle)]"
+      className="px-2.5 pb-1 pt-2 text-ui-sm font-normal text-foreground-subtle"
     >
       {label}
     </h3>

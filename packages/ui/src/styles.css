@@ -5,12 +5,14 @@
 @import "tw-animate-css";
 @import "katex/dist/katex.min.css";
 
+@custom-variant dark (&:where(.dark, .dark *));
+
 /* 照 ZCode `packages/ui/src/styles.css`：Streamdown 的内置组件类名在它自己的
  * 包里，`source(".")` 扫不到 node_modules。不显式扫描就不会生成 markdown 根部的
  * `space-y-4`、表格 wrapper 的 `my-4/p-2` 等排版 utilities，Vela 只能退回去手写
  * 未分层的元素选择器——那会反过来压掉 `[&>*:first-child]:mt-0` 这类 utilities
  *（级联层里 unlayered 永远高于 @layer），首段间距就从 20px 变成 20px + 0.75em。 */
-@source "../../../node_modules/streamdown/dist/*.js";
+@source "../node_modules/streamdown/dist/*.js";
 
 /*
  * Vela 设计系统。
@@ -45,9 +47,11 @@
   --text-ui-xl: calc(var(--ui-font-size) + 4px);
   --text-ui-lg: calc(var(--ui-font-size) + 2px);
   --text-ui-base: var(--ui-font-size);
-  --text-ui-caption: calc(var(--ui-font-size) - 1px);
-  --text-ui-sm: calc(var(--ui-font-size) - 2px);
-  --text-ui-xs: calc(var(--ui-font-size) - 4px);
+  --text-ui-caption: max(12px, calc(var(--ui-font-size) - 1px));
+  --text-ui-sm: max(11px, calc(var(--ui-font-size) - 2px));
+  --text-ui-xs: max(10px, calc(var(--ui-font-size) - 4px));
+  --text-ui-welcome: calc(var(--ui-font-size) * 1.618);
+  --text-ui-welcome--line-height: 1.32;
   /* 设置页标题刻度，数值照 ZCode styles.css 的 settings-title 定义。 */
   --text-ui-settings-title: calc(var(--ui-font-size) + 10px);
   --text-ui-settings-title--line-height: calc(4 / 3);
@@ -57,103 +61,136 @@
   --radius-panel: 10px;
 }
 
-:root {
-  --ui-font-size: 14px;
-
-  /*
-   * 主题 token 对齐 ZCode 的**默认主题 zai-light / zai-dark**
-   * （`packages/ui/src/styles.css` 的 `.theme-zai-*` 块）：
-   * - 侧栏与页面底色同色，工作区 frame 与侧栏连成一整块；
-   * - 外壳外沿（window-alt）只在右侧/底部留出一条浅色缝；
-   * - 输入面比页面底色高一档（zai-dark #2b2b2b / zai-light #ffffff）。
-   * 文字三级为 foreground / subtle / subtlest。
-   *
-   * 旧 token（foreground-muted / surface-active / border-strong）保留为别名，
-   * 避免迁移期一改动就扫全仓；新组件一律使用左侧 ZCode 名称。
-   */
+/* 对应 ZCode styles.css 中的 .theme-zai-light / .theme-zai-dark。 */
+@theme static {
   --color-background: #f8f8f8;
+  --color-background-alt: color-mix(in oklab, var(--color-background) 70%, transparent);
+  --color-sidebar: #f0f0f0;
   --color-background-win-alt: #ececee;
-  --color-background-alt: rgba(248, 248, 248, 0.7);
   --color-header: #ffffff;
   --color-panel: #ffffff;
-  --color-sidebar: #f0f0f0;
   --color-card: #ffffff;
+  --color-popover: #ffffff;
+  --color-diff-added: #1e8a3e;
+  --color-diff-removed: #e03131;
+  --color-menu: #ffffff;
+  --color-menu-hover: #f0f0f0;
   --color-hover: rgba(13, 13, 13, 0.05);
-  --color-selected: rgba(13, 13, 13, 0.05);
   --color-surface: rgba(13, 13, 13, 0.03);
   --color-surface-hover: rgba(13, 13, 13, 0.05);
   --color-border: rgba(13, 13, 13, 0.1);
   --color-border-hover: rgba(13, 13, 13, 0.15);
-  --color-foreground: #171717;
-  --color-foreground-subtle: rgba(23, 23, 23, 0.7);
-  --color-foreground-subtlest: rgba(23, 23, 23, 0.4);
+  --color-foreground: var(--color-neutral-900);
+  --color-foreground-subtle: color-mix(in oklab, var(--color-neutral-900) 70%, transparent);
+  --color-foreground-subtlest: color-mix(in oklab, var(--color-neutral-900) 40%, transparent);
+  --color-foreground-inverse: #ffffff;
+  --color-muted: var(--color-surface);
+  --color-muted-foreground: var(--color-foreground-subtle);
+
+  --color-accent: #ebf4ff;
+  --color-accent-surface: var(--color-accent);
+  --color-selected: rgba(13, 13, 13, 0.05);
+  --color-selected-foreground: var(--color-foreground);
+  --color-selected-border: var(--color-border-hover);
+  --color-card-selected: var(--color-input);
+  --color-user-message-bubble: rgba(13, 13, 13, 0.05);
+  --color-brand: #000000;
+  --color-primary: #000000;
+  --color-primary-foreground: #ffffff;
+  --color-secondary: #e6e6e6;
+  --color-ring: color-mix(in oklab, var(--color-brand) 55%, transparent);
+  --color-resize-handle: #0ea5e9;
   --color-input: #ffffff;
-  --color-input-focused: #ffffff;
+  --color-input-focused: var(--color-input);
   --color-input-border: var(--color-border);
   --color-input-border-hover: var(--color-border-hover);
-  /* ZCode zai-light：聚焦只加深边框，不换输入面底色。 */
-  --color-input-border-focused: rgba(13, 13, 13, 0.15);
+  /* zai-light：聚焦只加深边框，不换输入面底色。 */
+  --color-input-border-focused: var(--color-border-hover);
   --color-input-border-focus: var(--color-input-border-focused);
-  --color-foreground-inverse: #ffffff;
-  --color-accent: #0ea5e9;
-  /* ZCode zai-light：brand 是黑色（发送按钮/主按钮），不是蓝色。 */
-  --color-brand: #000000;
-  --color-resize-handle: #0ea5e9;
+
+  --color-info: var(--color-icon-blue);
   /* ZCode `--color-icon-blue` = terminal-bright-blue，zai-light 为 #0066dd。 */
   --color-icon-blue: #0066dd;
+  --color-success: #1e8a3e;
+  --color-warning: #e07b00;
+  --color-danger: #e03131;
+  /* 插件付费套餐徽标（照 ZCode styles.css 的 plugin-paid-plan-badge 色对）。 */
+  --color-plugin-paid-plan-badge: #ffe3c8;
+  --color-plugin-paid-plan-badge-foreground: #4b280f;
 
-  /* Mention 芯片语义色（照 ZCode styles.css 同名同值）：文件/技能/命令/
+  --color-terminal-background: var(--color-background);
+  --color-terminal-foreground: var(--color-foreground);
+  --color-terminal-cursor: #0d0d0d;
+  --color-terminal-selection: rgba(11, 127, 255, 0.22);
+  --color-terminal-black: #5c5c5c;
+  --color-terminal-red: #e03131;
+  --color-terminal-green: #1e8a3e;
+  --color-terminal-yellow: #e07b00;
+  --color-terminal-blue: #0b7fff;
+  --color-terminal-magenta: #9e77ed;
+  --color-terminal-cyan: #0aa7a7;
+  --color-terminal-white: #adadad;
+  --color-terminal-bright-black: #888888;
+  --color-terminal-bright-red: #e03131;
+  --color-terminal-bright-green: #1e8a3e;
+  --color-terminal-bright-yellow: #e07b00;
+  --color-terminal-bright-blue: #0066dd;
+  --color-terminal-bright-magenta: #9e77ed;
+  --color-terminal-bright-cyan: #0aa7a7;
+  --color-terminal-bright-white: #0d0d0d;
+  --color-destructive: var(--color-danger);
+  --color-destructive-foreground: #ffffff;
+  --color-success-surface: #eaf7ee;
+  --color-warning-surface: color-mix(in srgb, var(--color-warning) 12%, transparent);
+  --color-danger-surface: color-mix(in srgb, var(--color-danger) 10%, transparent);
+  --color-overlay: rgba(13, 13, 13, 0.42);
+  --color-tooltip: #f0f0f0;
+  --color-tooltip-foreground: #0d0d0d;
+}
+
+:root {
+  --ui-font-size: 14px;
+
+  /* What's New Mention（照 ZCode zai-light 同名同值字面色）：文件/技能/命令/
      子智能体/会话/插件各一色，芯片文字色用 -foreground 变体。 */
-  --color-file-node: color-mix(in oklab, var(--color-sky-600) 14%, transparent);
-  --color-file-node-hover: color-mix(in oklab, var(--color-sky-600) 20%, transparent);
-  --color-file-node-foreground: var(--color-sky-600);
-  --color-skill-node: color-mix(in oklab, var(--color-violet-600) 14%, transparent);
-  --color-skill-node-hover: color-mix(in oklab, var(--color-violet-600) 20%, transparent);
-  --color-skill-node-foreground: var(--color-violet-600);
-  --color-command-node: color-mix(in oklab, var(--color-slate-500) 14%, transparent);
-  --color-command-node-hover: color-mix(in oklab, var(--color-slate-500) 20%, transparent);
-  --color-command-node-foreground: var(--color-slate-600);
-  --color-subagent-node: color-mix(in oklab, #8a8f3f 14%, transparent);
-  --color-subagent-node-hover: color-mix(in oklab, #8a8f3f 20%, transparent);
-  --color-subagent-node-foreground: #6b702a;
-  --color-session-node: color-mix(in oklab, var(--color-teal-600) 14%, transparent);
-  --color-session-node-hover: color-mix(in oklab, var(--color-teal-600) 20%, transparent);
-  --color-session-node-foreground: var(--color-teal-600);
-  --color-plugin-node: color-mix(in oklab, var(--color-amber-600) 14%, transparent);
-  --color-plugin-node-hover: color-mix(in oklab, var(--color-amber-600) 20%, transparent);
-  --color-plugin-node-foreground: var(--color-amber-600);
+  --color-file-node: rgba(26, 112, 184, 0.1);
+  --color-file-node-hover: rgba(26, 112, 184, 0.16);
+  --color-file-node-foreground: #1a70b8;
+  --color-skill-node: rgba(116, 83, 176, 0.1);
+  --color-skill-node-hover: rgba(116, 83, 176, 0.16);
+  --color-skill-node-foreground: #7453b0;
+  --color-command-node: rgba(86, 98, 112, 0.1);
+  --color-command-node-hover: rgba(86, 98, 112, 0.16);
+  --color-command-node-foreground: #566270;
+  --color-subagent-node: rgba(111, 122, 47, 0.1);
+  --color-subagent-node-hover: rgba(111, 122, 47, 0.16);
+  --color-subagent-node-foreground: #6f7a2f;
+  --color-session-node: rgba(20, 128, 122, 0.1);
+  --color-session-node-hover: rgba(20, 128, 122, 0.16);
+  --color-session-node-foreground: #14807a;
+  --color-plugin-node: rgba(184, 122, 26, 0.1);
+  --color-plugin-node-hover: rgba(184, 122, 26, 0.16);
+  --color-plugin-node-foreground: #b87a1a;
 
   /* 兼容别名：旧组件逐步迁移，不再新增引用。 */
   --color-surface-active: var(--color-selected);
   --color-border-strong: var(--color-border-hover);
   --color-foreground-muted: var(--color-foreground-subtle);
   --color-foreground-faint: var(--color-foreground-subtlest);
-  --color-user-bubble: var(--color-surface);
 
-  --color-accent-surface: #ebf4ff;
-  --color-success: #1e8a3e;
   --color-git-modified: #e07b00;
   --color-git-added: #1e8a3e;
   --color-git-deleted: #e03131;
   --color-git-renamed: #0b7fff;
   --color-git-untracked: #1e8a3e;
   --color-git-descendant: #e07b00;
-  --color-success-surface: #eaf7ee;
-  --color-danger: #e03131;
-  --color-danger-surface: rgba(224, 49, 49, 0.1);
-  --color-warning: #e07b00;
-  --color-warning-surface: rgba(224, 123, 0, 0.12);
-  --color-overlay: rgba(13, 13, 13, 0.42);
-  --color-tooltip: #f0f0f0;
-  --color-tooltip-foreground: #0d0d0d;
 
   --shadow-panel: 0 1px 2px rgba(13, 13, 13, 0.05);
-  /* ZCode zai-light 的 composer 投影：很轻，靠两道极淡阴影建立浮起感。 */
   --shadow-composer-soft: 0 1px 3px rgb(0 0 0 / 4%), 0 6px 18px rgb(0 0 0 / 4%);
   --shadow-composer: var(--shadow-composer-soft);
   --shadow-menu: 0 4px 16px rgba(10, 10, 10, 0.12);
-  /* 状态胶囊向上浮层（ZCode .composer-status-popover 同款）。 */
   --shadow-status-panel: 0 4px 20px rgb(0 0 0 / 8%);
+  --workspace-resize-inset: calc(var(--workspace-panel-radius) + var(--workspace-outer-gap));
 
   /* 工作区独立面板：Windows 6px 圆角与外沿留白，其余平台 12px / 4px。 */
   --workspace-panel-radius: 12px;
@@ -167,80 +204,117 @@
   --workspace-outer-gap: 6px;
 }
 
+/* ZCode .theme-zai-dark */
 .dark {
   --color-background: #161616;
   --color-background-win-alt: #2b2b2b;
-  --color-background-alt: rgba(43, 43, 43, 0.6);
+  --color-background-alt: color-mix(in oklab, var(--color-background-win-alt) 60%, transparent);
   --color-header: #202020;
   --color-panel: #202020;
-  /* ZCode zai-dark：侧栏与页面底色同为 #161616，二者在视觉上是一整块。 */
   --color-sidebar: #161616;
   --color-card: #2b2b2b;
+  --color-popover: #2b2b2b;
+  --color-menu: #2b2b2b;
+  --color-menu-hover: #363636;
   --color-hover: rgba(255, 255, 255, 0.05);
   --color-selected: rgba(255, 255, 255, 0.1);
   --color-surface: rgba(255, 255, 255, 0.05);
   --color-surface-hover: rgba(255, 255, 255, 0.1);
   --color-border: rgba(255, 255, 255, 0.1);
   --color-border-hover: rgba(255, 255, 255, 0.15);
-  --color-foreground: #f5f5f5;
-  --color-foreground-subtle: rgba(212, 212, 212, 0.6);
-  --color-foreground-subtlest: rgba(212, 212, 212, 0.3);
+  --color-foreground: var(--color-neutral-100);
+  --color-foreground-subtle: color-mix(in oklab, var(--color-neutral-300) 60%, transparent);
+  --color-foreground-subtlest: color-mix(in oklab, var(--color-neutral-300) 30%, transparent);
+  --color-foreground-inverse: #000000;
   --color-input: #2b2b2b;
-  /* zai-dark 聚焦不换底：否则输入卡会在聚焦瞬间塌成一块黑井。 */
-  --color-input-focused: #2b2b2b;
+  --color-input-focused: var(--color-input);
   --color-input-border: var(--color-border);
   --color-input-border-hover: var(--color-border-hover);
-  --color-input-border-focused: rgba(255, 255, 255, 0.15);
+  --color-input-border-focused: var(--color-border-hover);
   --color-input-border-focus: var(--color-input-border-focused);
-  --color-foreground-inverse: #000000;
-  /* zai-dark 的 brand 是白色；发送按钮是白底黑箭头，不是蓝色。 */
+  --color-accent: #001d3d;
+  --color-selected-foreground: var(--color-foreground);
+  --color-selected-border: var(--color-border-hover);
+  --color-user-message-bubble: rgba(255, 255, 255, 0.08);
   --color-brand: #ffffff;
+  --color-primary: #ffffff;
+  --color-primary-foreground: #000000;
+  --color-secondary: #363636;
   --color-resize-handle: #38bdf8;
-  /* ZCode `--color-icon-blue` = terminal-bright-blue，zai-dark 为 #80beff。 */
   --color-icon-blue: #80beff;
+  --color-diff-added: #46bf72;
+  --color-diff-removed: #ff5c5c;
 
-  /* Mention 芯片语义色（暗色，照 ZCode 同名同值）。 */
-  --color-file-node: color-mix(in oklab, var(--color-sky-400) 18%, transparent);
-  --color-file-node-hover: color-mix(in oklab, var(--color-sky-400) 24%, transparent);
-  --color-file-node-foreground: var(--color-sky-300);
-  --color-skill-node: color-mix(in oklab, var(--color-violet-400) 18%, transparent);
-  --color-skill-node-hover: color-mix(in oklab, var(--color-violet-400) 24%, transparent);
-  --color-skill-node-foreground: var(--color-violet-300);
-  --color-command-node: color-mix(in oklab, var(--color-slate-300) 16%, transparent);
-  --color-command-node-hover: color-mix(in oklab, var(--color-slate-300) 22%, transparent);
-  --color-command-node-foreground: var(--color-slate-300);
-  --color-subagent-node: color-mix(in oklab, #b7bd75 18%, transparent);
-  --color-subagent-node-hover: color-mix(in oklab, #b7bd75 24%, transparent);
-  --color-subagent-node-foreground: #b7bd75;
-  --color-session-node: color-mix(in oklab, var(--color-teal-400) 18%, transparent);
-  --color-session-node-hover: color-mix(in oklab, var(--color-teal-400) 24%, transparent);
-  --color-session-node-foreground: var(--color-teal-300);
-  --color-plugin-node: color-mix(in oklab, var(--color-amber-400) 18%, transparent);
-  --color-plugin-node-hover: color-mix(in oklab, var(--color-amber-400) 24%, transparent);
-  --color-plugin-node-foreground: var(--color-amber-300);
-  --color-accent: #38bdf8;
-  --color-accent-surface: rgba(64, 153, 255, 0.16);
+  /* 暗色底上的引用芯片（zai-dark 字面色）。 */
+  --color-file-node: rgba(112, 174, 224, 0.16);
+  --color-file-node-hover: rgba(112, 174, 224, 0.22);
+  --color-file-node-foreground: #8fc5ef;
+  --color-skill-node: rgba(166, 137, 218, 0.16);
+  --color-skill-node-hover: rgba(166, 137, 218, 0.22);
+  --color-skill-node-foreground: #bda5e6;
+  --color-command-node: rgba(154, 166, 180, 0.14);
+  --color-command-node-hover: rgba(154, 166, 180, 0.2);
+  --color-command-node-foreground: #b5c0cc;
+  --color-subagent-node: rgba(183, 189, 117, 0.16);
+  --color-subagent-node-hover: rgba(183, 189, 117, 0.22);
+  --color-subagent-node-foreground: #c8cd90;
+  --color-session-node: rgba(104, 196, 188, 0.16);
+  --color-session-node-hover: rgba(104, 196, 188, 0.22);
+  --color-session-node-foreground: #93d8d2;
+  --color-plugin-node: rgba(224, 174, 112, 0.16);
+  --color-plugin-node-hover: rgba(224, 174, 112, 0.22);
+  --color-plugin-node-foreground: #efc58f;
+
   --color-success: #46bf72;
-  --color-git-modified: #fbbf24;
-  --color-git-added: #2dd4bf;
-  --color-git-deleted: #f87171;
-  --color-git-renamed: #38bdf8;
-  --color-git-untracked: #2dd4bf;
-  --color-git-descendant: #fbbf24;
-  --color-success-surface: rgba(70, 191, 114, 0.16);
-  --color-danger: #ff5c5c;
-  --color-danger-surface: rgba(255, 92, 92, 0.14);
   --color-warning: #ff8a30;
-  --color-warning-surface: rgba(255, 138, 48, 0.14);
+  --color-danger: #ff5c5c;
+  --color-git-modified: #ff8a30;
+  --color-git-added: #46bf72;
+  --color-git-deleted: #ff5c5c;
+  --color-git-renamed: #4099ff;
+  --color-git-untracked: #46bf72;
+  --color-git-descendant: #ff8a30;
+  --color-success-surface: rgba(70, 191, 114, 0.16);
+  --color-warning-surface: color-mix(in srgb, var(--color-warning) 16%, transparent);
+  --color-danger-surface: color-mix(in srgb, var(--color-danger) 14%, transparent);
+  --color-plugin-paid-plan-badge: #5a341b;
+  --color-plugin-paid-plan-badge-foreground: #ffd8b8;
   --color-overlay: rgba(0, 0, 0, 0.6);
-  --color-tooltip: #f2f2f2;
-  --color-tooltip-foreground: #171717;
+  --color-tooltip: #2b2b2b;
+  --color-tooltip-foreground: #f8f8f8;
+
+  --color-terminal-background: var(--color-background);
+  --color-terminal-foreground: var(--color-foreground);
+  --color-terminal-cursor: #f8f8f8;
+  --color-terminal-selection: rgba(64, 153, 255, 0.28);
+  --color-terminal-black: #363636;
+  --color-terminal-red: #ff5c5c;
+  --color-terminal-green: #46bf72;
+  --color-terminal-yellow: #ff8a30;
+  --color-terminal-blue: #4099ff;
+  --color-terminal-magenta: #7b5ce5;
+  --color-terminal-cyan: #42c8c8;
+  --color-terminal-white: #adadad;
+  --color-terminal-bright-black: #747474;
+  --color-terminal-bright-red: #ff9999;
+  --color-terminal-bright-green: #87d9a4;
+  --color-terminal-bright-yellow: #ffb26b;
+  --color-terminal-bright-blue: #80beff;
+  --color-terminal-bright-magenta: #a888f2;
+  --color-terminal-bright-cyan: #8ee5e5;
+  --color-terminal-bright-white: #f8f8f8;
 
   --shadow-panel: 0 1px 2px rgba(0, 0, 0, 0.4);
-  --shadow-composer: 0 0 #0000;
+  --shadow-composer-soft: 0 0 #0000;
+  --shadow-composer: var(--shadow-composer-soft);
   --shadow-menu: 0 6px 20px rgba(0, 0, 0, 0.5);
 
   color-scheme: dark;
+}
+
+/* 状态行和 Portal 浮窗共用工作台主题。 */
+.composer-status-popover {
+  box-shadow: var(--shadow-status-panel);
 }
 
 @layer base {
@@ -268,9 +342,30 @@
   }
 
   :focus-visible {
-    outline: 1.5px solid var(--color-accent);
-    outline-offset: 1px;
+    outline: 2px solid var(--color-ring);
+    outline-offset: -2px;
   }
+
+  :where(button, [role="button"], [role="tab"], [role="option"], input, textarea, select) {
+    scroll-margin: 4px;
+  }
+
+  :where(button:enabled, [role="button"]:not([aria-disabled="true"]), select:enabled) {
+    cursor: pointer;
+  }
+
+  :where(button:enabled, [role="button"]):active {
+    background-color: var(--color-selected);
+  }
+
+  :where([role="menu"]) > :where(button, [role^="menuitem"]) {
+    flex-shrink: 0;
+  }
+
+  :where([role="menu"]) [role^="menuitem"]:focus-visible {
+    background-color: var(--color-selected);
+  }
+
 
   @media (prefers-reduced-motion: reduce) {
     *,
@@ -315,39 +410,41 @@
   }
 }
 
-/* 全局原生滚动条（照 ZCode styles.css 968-998 行）：14px、透明轨道、
- * 圆角 thumb 用 3px transparent border + background-clip: padding-box
- * 留出两侧空隙；min 尺寸防止长列表里 thumb 缩成一点。
- * 层级与 ZCode 一致放在未分层区：@layer base 内的规则会被 utilities 层
- * 与各组件的工具类在级联中反超，Electron/Chromium 下表现为三面板
- * 滚动条常显（截图实测）；未分层才能与下方 reveal 段同层按序胜出。 */
-* {
-  scrollbar-width: auto;
-  scrollbar-color: var(--color-border) transparent;
+/* Chromium 的非 auto scrollbar-color 会覆盖自定义滑块。轨道保留 12px
+ * 命中区，只有中间 6px 着色，显隐期间不改变预留空间。 */
+@property --vela-scrollbar-thumb {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: transparent;
 }
 
-*::-webkit-scrollbar {
-  width: 14px;
-  height: 14px;
+:root {
+  --scrollbar-rest: color-mix(in srgb, var(--color-foreground) 24%, transparent);
+  --scrollbar-hover: color-mix(in srgb, var(--color-foreground) 38%, transparent);
+  --scrollbar-drag: color-mix(in srgb, var(--color-foreground) 52%, transparent);
 }
 
-*::-webkit-scrollbar-track {
-  background: transparent;
-}
+/* 每个元素独立显隐，伪元素继承所属容器的值。 */
+* { --vela-scrollbar-thumb: transparent; }
+[data-scrollbar-active] { --vela-scrollbar-thumb: var(--scrollbar-rest); }
+[data-scrollbar-hover] { --vela-scrollbar-thumb: var(--scrollbar-hover); }
+[data-scrollbar-dragging] { --vela-scrollbar-thumb: var(--scrollbar-drag); }
 
-*::-webkit-scrollbar-thumb {
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
+::-webkit-scrollbar-thumb {
   min-height: 32px;
   min-width: 32px;
-  border: 3px solid transparent;
+  border: 1px solid transparent;
   border-radius: 9999px;
-  /* 必须用长写：简写 background 会在层叠中盖掉 reveal 段的
-     background-color 长写，导致三面板滚动条常显（截图实测）。 */
-  background-color: var(--color-border);
   background-clip: padding-box;
+  background-color: var(--vela-scrollbar-thumb);
 }
-
-*::-webkit-scrollbar-corner {
-  background: transparent;
+::-webkit-scrollbar-thumb:hover { background-color: var(--scrollbar-hover); }
+::-webkit-scrollbar-thumb:active { background-color: var(--scrollbar-drag); }
+.scrollbar-hide { scrollbar-width: none; }
+@media (forced-colors: active) {
+  ::-webkit-scrollbar-thumb { background-color: ButtonText; }
 }
 
 /*
@@ -361,21 +458,37 @@
  * 包里，`source(".")` 不会扫描 node_modules，这些类不会被生成本仓样式；
  * 此处以 `data-streamdown` 钩子统一收口，避免正文退化成浏览器默认排版。
  */
+/* ZCode promptMentionDecoration：装饰不进入文本节点，光标和复制只认实际内容。 */
+.prompt-mention::before {
+  content: "";
+  width: 1rem;
+  height: 1rem;
+  flex: none;
+  pointer-events: none;
+  user-select: none;
+  background: var(--mention-icon-color, transparent) var(--mention-image, none) center / contain no-repeat;
+  mask: var(--mention-mask, none) center / contain no-repeat;
+}
+
 .vela-markdown {
   overflow-wrap: anywhere;
+}
+/* 静态与流式块都由表格的外壳留出下一段间距，不影响表内段落和末尾表格。 */
+.vela-markdown [data-markdown-table-block]:not(:last-child) {
+  margin-block-end: 1rem;
 }
 
 /* 流式正文逐字 / 逐词浮现（移植 ZCode styles.css:1193-1246 + message.tsx）。
  * DOM 文本从第一帧起完整占位，只有 opacity 变化，元素高度恒定——不会撞进
  * ResizeObserver 与底部跟随，突发 token 由 lib/streamingReveal.ts 的跨帧时钟
- * 写到 --zcode-reveal-delay 上铺平。duration 固定 300ms + ease-out：淡入能
+ * 写到 --zcode-reveal-delay 上铺平。duration 固定，淡入能
  * 不被看出只取决于单个字有几帧在渐变，和吐字速度无关，所以只缩放 delay。
  * 用 transition + @starting-style 而非 keyframes：词下一帧就从 new 变 settled，
  * keyframes 选择器不再命中会立即移除动画（只播一帧）；transition 只要 property
  * 仍含 opacity 就会跑完。刻意不加 will-change：每单元一个 span，提升合成层反而拖垮长消息。 */
 :root {
-  --zcode-reveal-duration: 300ms;
-  --zcode-reveal-ease: ease-out;
+  --zcode-reveal-duration: 220ms;
+  --zcode-reveal-ease: cubic-bezier(.23, 1, .32, 1);
 }
 
 [data-zcode-reveal] {
@@ -437,8 +550,6 @@
   animation: tool-call-progress-indeterminate 1.2s ease-in-out infinite;
 }
 
-/* 触发器内容进入（照 ZCode ComposerTriggerTransition：y 0.75em→0 + opacity，
- * 200ms [0.4,0,0.2,1]；reduced-motion 直接切换）。 */
 /* 工具组翻滚摘要进入（照 ZCode QueuedSummaryContent 的上滑淡入语义）：
  * 尾组在工具间隙换到新的动作摘要时，新文本从下方 0.4em 滑入。 */
 @keyframes queued-summary-in {
@@ -452,29 +563,6 @@
 
 @media (prefers-reduced-motion: reduce) {
   .queued-summary-in { animation: none; }
-}
-
-@keyframes composer-trigger-enter {
-  from { transform: translateY(0.75em); opacity: 0; }
-  to { transform: translateY(0); opacity: 1; }
-}
-
-.composer-trigger-enter {
-  animation: composer-trigger-enter 200ms cubic-bezier(0.4, 0, 0.2, 1) both;
-}
-
-@keyframes composer-trigger-exit {
-  from { transform: translateY(0); opacity: 1; }
-  to { transform: translateY(-0.75em); opacity: 0; }
-}
-
-.composer-trigger-exit {
-  animation: composer-trigger-exit 200ms cubic-bezier(0.4, 0, 0.2, 1) both;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .composer-trigger-enter,
-  .composer-trigger-exit { animation: none; }
 }
 
 /* 搜索定位高亮（照 ZCode styles.css task-search-result-highlight）：
@@ -500,14 +588,6 @@
 
 @media (prefers-reduced-motion: reduce) {
   .task-search-result-highlight { animation: none; }
-}
-
-/* 任务标题走马灯（照 ZCode styles.css L1566）：hover 滚动期间轨道合成层，
-   避免位移动画逐帧重排；走马灯本体由 WAAPI 驱动（TaskTitle）。 */
-@media (hover: hover) and (prefers-reduced-motion: no-preference) {
-  .task-title-marquee:hover .task-title-marquee-track {
-    will-change: transform;
-  }
 }
 
 @keyframes tool-call-progress-indeterminate {
@@ -719,162 +799,46 @@
   }
 }
 
-/* 折叠容器。ZCode `components/ui/collapsible.tsx` 用 Radix 高度变量 +
- * `animate-collapsible-down/up` 关键帧；这里用 grid 的 0fr ↔ 1fr 等价实现。
- * 必须是关键帧而不是 transition：面板从"未挂载"到"挂载"只提交一次，
- * transition 没有起始帧，浏览器会直接渲染终态。 */
-.vela-collapsible[data-state="open"] {
-  animation: vela-collapsible-down 300ms ease-in-out;
+/* 通过 starting-style 为首次挂载提供起点，快速开合不必重播整个动画。 */
+.vela-collapsible {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  transition: grid-template-rows 190ms cubic-bezier(.2,.8,.25,1), opacity 150ms ease-out;
 }
-
+.vela-collapsible[data-stable-layout] {
+  /* 与默认分支一致承担高度过渡：摘要行/思考行展开收起的动画就靠这里，
+     只淡入不长高的旧规则正是「展开没有任何动画」的来源。 */
+  transition: grid-template-rows 190ms cubic-bezier(.2,.8,.25,1), opacity 150ms ease-out;
+}
 .vela-collapsible[data-state="closed"] {
-  animation: vela-collapsible-up 300ms ease-in-out forwards;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition-duration: 140ms, 100ms;
 }
-
-@keyframes vela-collapsible-down {
-  from {
-    grid-template-rows: 0fr;
-    opacity: 0;
-  }
-
-  to {
-    grid-template-rows: 1fr;
-    opacity: 1;
-  }
-}
-
-@keyframes vela-collapsible-up {
-  from {
-    grid-template-rows: 1fr;
-    opacity: 1;
-  }
-
-  to {
+@starting-style {
+  .vela-collapsible[data-state="open"][data-animate-open] {
     grid-template-rows: 0fr;
     opacity: 0;
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .vela-collapsible[data-state="open"],
-  .vela-collapsible[data-state="closed"] {
-    animation: none;
+/* ZCode summary-hover-text：只强调摘要文字和图标，不给整行铺底色。 */
+@media (hover: hover) {
+  .summary-hover-text:hover {
+    -webkit-text-fill-color: var(--color-foreground);
+  }
+  .summary-hover-text:hover [data-summary-preserve-color] {
+    -webkit-text-fill-color: currentColor;
   }
 }
 
-/* 工作项统一 16px 节奏：容器 gap-1（4px）+ 相邻项 padding-top 12px，
- * 照 ZCode v4 `styles.css` 的 `[data-conversation-work-items] > * + *`。
- * 折叠组内部的列表不带这个属性，保持 4px，不被外层规则放大。 */
-[data-conversation-work-items] > * + * {
+/* 外层工作项 4px gap + 12px，组内保持 4px。 */
+[data-conversation-work-items=""] > * + * {
   padding-top: 12px;
 }
 
-/* ── 滚动条自动显隐（照 ZCode styles.css 2454-2510）────────────────────
- * 全局（非三面板）滚动区靠上面的 --color-border 常显底色；
- * 三个主面板（侧栏 / 对话框 / 右侧面板）内的滚动条默认透明，由
- * useScrollbarReveal 在滚动/悬停/拖动时置 [data-scrollbar-*] 显色。
- * thumb 伪元素需继承容器颜色；每个真实子元素重置透明，隔离嵌套滚动区。
- * 放在 @layer 之外：unlayered 才能压过 base 层的全局 thumb 底色。 */
-@property --vela-scrollbar-thumb {
-  syntax: "<color>";
-  inherits: true;
-  initial-value: transparent;
-}
-:is(
-  [data-project-sidebar-panel],
-  [data-workspace-conversation-frame],
-  [data-workspace-side-frame]
-),
-:is(
-    [data-project-sidebar-panel],
-    [data-workspace-conversation-frame],
-    [data-workspace-side-frame]
-  )
-  * {
-  --vela-scrollbar-thumb: transparent;
-  scrollbar-color: auto;
-}
-:is(
-  [data-project-sidebar-panel],
-  [data-workspace-conversation-frame],
-  [data-workspace-side-frame]
-)::-webkit-scrollbar-thumb,
-:is(
-    [data-project-sidebar-panel],
-    [data-workspace-conversation-frame],
-    [data-workspace-side-frame]
-  )
-  *::-webkit-scrollbar-thumb {
-    /* 与全局规则同为长写 background-color，层级（unlayered）即可压过 base。 */
-    background-color: var(--vela-scrollbar-thumb);
-  }
-[data-scrollbar-active] {
-  --vela-scrollbar-thumb: var(--color-border);
-}
-
-/* 只在滑块本身悬停/拖动时增强反馈，不改变轨道与内容尺寸。 */
-:is(
-    [data-project-sidebar-panel],
-    [data-workspace-conversation-frame],
-    [data-workspace-side-frame]
-  )::-webkit-scrollbar-thumb:hover,
-:is(
-    [data-project-sidebar-panel],
-    [data-workspace-conversation-frame],
-    [data-workspace-side-frame]
-  )
-  *::-webkit-scrollbar-thumb:hover {
-  background-color: color-mix(
-    in oklab,
-    var(--color-foreground) 30%,
-    transparent
-  );
-}
-:is(
-    [data-project-sidebar-panel],
-    [data-workspace-conversation-frame],
-    [data-workspace-side-frame]
-  )::-webkit-scrollbar-thumb:active,
-:is(
-    [data-project-sidebar-panel],
-    [data-workspace-conversation-frame],
-    [data-workspace-side-frame]
-  )
-  *::-webkit-scrollbar-thumb:active {
-  background-color: color-mix(
-    in oklab,
-    var(--color-foreground) 45%,
-    transparent
-  );
-}
-
-[data-scrollbar-hover]::-webkit-scrollbar-thumb {
-  background-color: color-mix(
-    in oklab,
-    var(--color-foreground) 30%,
-    transparent
-  );
-}
-[data-scrollbar-dragging]::-webkit-scrollbar-thumb {
-  background-color: color-mix(
-    in oklab,
-    var(--color-foreground) 45%,
-    transparent
-  );
-}
-[data-scrollbar-active][data-scrollbar-hover] {
-  --vela-scrollbar-thumb: color-mix(
-    in oklab,
-    var(--color-foreground) 30%,
-    transparent
-  );
-}
-[data-scrollbar-active][data-scrollbar-dragging] {
-  --vela-scrollbar-thumb: color-mix(
-    in oklab,
-    var(--color-foreground) 45%,
-    transparent
-  );
+@media (prefers-reduced-motion: reduce) {
+  .vela-collapsible { transition: none; }
 }
 
 /* ── 只读预览的代码区（照 ZCode previewPaneCodeContent 的 CodeViewer 壳）────

@@ -16,27 +16,27 @@ import { cn } from "../lib/cn.js";
 type NodeProp = { node?: unknown };
 
 export function MarkdownH1({ className, node: _node, ...props }: ComponentProps<"h1"> & NodeProp) {
-  return <h1 className={cn("mt-6 mb-4 text-ui-xl font-semibold", className)} {...props} />;
+  return <h1 className={cn("mt-6 mb-2.5 leading-snug text-ui-xl font-semibold", className)} {...props} />;
 }
 
 export function MarkdownH2({ className, node: _node, ...props }: ComponentProps<"h2"> & NodeProp) {
-  return <h2 className={cn("mt-6 mb-4 text-ui-lg font-semibold", className)} {...props} />;
+  return <h2 className={cn("mt-6 mb-2.5 leading-snug text-ui-lg font-semibold", className)} {...props} />;
 }
 
 export function MarkdownH3({ className, node: _node, ...props }: ComponentProps<"h3"> & NodeProp) {
-  return <h3 className={cn("mt-6 mb-4 text-ui-base font-semibold", className)} {...props} />;
+  return <h3 className={cn("mt-5 mb-2 text-ui-base leading-snug font-semibold", className)} {...props} />;
 }
 
 export function MarkdownH4({ className, node: _node, ...props }: ComponentProps<"h4"> & NodeProp) {
-  return <h4 className={cn("mt-6 mb-4 text-ui-base font-semibold", className)} {...props} />;
+  return <h4 className={cn("mt-5 mb-2 text-ui-base leading-snug font-semibold", className)} {...props} />;
 }
 
 export function MarkdownH5({ className, node: _node, ...props }: ComponentProps<"h5"> & NodeProp) {
-  return <h5 className={cn("mt-6 mb-4 text-ui-base font-medium", className)} {...props} />;
+  return <h5 className={cn("mt-5 mb-2 text-ui-base leading-snug font-medium", className)} {...props} />;
 }
 
 export function MarkdownH6({ className, node: _node, ...props }: ComponentProps<"h6"> & NodeProp) {
-  return <h6 className={cn("mt-6 mb-4 text-ui-base font-normal", className)} {...props} />;
+  return <h6 className={cn("mt-5 mb-2 text-ui-base leading-snug font-normal", className)} {...props} />;
 }
 
 export function MarkdownUnorderedList({
@@ -47,7 +47,7 @@ export function MarkdownUnorderedList({
   return (
     <ul
       className={cn(
-        "my-3 list-outside list-disc space-y-1.5 pl-5 marker:text-[var(--color-foreground-subtlest)]",
+        "my-3 list-outside list-disc space-y-1 pl-5 marker:text-[var(--color-foreground-subtlest)]",
         "[&_ul]:my-1.5 [&_ol]:my-1.5",
         className,
       )}
@@ -67,7 +67,7 @@ export function MarkdownOrderedList({
       className={cn(
         // 编号到两位/三位时 list-outside 会把 marker 推到父容器外侧，
         // 消息列 overflow-hidden 会截断；照 ZCode 用 list-inside + pl-0。
-        "my-3 list-inside list-decimal space-y-1.5 pl-0 marker:text-[var(--color-foreground-subtlest)]",
+        "my-3 list-inside list-decimal space-y-1 pl-0 marker:text-[var(--color-foreground-subtlest)]",
         "[&_ul]:my-1.5 [&_ol]:my-1.5",
         className,
       )}
@@ -99,7 +99,7 @@ export function MarkdownBlockquote({
   return (
     <blockquote
       className={cn(
-        "my-4 border-l-2 border-[var(--color-border)] pl-3 text-[var(--color-foreground-subtle)]",
+        "my-3 rounded-r-lg border-l-2 border-border-hover bg-surface px-3 py-2 text-foreground-subtle [overflow-wrap:anywhere]",
         "[&_p]:my-0 [&_p+p]:mt-2",
         className,
       )}

@@ -38,7 +38,7 @@ export function TerminalTabTrigger({
         "hover:text-[var(--color-foreground)]",
         !isActive && "hover:!bg-[var(--color-hover)]",
         "focus-visible:outline-1 focus-visible:outline-[var(--color-ring)]",
-        "data-active:!bg-[var(--color-selected)] data-active:text-[var(--color-foreground)]",
+        "data-active:bg-selected data-active:text-selected-foreground",
       )}
     >
       <span

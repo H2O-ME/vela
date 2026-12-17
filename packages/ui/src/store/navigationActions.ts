@@ -1,9 +1,10 @@
 import type { ServiceAccess } from "@vela/client";
+import type { ProjectSelection } from "@vela/shared";
 import { t } from "../i18n/messages.js";
 import { describeError } from "../lib/errors.js";
-import { pickDefaultModel } from "../lib/providerSelection.js";
+import { isModelAvailable, pickDefaultModel } from "../lib/providerSelection.js";
 import { emptySessionProjection } from "./projection.js";
-import { beginNavigation } from "./sessionNavigation.js";
+import { beginNavigation, selectSessionAction } from "./sessionNavigation.js";
 import { forgetSession, releaseSession } from "./sessionDataLayer.js";
 import type { WorkbenchActions, WorkbenchState } from "./workbenchTypes.js";
 
@@ -17,56 +18,92 @@ import type { WorkbenchActions, WorkbenchState } from "./workbenchTypes.js";
 type Get = () => WorkbenchState & WorkbenchActions;
 type Set = (patch: Partial<WorkbenchState>) => void;
 
+/** 会话是否可进入（非归档、属于目标工作区）；启动恢复与显式选择共用。 */
+function isRestorableSession(
+  sessions: readonly { id: string; projectId: string; archived: boolean }[],
+  sessionId: string | null,
+  projectId: string,
+): boolean {
+  if (!sessionId) return false;
+  return sessions.some(
+    (session) => session.id === sessionId && session.projectId === projectId && !session.archived,
+  );
+}
+
+/** Host 落位记录的会话位已失效时，只认工作区、落回该工作区草稿。 */
+function selectionWithValidSession(
+  selection: ProjectSelection,
+  sessions: readonly { id: string; projectId: string; archived: boolean }[],
+): ProjectSelection {
+  return {
+    projectId: selection.projectId,
+    sessionId: isRestorableSession(sessions, selection.sessionId, selection.projectId)
+      ? selection.sessionId
+      : null,
+  };
+}
+
 export function createNavigationActions(
   requireServices: () => ServiceAccess,
   get: Get,
   set: Set,
 ) {
+  /** 已落位才写回 Host；写失败只影响下次恢复，不打断本次导航（与首选模型同纪律）。 */
+  async function rememberSelection(selection: ProjectSelection): Promise<void> {
+    try {
+      await requireServices().projectService.rememberLastSelection(selection);
+    } catch {
+      // 偏好落盘失败只影响下次启动恢复，不打断当前选用动作。
+    }
+  }
+
   return {
-    async selectProject(projectId: string) {
-      // 点当前项目是 no-op（ZCode `ProjectComposerMenu` 对 checked 项不派发导航）：
-      // 旧实现会 release + 清投影再补选，界面闪一次 loading、阅读位置也丢了。
-      // 草稿态（activeSessionId=null）点当前项目也要 no-op：ZCode 切项目只换 workspace
-      // 桶并恢复桶内 activeTaskId，当前桶的草稿不该被「切到自己」冲掉。
-      if (projectId === get().activeProjectId) return;
+    /**
+     * 冷启动恢复上次落位：`loadProjects` 只刷新目录，不再自动选项目或会话。
+     * 恢复优先级：Host 落位记录 → 最近打开时间（旧库无落位记录时的兜底）。
+     * 落位为草稿时进草稿页；落位会话已失效（删/归档/不属于该项目）时只认
+     * 工作区。恢复订阅期间用户已主动导航则放弃，迟到结果不抢选择。
+     */
+    async restoreInitialSelection() {
+      // 只允许消费一次：StrictMode 双挂载/重挂时重复恢复会重复订阅并可能
+      // 把用户在恢复期间的新选择顶掉（照 ZCode usePaneSessionPersistence
+      // 的 restoredKeys 单次消费纪律）。
+      if (get().activeProjectId || get().activeSessionId) return;
       const services = requireServices();
-      // 任何一次新的导航意图都要作废在途的 selectSession：
-      // 否则切项目后，之前跨项目点任务的慢 open 回来会把选择又改回去。
       const navigation = beginNavigation();
-      await services.projectService.open({ projectId });
+      let selection: ProjectSelection | null;
+      try {
+        selection = await services.projectService.getLastSelection();
+      } catch {
+        selection = null;
+      }
       if (navigation.aborted) return;
-      // 切项目一步到位（照 ZCode workspace 分桶 + 桶内 activeTaskId）：
-      // 先定目标会话（桶内记住的优先，其次新近），直接 selectSession 落位；
-      // 不先清投影落草稿页再补选——那会露一帧草稿欢迎页 + composer 居中跳变，
-      // 是用户感知的「切项目慢一拍还闪一下」。目标项目无会话才落草稿态。
-      const rememberedSessionId = get().activeSessionByProject[projectId];
-      const candidate = rememberedSessionId
-        ? get().sessions.find(
-            (session) =>
-              session.id === rememberedSessionId &&
-              session.projectId === projectId,
-          )
-        : [...get().sessions]
-            .filter((session) => session.projectId === projectId)
-            .sort((a, b) => b.updatedAt - a.updatedAt)[0];
-      if (candidate) {
-        await get().selectSession(candidate.id);
+      const projects = get().projects;
+      if (projects.length === 0) return;
+      if (!selection || !projects.some((project) => project.id === selection!.projectId)) {
+        const recent = [...projects].sort((a, b) => (b.lastOpenedAt ?? -1) - (a.lastOpenedAt ?? -1))[0];
+        if (!recent) return;
+        selection = { projectId: recent.id, sessionId: null };
+      }
+      selection = selectionWithValidSession(selection, get().sessions);
+      if (selection.sessionId !== null) {
+        await selectSessionAction(requireServices, get, set, selection.sessionId, undefined, navigation);
         return;
       }
-      // 目标项目没有任何会话：落草稿态（与新建任务同形态，不闪选中旧会话再切）。
-      const previous = get().activeSessionId;
-      if (previous) releaseSession(previous);
-      set({
-        activeProjectId: projectId,
-        activeSessionId: null,
-        selectedApproval: null,
-        sessionLoading: false,
-        sessionLoadError: null,
-        ...emptySessionProjection(),
-      });
+      // 草稿落位：打开工作区目录并落草稿，不触发历史会话恢复。
+      await get().startNewTask(selection.projectId);
     },
 
-    async loadSessions(preferredSessionId?: string) {
+    async selectProject(projectId: string) {
+      // 工作区入口点（ComposerWorkspaceHeader 与侧栏项目新建共用）：只进该
+      // 工作区的草稿，不再按桶内记忆或最近会话自动跳历史任务；重复选择当前
+      // 工作区是 no-op（ZCode ProjectComposerMenu 对 checked 项不派发导航）。
+      if (projectId === get().activeProjectId) return;
+      await get().startNewTask(projectId);
+    },
+
+    async loadSessions() {
+      // 纯目录刷新，不替草稿态补选历史会话。
       const services = requireServices();
       set({ loadingSessions: true });
       try {
@@ -81,32 +118,33 @@ export function createNavigationActions(
         const active = get().activeSessionId;
         if (active && !sessions.some((session) => session.id === active)) {
           // 当前会话被删除或归档：立即丢弃它的投影与订阅（不留 keep-warm），
-          // 再从同一项目里补选最近一条。
+          // 回本项目草稿，不自动跳下一历史任务；桶位同步清掉，避免以后
+          // 误把已失效会话当成本项目的当前会话。
           forgetSession(active);
+          const ownerProjectId = get().sessions.find((session) => session.id === active)?.projectId
+            ?? get().activeProjectId;
           set({
             activeSessionId: null,
             sessionLoading: false,
             sessionLoadError: null,
+            queueEditing: null,
+            ...(ownerProjectId
+              ? {
+                  activeSessionByProject: {
+                    ...get().activeSessionByProject,
+                    [ownerProjectId]: null,
+                  },
+                }
+              : {}),
             ...emptySessionProjection(),
           });
-        }
-
-        if (!get().activeSessionId) {
-          const projectId = get().activeProjectId;
-          // 只补选当前项目的会话：项目选择由 loadProjects / selectProject 决定。
-          // createSession 传入 preferredSessionId 时只认这一条；找不到就交给调用方
-          // 显式 select，绝不回落到"项目第一条"，否则会先选中旧会话再切走。
-          const preferred = preferredSessionId
-            ? sessions.find((session) => session.id === preferredSessionId)
-            : undefined;
-          const candidate =
-            preferred ??
-            (preferredSessionId
-              ? undefined
-              : projectId
-                ? sessions.find((session) => session.projectId === projectId)
-                : undefined);
-          if (candidate) await get().selectSession(candidate.id);
+          const activeProjectId = get().activeProjectId;
+          if (activeProjectId) {
+            await rememberSelection({
+              projectId: activeProjectId,
+              sessionId: null,
+            }).catch(() => undefined);
+          }
         }
       } finally {
         set({ loadingSessions: false });
@@ -117,32 +155,31 @@ export function createNavigationActions(
       const services = requireServices();
       const targetProjectId = projectId ?? get().activeProjectId;
       if (!targetProjectId) return;
-      // 新建任务也是导航：作废在途的任务切换，避免慢请求把草稿页顶掉。
+      // 新建任务也是导航：作废在途的任务切换，避免慢请求把草稿页顶掉；
+      // 同时广播回对话——市场主视图开着时点新建，必须先让出对话列。
       const navigation = beginNavigation();
+      set({ chatFocusRequestVersion: get().chatFocusRequestVersion + 1 });
 
       // 对齐 ZCode deferred draft task：新建任务只切到草稿态，首次发送才落会话行。
       // 立即建行会留下 0 行任务——既不是草稿页也没有时间线，侧栏还会多出空任务。
-      // 草稿沿用目标项目最近一条任务（跨项目）或当前任务的模型/权限。
-      const source =
-        targetProjectId === get().activeProjectId
-          ? get().sessions.find((entry) => entry.id === get().activeSessionId)
-          : [...get().sessions]
-              .filter((entry) => entry.projectId === targetProjectId)
-              .sort((a, b) => b.updatedAt - a.updatedAt)[0];
+      // 草稿只在同工作区继承当前任务配置（同项目点新建）；跨工作区只认首选
+      // 模型与全局偏好，不把原项目任务的模型/权限带过工作区边界。
+      const sameProject = targetProjectId === get().activeProjectId;
+      const source = sameProject
+        ? get().sessions.find((entry) => entry.id === get().activeSessionId)
+        : undefined;
       const model = pickDefaultModel(get().providers, get().draftModel, source?.model, get().preferredModel);
-      const permissionMode = source
-        ? source.permissionMode
-        : get().draftPermissionMode;
+      const permissionMode = sameProject
+        ? (source ? source.permissionMode : get().draftPermissionMode)
+        : null;
 
-      if (targetProjectId !== get().activeProjectId) {
-        try {
-          await services.projectService.open({ projectId: targetProjectId });
-        } catch (error) {
-          set({ errorMessage: describeError(error) });
-          return;
-        }
-        if (navigation.aborted) return;
+      try {
+        await services.projectService.open({ projectId: targetProjectId });
+      } catch (error) {
+        set({ errorMessage: describeError(error) });
+        return;
       }
+      if (navigation.aborted) return;
 
       // 进草稿同样只是离开当前会话；keep-warm 让用户在 30s 内回来仍是从前的位置。
       // 清当前桶 activeTaskId（ZCode startDraft 同语义）：新建即回草稿，
@@ -152,6 +189,7 @@ export function createNavigationActions(
       set({
         activeProjectId: targetProjectId,
         activeSessionId: null,
+        queueEditing: null,
         activeSessionByProject: {
           ...get().activeSessionByProject,
           [targetProjectId]: null,
@@ -165,12 +203,17 @@ export function createNavigationActions(
         sidePaneCollapseRequestVersion: get().sidePaneCollapseRequestVersion + 1,
         ...emptySessionProjection(),
       });
+      await rememberSelection({ projectId: targetProjectId, sessionId: null });
     },
 
     async createSession() {
+      // 首发晋升：建行 + 显式落位到刚创建的会话。导航代次覆盖整个建行期间，
+      // 用户在建行慢响应期间切了工作区/新建草稿时，迟到回执必须丢弃，
+      // 不能把人从新位置拉回（sendActions 也用 activeSessionId 对照回执）。
       const services = requireServices();
       const projectId = get().activeProjectId;
       if (!projectId) return null;
+      const navigation = beginNavigation();
       if (!get().providersLoaded) {
         try {
           await get().loadProviders();
@@ -178,14 +221,19 @@ export function createNavigationActions(
           set({ errorMessage: describeError(error) });
           return null;
         }
-        if (get().activeProjectId !== projectId) return null;
+        if (navigation.aborted || get().activeProjectId !== projectId) return null;
       }
 
       // 新建任务沿用草稿页选择，其次继承当前会话，最后才回落默认 Provider。
       const active = get().sessions.find(
         (entry) => entry.id === get().activeSessionId,
       );
-      const model = pickDefaultModel(get().providers, get().draftModel, active?.model, get().preferredModel);
+      const draft = get().draftModel;
+      if (draft && !isModelAvailable(get().providers, draft)) {
+        set({ errorMessage: "当前模型不可用，请重新选择模型。" });
+        return null;
+      }
+      const model = pickDefaultModel(get().providers, draft, active?.model, get().preferredModel);
       const permissionMode =
         get().draftPermissionMode ?? active?.permissionMode ?? null;
 
@@ -199,6 +247,7 @@ export function createNavigationActions(
           projectId,
           model,
         });
+        if (navigation.aborted) return null;
         // create 契约没有 permissionMode：非默认档先 patch，保证首帧快照就是所选档。
         if (permissionMode && permissionMode !== session.permissionMode) {
           await services.sessionService.patch({
@@ -206,11 +255,12 @@ export function createNavigationActions(
             permissionMode,
           });
         }
-        await get().loadSessions(session.id);
-        // loadSessions 可能已经补选刚创建的会话；再 select 一次会先退订再重订，
-        // 白白重建 emitter。只有补选到别的会话时才显式切换。
-        if (get().activeSessionId !== session.id)
-          await get().selectSession(session.id);
+        if (navigation.aborted) return null;
+        await get().loadSessions();
+        if (navigation.aborted || get().activeProjectId !== projectId ||
+            !isRestorableSession(get().sessions, session.id, projectId)) return null;
+        const result = await selectSessionAction(requireServices, get, set, session.id, undefined, navigation);
+        if (navigation.aborted || result !== "selected") return null;
         set({ draftModel: null, draftPermissionMode: null });
 
         return session.id;

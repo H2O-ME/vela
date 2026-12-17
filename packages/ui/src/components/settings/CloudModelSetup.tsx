@@ -72,8 +72,10 @@ function providerChoices(providers: ProviderView[]): Choice[] {
 
 export function CloudModelSetupEntry({
   firstRun = false,
+  disabled = false,
 }: {
   firstRun?: boolean;
+  disabled?: boolean;
 }) {
   const providers = useVelaStore((s) => s.providers);
   const loaded = useVelaStore((s) => s.providersLoaded);
@@ -84,16 +86,16 @@ export function CloudModelSetupEntry({
     <>
       {showButton &&
         (firstRun ? (
-          <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[var(--color-border)] px-4 py-2 text-ui-base">
+          <div className="flex shrink-0 flex-wrap items-center justify-center gap-x-2 gap-y-1 bg-background px-3 pt-4 text-center text-ui-caption text-foreground-subtle">
             <span>{providers.some(provider => provider.apiKeyUnavailable)
-              ? "Vela 无法读取已保存的 API Key。仍可查看历史，重新配置模型即可继续对话。"
-              : "连接云端模型后即可开始对话"}</span>
-            <Button variant="primary" onClick={() => setOpen(true)}>
+              ? "无法读取已保存的密钥，请重新配置模型。历史记录仍可查看。"
+              : "开始对话前，请先连接一个模型。"}</span>
+            <Button variant="outline" size="sm" className="text-ui-caption text-foreground" onClick={() => setOpen(true)}>
               配置模型
             </Button>
           </div>
         ) : (
-          <Button variant="secondary" onClick={() => setOpen(true)}>
+          <Button variant="secondary" size="md" disabled={disabled} title={disabled ? "请先保存或取消修改" : undefined} onClick={() => setOpen(true)}>
             连接云端模型
           </Button>
         ))}
@@ -194,9 +196,7 @@ function CloudModelFields({
 }) {
   const services = useVelaServices();
   const applyProvider = useVelaStore((s) => s.applyProviderChange);
-  const applySession = useVelaStore((s) => s.applySessionChange);
-  const setDraftModel = useVelaStore((s) => s.setDraftModel);
-  const rememberPreferred = useVelaStore((s) => s.rememberPreferredModel);
+  const chooseModel = useVelaStore((s) => s.chooseModel);
   const sessionId = useVelaStore((s) => s.activeSessionId);
   const projectId = useVelaStore((s) => s.activeProjectId);
   const existing = choice.provider;
@@ -231,24 +231,12 @@ function CloudModelFields({
       }
       setKey("");
       applyProvider({ kind: "upserted", provider: result.provider });
+      void services.providerService.discoverModels({ providerId: result.provider.id }).catch(() => undefined);
+      void services.modelsCatalogService.list().catch(() => undefined);
       const model = { providerId: result.provider.id, modelId: modelId.trim() };
-      void rememberPreferred(model);
-      setDraftModel(model);
-      if (sessionId) {
-        try {
-          const session = await services.sessionService.patch({
-            sessionId,
-            model,
-          });
-          applySession({ kind: "upserted", session });
-        } catch {
-          onSuccess(
-            "模型配置已保存。当前会话未能切换，请在输入框的模型菜单中选择 " +
-              model.modelId +
-              "。",
-          );
-          return;
-        }
+      if (!await chooseModel(model, { sessionId, projectId })) {
+        onSuccess(`模型配置已保存。当前会话未切换，请在输入框中选择 ${model.modelId}。`);
+        return;
       }
       onSuccess(
         model.modelId +

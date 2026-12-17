@@ -4,7 +4,12 @@ import type { AgentSummary, ProviderView } from "@vela/shared";
 import { cn } from "../../lib/cn.js";
 import { t } from "../../i18n/messages.js";
 import { Button } from "../ui/button.js";
-import { SettingsGroupCard, Toggle, settingsSelectClass } from "./SettingsControls.js";
+import {
+  SettingsResourceGroupHeader,
+  SettingsResourceList,
+  Toggle,
+  settingsSelectClass,
+} from "./SettingsControls.js";
 import { WorkflowAgentFace } from "../workflow/WorkflowAgentFace.js";
 import {
   agentFaceColor,
@@ -67,85 +72,82 @@ export function AgentGroup({
   providers?: readonly ProviderView[];
   operatingIds: ReadonlySet<string>;
 }) {
+  const count = agents.length;
   return (
-    <section className="space-y-3">
-      <div className="flex flex-wrap items-center justify-between gap-3 px-1">
-        <div className="flex min-w-0 items-baseline gap-2">
-          <span className="truncate text-ui-base font-medium text-[var(--color-foreground)]">
-            {title}
-          </span>
-          <span className="shrink-0 text-ui-sm text-[var(--color-foreground-subtlest)]">
-            {countLabel}
-          </span>
-        </div>
-        {onAdd || onRefresh ? (
-          <div className="flex items-center gap-2">
-            {onRefresh ? (
-              <Button
-                variant="secondary"
-                size="sm"
-                aria-label={t("common.refresh")}
-                disabled={refreshing}
-                onClick={onRefresh}
-              >
-                <RefreshCcw
-                  className={cn("size-3.5", refreshing && "animate-spin")}
-                  strokeWidth={1.8}
-                />
-              </Button>
+    <section className="space-y-4">
+      <SettingsResourceGroupHeader
+        title={title}
+        count={count}
+        actions={
+          onAdd || onRefresh ? (
+            <div className="flex items-center gap-2">
+              {onRefresh ? (
+                <Button
+                  variant="outline"
+                  size="icon-md"
+                  aria-label={t("common.refresh")}
+                  title={t("common.refresh")}
+                  disabled={refreshing}
+                  onClick={onRefresh}
+                >
+                  <RefreshCcw
+                    className={cn("size-3.5", refreshing && "animate-spin")}
+                    strokeWidth={1.8}
+                  />
+                </Button>
+              ) : null}
+              {onAdd ? (
+                <Button variant="primary" size="md" onClick={onAdd}>
+                  <Plus className="size-3.5" strokeWidth={1.8} />
+                  {t("subagentsSettings.addNew")}
+                </Button>
+              ) : null}
+            </div>
+          ) : undefined
+        }
+      />
+
+      {agents.length === 0 ? (
+        <div className="overflow-hidden rounded-xl border border-dashed border-border">
+          <div className="flex flex-col items-center justify-center gap-3 px-4 py-10 text-center">
+            {emptyTitle ? (
+              <div className="space-y-1">
+                <div className="text-ui-base font-medium text-foreground">
+                  {emptyTitle}
+                </div>
+                {emptyDescription ? (
+                  <div className="text-ui-base text-foreground-subtle">
+                    {emptyDescription}
+                  </div>
+                ) : null}
+              </div>
             ) : null}
             {onAdd ? (
-              <Button variant="primary" size="sm" onClick={onAdd}>
-                <Plus className="size-3.5" strokeWidth={1.8} />
+              <Button variant="outline" size="sm" onClick={onAdd}>
+                <Plus className="size-4" strokeWidth={1.8} />
                 {t("subagentsSettings.addNew")}
               </Button>
             ) : null}
           </div>
-        ) : null}
-      </div>
-
-      {agents.length === 0 ? (
-        <div className="flex flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-[var(--color-border)] bg-transparent px-4 py-10 text-center">
-          {emptyTitle ? (
-            <div className="space-y-1">
-              <div className="text-ui-base font-medium text-[var(--color-foreground)]">
-                {emptyTitle}
-              </div>
-              {emptyDescription ? (
-                <div className="text-ui-sm text-[var(--color-foreground-subtle)]">
-                  {emptyDescription}
-                </div>
-              ) : null}
-            </div>
-          ) : null}
-          {onAdd ? (
-            <Button variant="secondary" size="sm" onClick={onAdd}>
-              <Plus className="size-3.5" strokeWidth={1.8} />
-              {t("subagentsSettings.addNew")}
-            </Button>
-          ) : null}
         </div>
       ) : (
-        <SettingsGroupCard>
-          {agents.map((agent, index) => (
-            <div key={agent.id}>
-              {index > 0 ? (
-                <div className="h-px bg-[var(--color-border)]/50" aria-hidden="true" />
-              ) : null}
-              <AgentRow
-                agent={agent}
-                operating={operatingIds.has(agent.id)}
-                providers={providers}
-                onModelOverride={
-                  onModelOverride ? (model) => onModelOverride(agent, model) : undefined
-                }
-                onEdit={() => onEdit(agent)}
-                onDelete={() => onDelete(agent)}
-                onToggle={(enabled) => onToggle(agent, enabled)}
-              />
-            </div>
-          ))}
-        </SettingsGroupCard>
+        <SettingsResourceList
+          items={agents}
+          getKey={(agent) => agent.id}
+          renderItem={(agent) => (
+            <AgentRow
+              agent={agent}
+              operating={operatingIds.has(agent.id)}
+              providers={providers}
+              onModelOverride={
+                onModelOverride ? (model) => onModelOverride(agent, model) : undefined
+              }
+              onEdit={() => onEdit(agent)}
+              onDelete={() => onDelete(agent)}
+              onToggle={(enabled) => onToggle(agent, enabled)}
+            />
+          )}
+        />
       )}
     </section>
   );
@@ -182,8 +184,8 @@ function AgentRow({
   return (
     <div
       className={cn(
-        "grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 px-4 py-3 transition-colors",
-        editable && "cursor-default hover:bg-[var(--color-surface-hover)]",
+        "grid cursor-default grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 px-4 py-3 transition-colors",
+        editable && "hover:bg-hover",
       )}
       onClick={editable ? onEdit : undefined}
     >
@@ -213,7 +215,7 @@ function AgentRow({
             <AgentBadge>{t("subagentsSettings.scope.workspace")}</AgentBadge>
           ) : null}
         </div>
-        <p className="mt-0.5 line-clamp-2 text-ui-sm text-[var(--color-foreground-subtle)]">
+        <p className="mt-0.5 truncate text-ui-sm text-foreground-subtle">
           {agent.description || t("subagentsSettings.noDescription")}
         </p>
       </div>
@@ -323,13 +325,8 @@ function ModelOverrideSelect({
             }
             // 换模型时照 ZCode `completeNewModelSelection` 补目录声明的最高档。
             const parsed = parseModelValue(next);
-            const levels = parsed
-              ? providers
-                  .find((provider) => provider.id === parsed.providerId)
-                  ?.models.find((model) => model.id === parsed.modelId)
-                  ?.thoughtLevels
-              : undefined;
-            commit(next, levels?.at(-1) ?? "");
+            const levels = parsed && resolveModelThoughtOption({ providers, ...parsed })?.options;
+            commit(next, levels?.at(-1)?.value ?? "");
           }}
           className={cn(
             settingsSelectClass,

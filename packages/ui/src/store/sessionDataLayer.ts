@@ -265,6 +265,7 @@ function handleFrame(entry: SessionEntry, frame: ConversationFrame): void {
       todos: snapshot.todos,
       // 投影缺席（从未派生过子代理）按空投影处理，界面三处消费者不必各自兜底。
       subagents: snapshot.subagents ?? EMPTY_SUBAGENTS,
+      backgroundWorks: snapshot.backgroundWorks ?? [],
       // goal 缺席（旧快照）按 null 处理；显式 null 亦然。
       goal: snapshot.goal ?? null,
       // 行日志代际：loadOlder 结果用它拒绝跨代拼接（ZCode atLogEpoch 校验）。

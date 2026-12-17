@@ -51,15 +51,16 @@ export function ComposerAttachmentsBar({
         const removeButton = (
           <button
             type="button"
-            aria-label={t("chat.attachments.remove")}
+            aria-label={`${t("chat.attachments.remove")} ${item.name}`}
             title={t("chat.attachments.remove")}
+            onMouseDown={(event) => event.preventDefault()}
             onPointerDown={(event) => event.stopPropagation()}
             onClick={(event) => {
               event.preventDefault();
               event.stopPropagation();
               onRemove(item.localId);
             }}
-            className="group-hover/attachment:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100 absolute right-0.5 top-0.5 z-20 flex size-3.5 items-center justify-center rounded-full bg-[var(--color-primary)] text-[var(--color-primary-foreground)] opacity-0 transition-opacity hover:bg-[var(--color-primary)]/80"
+            className="group-hover/attachment:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100 absolute right-0.5 top-0.5 z-20 flex size-5 items-center justify-center rounded-full bg-primary text-primary-foreground opacity-0 shadow-[var(--shadow-panel)] transition-opacity hover:bg-primary/85"
           >
             <X className="size-2.5" strokeWidth={2.5} />
           </button>

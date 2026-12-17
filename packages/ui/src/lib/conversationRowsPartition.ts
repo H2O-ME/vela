@@ -1,5 +1,29 @@
 import type { ConversationRow } from "@vela/shared";
-import type { TurnGroup } from "./turnGroups.js";
+import { groupIntoTurns, type TurnGroup } from "./turnGroups.js";
+
+const views = new WeakMap<readonly ConversationRow[], ConversationTimelineLiveTailSplit>();
+
+export function getTimelineView(rows: readonly ConversationRow[]): ConversationTimelineLiveTailSplit {
+  const existing = views.get(rows);
+  if (existing) return existing;
+  const turns = groupIntoTurns(rows);
+  const view = splitConversationTimelineLiveTail(getConversationRowsPartition(turns), turns);
+  views.set(rows, view);
+  return view;
+}
+
+/** 只有同一尾轮的单行增量能沿用历史。快照、前插、重排、新轮均在下次读取时重建。 */
+export function advanceConversationRowsPartition(previous: ConversationRow[], next: ConversationRow[], index: number) {
+  const view = views.get(previous);
+  const live = view?.liveUnit;
+  const replacement = next[index];
+  if (!view || !live || !replacement || next.length !== previous.length) return;
+  const offset = index - (previous.length - live.rows.length);
+  if (offset < 0 || live.rows[offset] !== previous[index] || live.key !== `turn:${replacement.turnId}`) return;
+  const rows = live.rows.slice();
+  rows[offset] = replacement;
+  views.set(next, { ...view, liveUnit: { ...live, rows } });
+}
 
 /**
  * rows.window 的「冻结历史 + 尾轮」分区（纯函数层，照 ZCode

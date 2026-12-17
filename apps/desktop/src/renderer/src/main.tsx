@@ -6,6 +6,7 @@ import { PlatformChannels } from "@vela/shared/channels";
 import {
   App,
   AppErrorBoundary,
+  BootScreen,
   applyThemePreference,
   applyUiFontSizePx,
   readThemePreference,
@@ -56,7 +57,7 @@ async function boot(): Promise<void> {
   let hostExited = false;
   window.velaHostEvents?.onExited(() => {
     hostExited = true;
-    root.render(<BootScreen message="Agent 后台进程意外退出，请重启 Vela。" />);
+    root.render(<BootScreen message="Agent 后台进程意外退出，请重启 Vela。" failed />);
   });
   let port: MessagePort;
   try {
@@ -66,7 +67,7 @@ async function boot(): Promise<void> {
     if (hostExited) return;
     root.render(
       <StrictMode>
-        <BootScreen message="无法连接 Vela 后台进程，请重启应用。" />
+        <BootScreen message="无法连接 Vela 后台进程，请重启应用。" failed />
       </StrictMode>,
     );
     return;
@@ -119,23 +120,4 @@ function waitForServicePort(timeoutMs: number): Promise<MessagePort> {
     // 不发这个信号就只能等 30s 超时。
     window.postMessage(PlatformChannels.ServicePortReady, "*");
   });
-}
-
-function BootScreen({ message }: { message: string }) {
-  return (
-    <div
-      className="vela-boot-fade"
-      style={{
-        display: "flex",
-        height: "100%",
-        alignItems: "center",
-        justifyContent: "center",
-        color: "var(--color-foreground-muted)",
-        fontSize: "var(--text-ui-base)",
-        fontFamily: "var(--font-sans)",
-      }}
-    >
-      {message}
-    </div>
-  );
 }

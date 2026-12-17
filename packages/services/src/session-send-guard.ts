@@ -22,6 +22,7 @@ export function assertCanSend(
   deps: SendGuardDeps,
   activeTurns: ReadonlyMap<string, unknown>,
   sessionId: string,
+  submittedModel?: ModelSelection,
 ): {
   session: NonNullable<ReturnType<SessionRepository["findById"]>>;
   project: NonNullable<ReturnType<ProjectRepository["findById"]>>;
@@ -40,7 +41,7 @@ export function assertCanSend(
   const project = deps.projects.findById(session.projectId);
   if (!project) throw new Error("project.not-found");
 
-  const model = session.model;
+  const model = submittedModel ?? session.model;
   if (!model) throw new Error("session.model-not-configured");
 
   const providerConfig = deps.resolveProviderConfig(model.providerId, model.modelId);

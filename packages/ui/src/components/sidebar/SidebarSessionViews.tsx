@@ -217,7 +217,7 @@ export function SidebarSessionViews({
   if (view === "timeline") {
     const visible = timelineSessions.slice(0, listLimit);
     return (
-      <div className="px-2">
+      <div className="pl-2 pr-1">
         {timelineSessions.length === 0 ? (
           <div className="px-8.5 py-2 text-ui-base text-[var(--color-foreground-subtlest)]">
             {t("taskList.noTasks")}
@@ -249,7 +249,7 @@ export function SidebarSessionViews({
 
   const visibleUnread = unreadSessions.slice(0, listLimit);
   return (
-    <div className="px-2">
+    <div className="pl-2 pr-1">
       {unreadSessions.length === 0 ? (
         <div className="px-8.5 py-2 text-ui-base text-[var(--color-foreground-subtlest)]">
           {t("taskList.noUnreadTasks")}

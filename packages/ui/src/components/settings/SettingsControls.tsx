@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { Search, X } from "lucide-react";
 import { cn } from "../../lib/cn.js";
 
 /**
@@ -9,9 +10,9 @@ import { cn } from "../../lib/cn.js";
  * 开关 32×18）补三个最小原语，避免每个设置分区各写一份 className。
  */
 export const settingsInputClass = cn(
-  "h-9 w-full min-w-0 rounded-lg border border-[var(--color-input-border)] bg-[var(--color-input)] px-3",
-  "text-ui-base text-[var(--color-foreground)] placeholder:text-[var(--color-foreground-subtlest)]",
-  "outline-none transition-colors focus:border-[var(--color-input-border-focused)]",
+  "h-9 w-full min-w-0 rounded-lg border border-input-border bg-input px-3",
+  "text-ui-base text-foreground placeholder:text-foreground-subtlest",
+  "outline-none transition-[border-color,box-shadow] duration-150 enabled:hover:border-input-border-hover focus:border-input-border-focused! focus:ring-2 focus:ring-ring/15",
   "disabled:cursor-not-allowed disabled:opacity-60",
 );
 
@@ -31,8 +32,100 @@ export const settingsSelectClass = cn(
  */
 export function SettingsGroupCard({ children }: { children: ReactNode }) {
   return (
-    <div className="overflow-hidden rounded-xl border border-[var(--color-border)] bg-[var(--color-card)]">
+    <div className="overflow-hidden rounded-xl border border-border bg-card">
       {children}
+    </div>
+  );
+}
+
+/** ZCode `SettingsResourceGroupHeader`：分组标题 + 数量 + 右侧动作。 */
+export function SettingsResourceGroupHeader({
+  title,
+  count,
+  actions,
+}: {
+  title: string;
+  count: number;
+  actions?: ReactNode;
+}) {
+  const heading = (
+    <h3 className="flex h-7 items-center gap-1.5 text-ui-base font-medium text-foreground">
+      {title}
+      <span className="text-ui-sm font-normal text-foreground-subtle">{count}</span>
+    </h3>
+  );
+  return actions ? (
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      {heading}
+      {actions}
+    </div>
+  ) : heading;
+}
+
+/** ZCode `SettingsResourceList`：圆角 surface 容器，行间 0.5 边框分隔。 */
+export function SettingsResourceList<T>({
+  items,
+  getKey,
+  renderItem,
+}: {
+  items: readonly T[];
+  getKey: (item: T) => string;
+  renderItem: (item: T) => ReactNode;
+}) {
+  if (items.length === 0) return null;
+  return (
+    <div className="overflow-hidden rounded-xl bg-surface">
+      {items.map((item, index) => (
+        <div key={getKey(item)}>
+          {index > 0 ? <div className="h-px bg-border/50" aria-hidden="true" /> : null}
+          {renderItem(item)}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** ZCode `SettingsSearchInput` 同款：圆角搜索框 + 显式清除按钮。 */
+export function SettingsSearchInput({
+  value,
+  onChange,
+  placeholder,
+  ariaLabel,
+  clearLabel,
+  className,
+}: {
+  value: string;
+  onChange(value: string): void;
+  placeholder: string;
+  ariaLabel: string;
+  clearLabel: string;
+  className?: string;
+}) {
+  return (
+    <div className={cn("relative min-w-0", className)}>
+      <Search
+        aria-hidden="true"
+        className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-foreground-subtle"
+        strokeWidth={1.8}
+      />
+      <input
+        type="search"
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        placeholder={placeholder}
+        aria-label={ariaLabel}
+        className={cn(settingsInputClass, "h-9 rounded-xl pl-9 pr-9 [&::-webkit-search-cancel-button]:appearance-none")}
+      />
+      {value ? (
+        <button
+          type="button"
+          aria-label={clearLabel}
+          onClick={() => onChange("")}
+          className="absolute right-2 top-1/2 flex size-6 -translate-y-1/2 items-center justify-center rounded-full text-foreground-subtle transition-colors hover:bg-hover hover:text-foreground"
+        >
+          <X className="size-3.5" strokeWidth={1.8} />
+        </button>
+      ) : null}
     </div>
   );
 }
@@ -63,32 +156,34 @@ export function SettingsRow({
   return (
     <div
       data-settings-row={settingId}
+      tabIndex={settingId ? -1 : undefined}
       className={cn(
-        "border-t border-[var(--color-border)] px-4 py-3 first:border-t-0",
-        searchHighlighted && "task-search-result-highlight",
+        "border-t border-border px-4 py-3 first:border-t-0",
+        searchHighlighted && "bg-accent ring-1 ring-inset ring-input-border-focused",
       )}
     >
       <div
         className={cn(
-          "grid grid-cols-1 items-center gap-4",
+          "grid items-center gap-4",
           controlLayout === "wide"
-            ? "sm:grid-cols-[minmax(0,1fr)_280px]"
-            : "sm:grid-cols-[minmax(0,1fr)_192px]",
+            ? "grid-cols-1 sm:grid-cols-[minmax(0,1fr)_280px]"
+            : "grid-cols-[minmax(0,1fr)_192px]",
         )}
       >
         <div className="min-w-0">
-          <div className="text-ui-base font-medium text-[var(--color-foreground)]">{label}</div>
+          <div className="text-ui-base font-medium text-foreground">{label}</div>
           {description ? (
-            <div className="mt-1 text-ui-base leading-6 text-[var(--color-foreground-subtle)]">
+            <div className="mt-1 text-ui-base leading-6 text-foreground-subtle [overflow-wrap:anywhere]">
               {description}
             </div>
           ) : null}
         </div>
         <div className="flex w-full min-w-0 flex-nowrap items-center justify-end gap-2">
+          {controlLayout === "wide" ? detail : null}
           {control}
         </div>
       </div>
-      {detail ? <div className="mt-3">{detail}</div> : null}
+      {detail && controlLayout !== "wide" ? <div className="mt-3">{detail}</div> : null}
     </div>
   );
 }
@@ -115,6 +210,7 @@ export function Field({
   return (
     <div
       data-settings-row={settingId}
+      tabIndex={settingId ? -1 : undefined}
       className={cn("min-w-0 rounded-md", searchHighlighted && "task-search-result-highlight")}
     >
       <label
@@ -134,7 +230,7 @@ export function Field({
   );
 }
 
-/** 32×18 的开关：拇指 14px，选中态用前景色——与 ZCode Switch 的视觉一致。 */
+/** 32×18 的开关，选中时采用主操作的底色和前景色。 */
 export function Toggle({
   checked,
   onChange,
@@ -156,20 +252,16 @@ export function Toggle({
       disabled={disabled}
       onClick={() => onChange(!checked)}
       className={cn(
-        "relative inline-flex h-[18px] w-8 shrink-0 items-center rounded-full border transition-colors",
-        "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]/40",
+        "relative inline-flex h-[18px] w-8 shrink-0 items-center rounded-full border transition-colors duration-150 before:absolute before:-inset-y-1 before:inset-x-0",
+        "border-transparent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40",
         "disabled:cursor-not-allowed disabled:opacity-50",
-        checked
-          ? "border-transparent bg-[var(--color-foreground)]"
-          : "border-[var(--color-border)] bg-[var(--color-surface)]",
+        checked ? "bg-primary" : "bg-primary/30",
       )}
     >
       <span
         className={cn(
-          "pointer-events-none block size-3.5 rounded-full transition-transform",
-          checked
-            ? "translate-x-[15px] bg-[var(--color-background)]"
-            : "translate-x-[1px] bg-[var(--color-foreground-subtlest)]",
+          "pointer-events-none block size-4 rounded-full bg-primary-foreground transition-transform duration-150 ease-out",
+          checked ? "translate-x-3.5" : "translate-x-0",
         )}
       />
     </button>

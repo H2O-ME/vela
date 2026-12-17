@@ -137,27 +137,27 @@ function resolveCssColor(variableName: string, fallback: string): string {
 function createMermaidConfig(resolvedTheme: "light" | "dark"): MermaidConfig {
   const background = resolveCssColor(
     "--color-card",
-    resolvedTheme === "dark" ? "#18181b" : "#ffffff",
+    resolvedTheme === "dark" ? "#2b2b2b" : "#ffffff",
   );
   const surface = resolveCssColor(
-    "--color-surface",
-    resolvedTheme === "dark" ? "#27272a" : "#f4f4f5",
+    "--color-accent-surface",
+    resolvedTheme === "dark" ? "#2b2b2b" : "#ebf4ff",
   );
   const accent = resolveCssColor(
-    "--color-accent",
-    resolvedTheme === "dark" ? "#1f2937" : "#f0f9ff",
+    "--color-icon-blue",
+    resolvedTheme === "dark" ? "#80beff" : "#0066dd",
   );
   const text = resolveCssColor(
     "--color-foreground",
-    resolvedTheme === "dark" ? "#f4f4f5" : "#27272a",
+    resolvedTheme === "dark" ? "#f5f5f5" : "#171717",
   );
   const subtleText = resolveCssColor(
     "--color-foreground-subtle",
-    resolvedTheme === "dark" ? "#a1a1aa" : "#52525b",
+    resolvedTheme === "dark" ? "#adadad" : "#5f5f5f",
   );
   const border = resolveCssColor(
     "--color-border",
-    resolvedTheme === "dark" ? "#3f3f46" : "#d4d4d8",
+    resolvedTheme === "dark" ? "#3a3a3a" : "#d9d9d9",
   );
   const rootStyle =
     typeof document === "undefined"
@@ -332,7 +332,7 @@ export function MermaidBlock({ code, className, ...props }: MermaidBlockProps) {
               aria-label={t("codeBlock.mermaid.openPreview")}
               title={t("codeBlock.mermaid.openPreview")}
               onClick={openPreview}
-              className="absolute top-2 right-2 z-10 flex size-7 items-center justify-center rounded-lg border-[0.5px] border-[var(--color-border)] bg-[var(--color-panel)] text-[var(--color-foreground-subtle)] opacity-0 transition-opacity duration-150 outline-none hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-foreground)] focus-visible:opacity-100 group-hover/mermaid:opacity-100 motion-reduce:transition-none"
+              className="absolute top-2 right-2 z-10 flex size-7 items-center justify-center rounded-lg border-[0.5px] border-border bg-popover text-foreground-subtle opacity-0 transition-opacity duration-150 outline-none hover:bg-accent-surface hover:text-selected-foreground focus-visible:opacity-100 group-hover/mermaid:opacity-100 motion-reduce:transition-none"
             >
               <Maximize2 className="size-3.5" strokeWidth={1.8} />
             </button>

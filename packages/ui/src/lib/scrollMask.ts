@@ -63,7 +63,7 @@ export function getVerticalScrollMaskStyle({
 }
 
 /** 容器拥有跟随状态：内容/容器变高时只在用户未离底时跟随（ZCode 同语义）。 */
-export function useBottomFollowingScroll(active: boolean, contentVersion: unknown) {
+export function useBottomFollowingScroll(active: boolean, contentVersion?: unknown) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const contentRef = useRef<HTMLDivElement | null>(null);
   const followingRef = useRef(true);
@@ -81,7 +81,9 @@ export function useBottomFollowingScroll(active: boolean, contentVersion: unknow
 
   const sync = useCallback(() => {
     const el = scrollRef.current;
-    if (el && followingRef.current) el.scrollTop = el.scrollHeight;
+    if (el && followingRef.current && el.scrollHeight - el.clientHeight - el.scrollTop > 1) {
+      el.scrollTop = el.scrollHeight;
+    }
     updateMask();
   }, [updateMask]);
 
@@ -98,17 +100,26 @@ export function useBottomFollowingScroll(active: boolean, contentVersion: unknow
       setMask(EMPTY_SCROLL_MASK_STATE);
       return;
     }
-    sync();
     const el = scrollRef.current;
-    if (!el || typeof ResizeObserver === "undefined") return;
+    if (!el) return;
+    // 用户主动打开组内细节时保留所在位置，不能把刚点开的行卷出视口。
+    const hold = (event: MouseEvent) => {
+      if (event.target instanceof Element && event.target.closest('button[aria-expanded="false"]') && el.scrollHeight > el.clientHeight) {
+        followingRef.current = false;
+      }
+    };
+    el.addEventListener("click", hold, true);
     const observer = new ResizeObserver(sync);
     observer.observe(el);
     if (contentRef.current) observer.observe(contentRef.current);
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+      el.removeEventListener("click", hold, true);
+    };
   }, [active, sync]);
 
   useEffect(() => {
-    if (active) sync();
+    if (active && contentVersion !== undefined) sync();
   }, [active, contentVersion, sync]);
 
   return {

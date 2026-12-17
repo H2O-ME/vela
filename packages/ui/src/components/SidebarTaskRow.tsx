@@ -85,45 +85,44 @@ export function SidebarTaskRow({
     />
   ) : null;
 
-  // 确认态时强制常显 metadata 之外的动作区（ZCode 用 `|| isArchiveConfirming`）。
-  // hover 时隐藏时间、把位置让给动作钮 —— 两者同格替换，不并排挤压标题。
-  // timeline 元信息与第二行同为基字号（ZCode 第二行容器 text-ui-base，元信息 span
-  // 不降字号）；default 变体元信息是 text-ui-sm。字号分流见下方两处用法。
-  // 元信息显隐照 ZCode `shouldSuppressWorkspaceTaskMetadata`：
-  // hover/focus 时隐藏（动作组顶替），归档确认态同样隐藏——
-  // 用 CSS 组合而非状态，行为等价且不随 hover 抖动重排。
-  const metaClassName = cn(
-    "flex shrink-0 items-center text-[var(--color-foreground-subtle)]",
-    variant === "timeline" ? "gap-1.5" : "gap-1",
-    "group-hover/task-row:hidden group-focus-within/task-row:hidden",
+  // 时间和归档按钮叠在同一个网格内，悬停只切换可见性，避免行高和标题宽度变化。
+  const trailing = (actionNode || !attentionBadge) && (
+    <span className="ml-auto grid min-h-6 shrink-0 items-center justify-items-end text-ui-sm">
+      {!attentionBadge && (
+        <span data-task-row-metadata="" className={cn(
+          "col-start-1 row-start-1 mr-1 tabular-nums text-foreground-subtle",
+          actionNode && "group-hover/task-row:invisible group-focus-within/task-row:invisible [@media(hover:none)]:invisible",
+          archiveConfirming && "invisible",
+        )}>{timeLabel}</span>
+      )}
+      {actionNode}
+    </span>
   );
 
   const rowClassName = cn(
-    "group/task-row relative flex w-full min-w-0 cursor-pointer rounded-lg text-left transition-[background-color,border-color,box-shadow]",
+    "group/task-row relative flex w-full min-w-0 cursor-pointer rounded-lg text-left transition-colors duration-100",
     // 搜索定位高亮由宿主通过 highlighted prop 传入（动画类名在 styles.css）；
     // key 变化时重挂载重播（nonce 递增），同会话重复定位也闪。
     highlighted && "task-search-result-highlight",
     variant === "timeline"
-      ? "items-start gap-2 py-1.5 pl-2.5 pr-1"
+      ? "items-start gap-2 py-1 pl-2.5 pr-1"
       : "items-center gap-2 py-1 pl-2.5 pr-1",
-    active
-      ? "bg-[var(--color-selected)]"
-      : "hover:bg-[var(--color-surface-hover)]",
+    active ? "bg-selected text-selected-foreground" : "text-foreground hover:bg-hover",
   );
 
   return (
     <div
       data-task-row-root=""
       role="button"
+      aria-current={active ? "page" : undefined}
+      aria-label={title}
       tabIndex={0}
-      title={title}
       onClick={onClick}
       onDoubleClick={onDoubleClick}
       onContextMenu={onContextMenu}
       onKeyDown={(event) => {
         if (event.key !== "Enter" && event.key !== " ") return;
-        if ((event.target as HTMLElement).closest("[data-task-row-actions]"))
-          return;
+        if (event.target !== event.currentTarget || event.repeat) return;
         event.preventDefault();
         onClick?.();
       }}
@@ -180,42 +179,27 @@ export function SidebarTaskRow({
       </span>
 
       {variant === "timeline" ? (
-        <span className="relative flex min-w-0 flex-1 flex-col gap-0.5">
+        <span className="relative flex min-w-0 flex-1 flex-col">
           <span className="flex min-w-0 items-center gap-1.5">
             <TaskTitle title={title} />
             {attentionBadge ? <AttentionBadge badge={attentionBadge} /> : null}
           </span>
           {/* 第二行：左 workspace、右「时间 ⇄ 动作」同格替换。 */}
-          <span className="flex h-6 min-w-0 items-center justify-between gap-2 text-ui-base text-[var(--color-foreground-subtle)]">
+          <span className="flex min-h-6 min-w-0 items-center justify-between gap-2 text-ui-sm leading-snug text-foreground-subtle">
             <span className="flex min-w-0 items-center gap-1.5">
               <span className="min-w-0 flex-1 truncate">{workspaceLabel}</span>
             </span>
-            <span className="ml-auto flex shrink-0 items-center justify-end gap-1.5">
-              {!attentionBadge ? (
-                <span data-task-row-metadata="" className={metaClassName}>
-                  <span className="mr-1">{timeLabel}</span>
-                </span>
-              ) : null}
-              {actionNode}
-            </span>
+            {trailing}
           </span>
         </span>
       ) : (
         <span className="flex min-w-0 flex-1 flex-col">
           <span className="flex min-w-0 items-center gap-2">
-            <span className="relative flex h-6 min-w-0 flex-1 flex-wrap items-center gap-1.5">
+            <span className="relative flex min-h-6 min-w-0 flex-1 items-center gap-1.5">
               <TaskTitle title={title} />
               {attentionBadge ? <AttentionBadge badge={attentionBadge} /> : null}
             </span>
-            {!attentionBadge ? (
-              <span
-                data-task-row-metadata=""
-                className={cn("mr-0.5 text-ui-sm", metaClassName)}
-              >
-                {timeLabel}
-              </span>
-            ) : null}
-            {actionNode}
+            {trailing}
           </span>
         </span>
       )}
@@ -244,7 +228,7 @@ function TaskRowActions({
     return (
       <span
         data-task-row-actions=""
-        className="flex shrink-0 items-center gap-0.5"
+        className="col-start-1 row-start-1 flex items-center"
       >
         <button
           type="button"
@@ -256,7 +240,7 @@ function TaskRowActions({
             onArchive();
           }}
           onMouseDown={(event) => event.stopPropagation()}
-          className="shrink-0 rounded-lg border border-[var(--color-danger)]/20 bg-[var(--color-danger)] px-2 text-ui-sm font-medium text-white transition-opacity hover:opacity-90"
+          className="shrink-0 rounded-lg border border-transparent bg-destructive px-2 text-ui-sm font-medium text-destructive-foreground transition-opacity hover:opacity-90"
         >
           {t("common.confirm")}
         </button>
@@ -268,8 +252,8 @@ function TaskRowActions({
     <span
       data-task-row-actions=""
       className={cn(
-        "flex shrink-0 items-center gap-0.5",
-        "hidden group-hover/task-row:flex group-focus-within/task-row:flex [@media(hover:none)]:flex",
+        "col-start-1 row-start-1 flex items-center",
+        "invisible group-hover/task-row:visible group-focus-within/task-row:visible [@media(hover:none)]:visible",
       )}
     >
       <button
@@ -543,7 +527,7 @@ function TaskTitle({ title }: { title: string }) {
     <span
       ref={viewportRef}
       className={cn(
-        "min-w-0 flex-1 overflow-hidden whitespace-nowrap text-ui-base text-[var(--color-foreground)]",
+        "min-w-0 flex-1 overflow-hidden whitespace-nowrap text-ui-base group-aria-[current=page]/task-row:font-medium",
         isOverflowing &&
           "[mask-image:linear-gradient(to_right,black_calc(100%_-_1.5rem),transparent)] [-webkit-mask-image:linear-gradient(to_right,black_calc(100%_-_1.5rem),transparent)]",
         isOverflowing && "task-title-marquee",

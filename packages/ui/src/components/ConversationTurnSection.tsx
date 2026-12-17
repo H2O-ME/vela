@@ -1,9 +1,8 @@
-import { memo, useEffect, useMemo, useState } from "react";
+import { memo, useMemo } from "react";
 import {
   isSubagentDispatchToolName,
   type ConversationRow,
   type ConversationRowOf,
-  type TurnHeaderRow,
 } from "@vela/shared";
 import { cn } from "../lib/cn.js";
 import type { OpenSubagentSideTabRequest } from "../lib/sidePaneTabs.js";
@@ -16,7 +15,7 @@ import {
   AssistantTextActions,
   BackgroundResultMessage,
   ConversationRowView,
-  ToolCallRow,
+  usePersistedToolOpen,
 } from "./ConversationRows.js";
 import {
   ToolGroupRow,
@@ -59,18 +58,19 @@ export const TurnSection = memo(
     sessionId: string | null;
     showWorking: boolean;
     onOpenFilePreview?: (
-    relativePath: string,
-    previewPatch?: { beforeContent: string | null; afterContent: string | null } | null,
-  ) => void;
+      relativePath: string,
+      previewPatch?: { beforeContent: string | null; afterContent: string | null } | null,
+    ) => void;
     onOpenChildSession?: (request: OpenSubagentSideTabRequest) => void;
   }) {
     const header = turn.header;
     const userRows = turn.rows.filter(
-      (row): row is ConversationRowOf<"userInput"> => row.kind === "userInput",
+      (row): row is ConversationRowOf<"userInput"> => row.kind === "userInput" &&
+        header?.origin !== "goalContinuation" && (row.text.length > 0 || !!row.attachments?.length),
     );
     const workRows = turn.rows.filter(
       (row): row is WorkRow =>
-        row.kind !== "userInput" && row.kind !== "turnHeader",
+        row.kind !== "userInput" && row.kind !== "turnHeader" && row.kind !== "systemReminder",
     );
     // 压缩标记是轮边界，不随「历史折叠」隐藏：收起历史后仍要能看到
     // "上下文已压缩"这条事实（ZCode 的分隔线同样独立于折叠区）。
@@ -82,15 +82,14 @@ export const TurnSection = memo(
     // provider 的空白正文段（只有换行）在协议里是真实行，但不可见：
     // 渲染与分组都必须跳过，否则会撑出多余间距并切断工具组（见 lib 注释）。
     const visibleRows = contentRows.filter(isVisibleWorkRow);
-    const running =
-      header?.state === "running" || contentRows.some(isRowRunning);
-    // 轮末正文才算最终正文（工具行结尾时 ZCode 默认展开整轮）。
+    // 子代理可以比父轮活得更久，不能因此一直展开已结束的父轮。
+    const running = header ? header.state === "running" : contentRows.some(isRowRunning);
+    // 尾段正文从第一个可见字符起留在折叠区外，完成时不会卸载并重建 Markdown。
     const lastWorkRow = visibleRows.at(-1);
-    const finalText =
-      !running && lastWorkRow?.kind === "assistantText" ? lastWorkRow : undefined;
+    const finalText = lastWorkRow?.kind === "assistantText" ? lastWorkRow : undefined;
     // 复制按钮复制整轮正文，而不是最后一段（ZCode `resolveAssistantCopyText`）：
     // 模型常在同一轮里「文字 → 工具 → 文字」，只取最后一段会丢前半段回答。
-    const turnCopyText = visibleRows
+    const turnCopyText = running || !finalText ? undefined : visibleRows
       .filter(
         (row): row is ConversationRowOf<"assistantText"> =>
           row.kind === "assistantText",
@@ -99,41 +98,24 @@ export const TurnSection = memo(
       .join("\n\n");
     // Agent 工具行 pin 到折叠区外（ZCode 独立 render item），始终可见。
     const { pinned: pinnedAgentItems, history: historyRows } = splitPinnedAgentRows(visibleRows, finalText);
-    // forced-open 轮（无最终正文 / 运行中 / 异常终态）不允许收起（ZCode assistantHistoryDefaultOpen）。
-    const forcedOpen =
-      header === undefined ||
-      running ||
-      header.state === "completedInterrupted" ||
-      header.state === "failed" ||
-      (finalText === undefined && visibleRows.length > 0);
-    const defaultOpen = forcedOpen;
-
-    const [historyOpen, setHistoryOpen] = useState(defaultOpen);
-    useEffect(() => {
-      setHistoryOpen(defaultOpen);
-    }, [defaultOpen, turn.key]);
-
-    // forcedOpen 必须直接进可见性判定，不能只依赖 historyOpen 的初始值：
-    // 收起后转异常态或 HMR 保活旧 state 时，必须让 forcedOpen 直接生效。
-    const showHistory = running || forcedOpen || historyOpen;
-    // ZCode 按 workStatus 显示：只有耗时没有可渲染行时也给"已工作 N"。
-    const showStatus =
-      !running &&
-      header !== undefined &&
-      (contentRows.length > 0 ||
-        (header.endedAt !== undefined && header.endedAt > header.startedAt));
-    const canToggleHistory = historyRows.length > 0 && !forcedOpen;
-    // 轮尚在运行且没有可见工作行时，也要有进度反馈；否则隐藏 turnHeader 后
-    // 用户第一次看到的是空白（ZCode 在轮尾渲染 ChatLoading）。
-    const showIndicator = showWorking && running;
+    // 没有正文、仍在等待操作或异常结束的轮保留现场。只在有收纳内容时显示状态入口。
+    const abnormal = header?.state === "completedInterrupted" || header?.state === "failed";
+    // 流式文字后还可能追加工具。在轮次结束前保留工作区，避免反复收起和撑开。
+    const forcedOpen = running || !header || !finalText || abnormal || historyRows.some(isRowRunning);
+    const reasoningOnly = historyRows.length === 1 && historyRows[0]?.kind === "reasoning";
+    const [historyOpen, setHistoryOpen] = usePersistedToolOpen(`history:${sessionId}:${turn.key}`);
+    // 只有一行思考时，沿用这行自己的折叠开关，避免再套一层「已工作」。
+    const showHistory = reasoningOnly || forcedOpen || historyOpen;
+    const canToggleHistory = !reasoningOnly && historyRows.length > 0 && !forcedOpen;
+    const showStatus = !!header && (canToggleHistory || abnormal || (!running && !finalText && !reasoningOnly && visibleRows.length > 0));
+    const showIndicator = showWorking && running && !showStatus && !finalText &&
+      (userRows.length > 0 || visibleRows.length > 0 || header?.origin === "goalContinuation") && !visibleRows.some(isRowRunning);
 
     return (
       <section
         className={cn(
-          // ZCode ConversationTurnGroup：轮内容自带 px-4 / @md:px-6，宽度由时间线内容列决定。
-          // 没有用户气泡的轮（冷快照从轮中段开始）不再留 pt-14，否则会叠出 56px 空白。
-          "relative mx-auto flex w-full flex-col gap-5 px-4 pb-5 @md/conversation:px-6",
-          userRows.length > 0 ? "pt-14" : "pt-0",
+          "relative mx-auto flex w-full min-w-0 flex-col gap-5 px-4 pb-5 @md/conversation:px-6",
+          userRows.length > 0 && header?.origin !== "backgroundResult" ? "pt-14" : "pt-0",
         )}
       >
         {userRows.map((row) =>
@@ -152,12 +134,12 @@ export const TurnSection = memo(
           ),
         )}
 
-        {workRows.length > 0 || header || showIndicator ? (
-          <div className="group/assistant-turn flex w-full flex-col">
+        {visibleRows.length > 0 || showStatus || showIndicator ? (
+          <div className="group/assistant-turn flex w-full min-w-0 flex-col [&>*+*:not(.vela-collapsible)]:mt-5">
             {showStatus && header ? (
               <TurnHistoryStatus
                 header={header}
-                open={historyOpen}
+                open={showHistory}
                 collapsible={canToggleHistory}
                 onToggle={() => setHistoryOpen((value) => !value)}
               />
@@ -166,62 +148,48 @@ export const TurnSection = memo(
             {historyRows.length > 0 ? (
               // 间距放进动画层（ZCode 同款）：折叠到 0 后元素仍在，
               // 若用外层 gap，收起末帧卸载时会再少一个 gap，状态行↔正文跳 20px。
-              <CollapsiblePanel open={showHistory} contentClassName="pt-5">
-                <WorkItems
-                  rows={historyRows}
-                  running={running}
-                  onOpenChildSession={onOpenChildSession}
-                />
+              <CollapsiblePanel open={showHistory} contentClassName={showStatus ? "pt-5" : undefined}>
+                <div onClickCapture={(event) => {
+                  // 用户正查看某一步时，正文到来不能把外层历史收走。
+                  if (running && event.target instanceof Element && event.target.closest('button[aria-expanded="false"]')) {
+                    setHistoryOpen(true);
+                  }
+                }}>
+                  <WorkItems
+                    rows={historyRows}
+                    running={running && !finalText}
+                    onOpenChildSession={onOpenChildSession}
+                  />
+                </div>
               </CollapsiblePanel>
             ) : null}
             <PinnedAgentRowsView
               rows={pinnedAgentItems}
-              hasLeadingContent={showStatus || historyRows.length > 0}
               onOpenChildSession={onOpenChildSession}
             />
             {finalText ? (
-              <div
-                className={cn(
-                  "group/text-actions flex flex-col",
-                  (showStatus || historyRows.length > 0 || pinnedAgentItems.length > 0) && "mt-5",
-                )}
-              >
+              <div data-final-answer={finalText.rowId} className="min-w-0">
                 <ConversationRowView
+                  key={finalText.rowId}
                   row={finalText}
                   onOpenChildSession={onOpenChildSession}
                 />
-                {/* 操作行只挂完成轮的最终正文（ZCode state=complete 才渲染、挂轮尾）；
-                  流式中的正文不显示，避免复制到半截内容。 */}
-                {!running && finalText.state !== "streaming" ? (
-                  <div className="mt-1">
-                    <AssistantTextActions row={finalText} copyText={turnCopyText} />
-                  </div>
-                ) : null}
               </div>
             ) : null}
-            {/* 轮尾文件变更卡（ZCode ConversationFileSummaryPanel 挂载位置：
-              轮内容之后、工作指示之前）。运行中 header 还没有汇总值，
-              这里只在终态出现。 */}
+            {/* ConversationTurnGroup：文件卡属于本轮回答，复制和时间始终排在卡片之后。 */}
             {!running && header?.fileChanges && sessionId ? (
-              <div className="mt-5">
-                <ConversationFileSummary
-                  key={sessionId + "/" + header.turnId}
-                  sessionId={sessionId}
-                  header={header}
-                  onOpenFilePreview={onOpenFilePreview}
-                />
-              </div>
+              <ConversationFileSummary
+                key={sessionId + "/" + header.turnId}
+                sessionId={sessionId}
+                header={header}
+                onOpenFilePreview={onOpenFilePreview}
+              />
+            ) : null}
+            {!running && finalText && finalText.state !== "streaming" ? (
+              <AssistantTextActions row={finalText} copyText={turnCopyText} />
             ) : null}
             {showIndicator ? (
-              <div
-                className={cn(
-                  "flex",
-                  (showStatus ||
-                    historyRows.length > 0 ||
-                    finalText !== undefined) &&
-                    "mt-3",
-                )}
-              >
+              <div className="flex [&:not(:first-child)]:mt-3!">
                 <WorkingIndicator startedAt={header?.startedAt ?? null} />
               </div>
             ) : null}
@@ -249,12 +217,14 @@ export const TurnSection = memo(
     prev.showWorking === next.showWorking &&
     prev.onOpenFilePreview === next.onOpenFilePreview &&
     prev.onOpenChildSession === next.onOpenChildSession &&
-    prev.turn.header === next.turn.header &&
-    prev.turn.rows.length === next.turn.rows.length &&
-    prev.turn.rows.every((row, index) => row === next.turn.rows[index]),
+    (prev.turn === next.turn || (
+      prev.turn.key === next.turn.key && prev.turn.header === next.turn.header &&
+      prev.turn.rows.length === next.turn.rows.length &&
+      prev.turn.rows.every((row, index) => row === next.turn.rows[index])
+    )),
 );
 
-function WorkItems({
+const WorkItems = memo(function WorkItems({
   rows,
   running,
   onOpenChildSession,
@@ -312,7 +282,8 @@ function WorkItems({
       )}
     </div>
   );
-}
+}, (prev, next) => prev.running === next.running && prev.onOpenChildSession === next.onOpenChildSession &&
+  prev.rows.length === next.rows.length && prev.rows.every((row, index) => row === next.rows[index]));
 
 /** 连续工具调用折叠成统计行（ZCode `ConsecutiveSummaryGroup` 同构）。 */
 function groupWorkRows(rows: WorkRow[], agentToolRowIds: ReadonlySet<number> = new Set()): WorkEntry[] {

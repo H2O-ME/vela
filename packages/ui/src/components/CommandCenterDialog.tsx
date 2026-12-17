@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { useOverlayFocus } from "../lib/useOverlayFocus.js";
 import { createPortal } from "react-dom";
 import {
   ChevronDown,
@@ -98,6 +99,9 @@ export function CommandCenterDialog({
   const [filesError, setFilesError] = useState<string | null>(null);
   const [recentChanges, setRecentChanges] = useState<TurnFileChangeItem[]>([]);
   const [activeIndex, setActiveIndex] = useState(0);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useOverlayFocus(dialogRef, open);
+  const listId = useId();
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const fileRequestSeq = useRef(0);
@@ -130,8 +134,7 @@ export function CommandCenterDialog({
   useEffect(() => {
     if (open) {
       setHistoryEntries(readCommandCenterSearchHistory(workspaceKey));
-      const frame = requestAnimationFrame(() => inputRef.current?.focus());
-      return () => cancelAnimationFrame(frame);
+      return;
     }
     setRawQuery("");
     setManualScope("all");
@@ -364,11 +367,16 @@ export function CommandCenterDialog({
 
   const onKeyDown = useCallback(
     (event: React.KeyboardEvent) => {
+      if (event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229) return;
       const count = selectableRows.length;
       if (event.key === "Escape") {
         event.preventDefault();
-        close();
-      } else if (event.key === "ArrowDown") {
+        event.stopPropagation();
+        if (!event.repeat) close();
+        return;
+      }
+      if (event.target !== inputRef.current) return;
+      if (event.key === "ArrowDown") {
         event.preventDefault();
         setActiveIndex((index) => (count === 0 ? 0 : (index + 1) % count));
       } else if (event.key === "ArrowUp") {
@@ -378,7 +386,7 @@ export function CommandCenterDialog({
         );
       } else if (event.key === "Enter") {
         event.preventDefault();
-        selectableRows[activeIndex]?.select();
+        if (!event.repeat) selectableRows[activeIndex]?.select();
       }
     },
     [activeIndex, close, selectableRows],
@@ -400,20 +408,20 @@ export function CommandCenterDialog({
           key={row.key}
           type="button"
           role="option"
+          id={index >= 0 ? `${listId}-${index}` : undefined}
+          tabIndex={-1}
           aria-selected={selected}
           data-command-center-index={index >= 0 ? index : undefined}
           disabled={row.disabled}
-          onMouseEnter={() => {
-            if (index >= 0) setActiveIndex(index);
+          onMouseMove={() => {
+            if (index >= 0 && index !== activeIndex) setActiveIndex(index);
           }}
           onClick={() => {
             if (!row.disabled) row.select();
           }}
           className={cn(
-            "flex min-h-8 w-full items-center gap-2 rounded-xl px-2.5 text-left text-ui-base transition-colors",
-            selected
-              ? "bg-[var(--color-selected)]"
-              : "hover:bg-[var(--color-surface-hover)]",
+            "flex min-h-9 w-full items-center gap-2.5 rounded-lg px-2.5 py-1 text-left text-ui-base transition-colors duration-100",
+            selected ? "bg-selected text-selected-foreground" : "hover:bg-menu-hover",
             row.disabled && "pointer-events-none opacity-50",
           )}
         >
@@ -435,22 +443,31 @@ export function CommandCenterDialog({
       }}
     >
       <div
+        ref={dialogRef}
+        data-command-center=""
         role="dialog"
+        tabIndex={-1}
+        inert={exiting}
         aria-modal="true"
         aria-label={t("quickPick.title")}
         onKeyDown={onKeyDown}
         className={cn(
-          "flex max-h-[calc(100dvh-8rem)] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-[var(--color-border)] bg-[var(--color-panel)] shadow-[var(--shadow-menu)] duration-150",
+          "flex max-h-[calc(100dvh-8rem)] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-border bg-popover shadow-[var(--shadow-menu)] duration-150",
           exiting
             ? "animate-out fade-out-0 zoom-out-95 fill-mode-forwards"
             : "animate-in fade-in-0 zoom-in-95 slide-in-from-top-2",
         )}
       >
-        <div className="border-b border-[var(--color-border)] px-2 pb-2 pt-2">
-          <div className="flex h-8 items-center gap-2 rounded-full border border-[var(--color-input-border)] bg-[var(--color-input)] px-2.5 transition-colors focus-within:border-[var(--color-input-border-focused)] focus-within:bg-[var(--color-input-focused)]">
+        <div className="border-b border-border px-3 pb-2 pt-3">
+          <div className="flex h-9 items-center gap-2 rounded-lg border border-input-border bg-input px-2.5 transition-colors focus-within:border-input-border-focused focus-within:ring-2 focus-within:ring-ring/10">
             <Search className="size-4 shrink-0 text-[var(--color-foreground-subtlest)]" />
             <input
               ref={inputRef}
+              data-autofocus=""
+              role="combobox"
+              aria-expanded={open}
+              aria-controls={listId}
+              aria-activedescendant={selectableRows[activeIndex] ? `${listId}-${activeIndex}` : undefined}
               value={rawQuery}
               onChange={(event) => setRawQuery(event.target.value)}
               placeholder={t("commandCenter.placeholder")}
@@ -504,9 +521,10 @@ export function CommandCenterDialog({
 
         <div
           ref={listRef}
+          id={listId}
           role="listbox"
           aria-label={t("quickPick.title")}
-          className="max-h-[min(440px,calc(100dvh-15rem))] min-h-0 flex-1 overflow-y-auto py-0.5"
+          className="max-h-[min(440px,calc(100dvh-15rem))] min-h-0 flex-1 overflow-y-auto overscroll-contain p-1.5"
         >
           {groups.map((group, groupIndex) => (
             <div key={`${group.id}:${groupIndex}`} className="px-0.5 pb-1">

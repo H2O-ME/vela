@@ -1,4 +1,5 @@
 export * from "./App.js";
+export { BootScreen } from "./components/VelaHorizon.js";
 export * from "./store/workbench.js";
 export * from "./store/StoreProvider.js";
 export * from "./components/ui/button.js";

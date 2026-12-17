@@ -37,10 +37,10 @@ export function isRowRunning(row: ConversationRow): boolean {
  * - 它还会切断 `groupWorkRows` 的连续分组，reasoning + tool 无法折叠成
  *   ZCode 的组统计行，界面退化成一行一个工具。
  *
- * ZCode 对齐依据：`buildAssistantWorkRenderItems` 在分组前先过滤不可见的
- * reasoning 行（`row.text.length > 0`），正文是分组边界；空白正文不是正文。
- * 过滤只发生在渲染/分组，协议行与历史水合保持不变（不丢 token、不改 seq）。
+ * 对应 ZCode v4/conversationAssistantWorkItems 的 buildAssistantWorkRenderItems：
+ * 流式思考首字到达前不占位，完成态即使没有正文也能显示思考耗时。
  */
 export function isVisibleWorkRow(row: ConversationRow): boolean {
-  return row.kind !== "assistantText" || row.text.trim().length > 0;
+  if (row.kind === "reasoning") return row.state !== "streaming" || row.text.length > 0;
+  return row.kind !== "assistantText" || /\S/u.test(row.text);
 }

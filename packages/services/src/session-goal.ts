@@ -10,6 +10,7 @@ import {
   type GoalState,
   type GoalVerification,
   type GoalVerificationOutput,
+  type TodoItem,
 } from "@vela/shared";
 import type { ModelProvider } from "@vela/agent-core";
 import type { SessionRepository } from "./session-repository.js";
@@ -47,12 +48,8 @@ export interface SessionGoalDeps {
   isRunning(sessionId: string): boolean;
   /** 中断当前轮（runtime.abortCurrentTurn 的窄接口；pause 用）。 */
   abortTurn(sessionId: string): void;
-  /**
-   * 起一轮续跑。`text` 是模型输入（`formatGoalContinuationPrompt` 的产物），
-   * `goalTargetId` 随轮携带供轮尾记账对上目标身份。
-   * 返回 Promise：续跑失败由 runtime 的 launchTurn 吞掉只记日志。
-   */
-  launchContinuation(sessionId: string, text: string, goalTargetId: string): Promise<void>;
+  /** 首轮显示用户命令，自动续跑只交付模型输入。轮结束后由 runtime 触发下一次验证。 */
+  launchContinuation(sessionId: string, modelInput: string, goalTargetId: string, displayText?: string): void;
   /**
    * 取 verifier 用的 provider（会话当前模型）。返回 null = 模型不可用，
    * 调用方据此在状态写入前拒绝（准入）。
@@ -167,19 +164,19 @@ export class SessionGoalManager {
       };
     }
     const replacesExisting = action === "replace" || this.goalFor(sessionId) !== null;
-    // 与 resume 同序：会续跑的 set/replace 先准入，再写目标。
-    this.assertModelAvailable(sessionId);
-    const target = this.deps.sessions.goals.setTarget({
-      sessionId,
-      objective,
-      status: "active",
-    });
-    this.deps.onGoalChanged(sessionId, target);
+    const target = this.setTarget(sessionId, objective);
     return this.continueAfterChange(
-      sessionId,
-      target,
-      replacesExisting ? "Goal replaced" : "Goal active",
+      sessionId, target, replacesExisting ? "Goal replaced" : "Goal active",
+      `/goal ${action === "replace" ? "replace " : ""}${objective}`,
     );
+  }
+
+  /** 命令进入执行态才切换目标，排队时不能提前干扰当前轮。 */
+  setTarget(sessionId: string, objective: string): GoalState {
+    this.assertModelAvailable(sessionId);
+    const target = this.deps.sessions.goals.setTarget({ sessionId, objective, status: "active" });
+    this.deps.onGoalChanged(sessionId, target);
+    return target;
   }
 
   /**
@@ -199,7 +196,7 @@ export class SessionGoalManager {
       const verification = await this.verifyActiveTarget(sessionId, target);
       // 验证期间目标可能被 pause/clear/replace：重读后以最新状态为准。
       const latest = this.goalFor(sessionId);
-      if (!latest || latest.status !== "active" || latest.targetId !== target.targetId) {
+      if (!latest || latest.status !== "active" || latest.targetId !== target.targetId || this.deps.isRunning(sessionId)) {
         return false;
       }
       if (verification.passed) {
@@ -217,7 +214,7 @@ export class SessionGoalManager {
         return false;
       }
       const prompt = formatGoalContinuationPrompt(latest, verification);
-      await this.deps.launchContinuation(sessionId, prompt, latest.targetId);
+      this.deps.launchContinuation(sessionId, prompt, latest.targetId);
       return true;
     } finally {
       this.continuations.delete(sessionId);
@@ -247,6 +244,23 @@ export class SessionGoalManager {
       ...(input.interrupted ? { status: "paused" as const } : {}),
     });
     if (saved) this.deps.onGoalChanged(input.sessionId, saved);
+  }
+
+  /** 目标的计划按迭代整体替换，迟到的上一目标不能改写当前目标。 */
+  recordPlan(sessionId: string, targetId: string, todos: readonly TodoItem[]): GoalState | null {
+    const goal = this.goalFor(sessionId);
+    if (!goal || goal.targetId !== targetId || goal.status !== "active") return null;
+    return this.deps.sessions.goals.upsertIteration({
+      sessionId, targetId,
+      iteration: {
+        iteration: goal.iteration,
+        updatedAt: nowMs(),
+        items: todos.map((todo, index) => ({
+          id: `${goal.iteration}:${index}`, content: todo.content,
+          status: todo.status === "in_progress" ? "inProgress" : todo.status,
+        })),
+      },
+    });
   }
 
   /** 轮开始记跑动起点：只对仍 active 且身份未变的目标落账（ZCode `startTargetRun`）。 */
@@ -279,22 +293,15 @@ export class SessionGoalManager {
     }
   }
 
-  private async continueAfterChange(
+  private continueAfterChange(
     sessionId: string,
     target: GoalState,
     title: string,
-  ): Promise<GoalResult> {
-    const response = formatGoalChanged(title, target);
-    // 续跑在后台进行（ZCode runGoalContinuationInBackground）：goal 命令先返回
-    // 播报，验证+起轮在 `continueActiveTarget` 里异步收口，不阻塞这次 RPC。
-    void this.continueActiveTarget(sessionId).catch((error: unknown) => {
-      this.logger.warn("goal continuation failed", {
-        sessionId,
-        targetId: target.targetId,
-        error: error instanceof Error ? error.message : String(error),
-      });
-    });
-    return { response, startedTurn: true };
+    displayText?: string,
+  ): GoalResult {
+    // ZCode target.ts：首次执行没有可验证的成果。只有轮结束后才请求完成验证。
+    this.deps.launchContinuation(sessionId, formatGoalContinuationPrompt(target), target.targetId, displayText);
+    return { response: formatGoalChanged(title, target), startedTurn: true };
   }
 
   private async verifyActiveTarget(
@@ -305,12 +312,12 @@ export class SessionGoalManager {
     if (!provider) {
       return { passed: false, reason: "model unavailable", nextAction: "" };
     }
-    this.deps.sessions.goals.updateStatus(sessionId, "verifying");
+    const verifying = this.deps.sessions.goals.updateStatus(sessionId, "verifying");
+    if (verifying) this.deps.onGoalChanged(sessionId, verifying);
+    const abort = new AbortController();
+    const check = setTimeout(() => abort.abort(), 120_000);
     try {
       const history = await this.deps.hydrateHistory(sessionId);
-      const abort = new AbortController();
-      const check = setTimeout(() => abort.abort(), 120_000);
-      abort.signal.addEventListener("abort", () => clearTimeout(check), { once: true });
       let text = "";
       for await (const event of provider.streamChat({
         systemPrompt: formatGoalCompletionVerificationPrompt(target),
@@ -320,7 +327,10 @@ export class SessionGoalManager {
       })) {
         if (event.type === "text.delta") text += event.text;
       }
-      clearTimeout(check);
+      const current = this.goalFor(sessionId);
+      if (current?.targetId !== target.targetId || current.status !== "verifying") {
+        return { passed: false, reason: "goal changed" };
+      }
       const parsed = parseGoalVerificationOutput(text);
       if (!parsed) {
         this.recordVerification(sessionId, target, {
@@ -342,9 +352,11 @@ export class SessionGoalManager {
     } finally {
       // 验证结束恢复 active（终态由 continueActiveTarget 落 verified；
       // 这里只把中间态收回去，避免进程死在 verifying）。
+      clearTimeout(check);
       const current = this.goalFor(sessionId);
       if (current?.status === "verifying" && current.targetId === target.targetId) {
-        this.deps.sessions.goals.updateStatus(sessionId, "active");
+        const active = this.deps.sessions.goals.updateStatus(sessionId, "active");
+        if (active) this.deps.onGoalChanged(sessionId, active);
       }
     }
   }

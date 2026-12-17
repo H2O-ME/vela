@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { LoaderCircle } from "lucide-react";
+import { AlertCircle, LoaderCircle, RefreshCw } from "lucide-react";
 import type {
   ConversationFrame,
   ConversationRow,
@@ -76,6 +76,7 @@ export function SubagentSessionPane({
             queue: snapshot.queue,
             todos: snapshot.todos,
             subagents: snapshot.subagents ?? EMPTY_SUBAGENTS,
+            backgroundWorks: snapshot.backgroundWorks ?? [],
             goal: snapshot.goal ?? null,
             logEpoch: snapshot.logEpoch,
             revision: snapshot.revision,
@@ -125,15 +126,17 @@ export function SubagentSessionPane({
   // 头像与标题，`ConversationHeader` 在 ZCode 里本身就是 sr-only）。
   if (status === "error") {
     return (
-      <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
-        <p className="text-ui-sm text-[var(--color-foreground-subtle)]">
+      <div className="flex h-full min-w-0 flex-col items-center justify-center gap-2 overflow-auto p-4 text-center">
+        <AlertCircle aria-hidden="true" className="size-5 shrink-0 text-[var(--color-foreground-subtle)]" />
+        <p role="alert" className="max-w-full text-ui-base text-[var(--color-foreground-subtle)] [overflow-wrap:anywhere]">
           {error ?? t("subagent.pane.notFound")}
         </p>
         <Button
-          variant="ghost"
+          variant="secondary"
           size="sm"
           onClick={() => setRetryCount((value) => value + 1)}
         >
+          <RefreshCw className="size-3.5" aria-hidden="true" />
           {t("subagent.pane.retry")}
         </Button>
       </div>
@@ -141,25 +144,25 @@ export function SubagentSessionPane({
   }
   if (status === "connecting") {
     return (
-      <div className="flex h-full items-center justify-center gap-2 text-ui-sm text-[var(--color-foreground-subtlest)]">
-        <LoaderCircle className="size-3.5 animate-spin" strokeWidth={2} />
+      <div role="status" className="flex h-full min-w-0 items-center justify-center gap-2 p-4 text-ui-caption text-[var(--color-foreground-subtle)]">
+        <LoaderCircle aria-hidden="true" className="size-4 shrink-0 animate-spin" strokeWidth={2} />
         {t("common.loading")}
       </div>
     );
   }
   return (
-    <div className="flex h-full min-h-0 flex-col">
-      {/* 只读视图仍要能看到自己的失败原因（照 ZCode `v4-subagent-readonly-error`）：
-          子会话出错时轮次不会在父会话里留横幅，不在这里呈现就只剩一行"已完成"。 */}
+    <div className="flex h-full min-h-0 min-w-0 flex-col">
       {control.lastError ? (
         <div
           role="alert"
-          className="mx-4 mt-3 shrink-0 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-hover)] px-3 py-2 text-ui-base text-[var(--color-danger)]"
+          tabIndex={0}
+          className="mx-3 mt-3 flex max-h-1/3 min-w-0 shrink-0 items-start gap-2 overflow-auto rounded-xl bg-[var(--color-danger-surface)] px-3 py-2 text-ui-caption text-[var(--color-foreground)] select-text"
         >
-          {control.lastError.message}
+          <AlertCircle aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-[var(--color-danger)]" />
+          <span className="min-w-0 [overflow-wrap:anywhere]">{control.lastError.message}</span>
         </div>
       ) : null}
-      <div className="min-h-0 flex-1">
+      <div className="min-h-0 min-w-0 flex-1">
         <ConversationTimeline
           rows={rows}
           sessionId={sessionId}

@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useOverlayFocus } from "../../lib/useOverlayFocus.js";
 import { createPortal } from "react-dom";
 import { Search, X } from "lucide-react";
 import { cn } from "../../lib/cn.js";
@@ -42,6 +43,9 @@ export function SettingsSearch({
 }) {
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useOverlayFocus(dialogRef, open);
+  const listId = useId();
   const inputRef = useRef<HTMLInputElement>(null);
   // 与 ZCode Dialog 一致：关闭时保留 150ms 播退出动画，再卸载。
   const { mounted, exiting } = usePresence(open, 150);
@@ -211,10 +215,11 @@ export function SettingsSearch({
     if (!open) return;
     setQuery("");
     setActiveIndex(0);
-    // 浮层挂载后聚焦输入；ZCode 同样在打开时把焦点交给搜索框。
-    const frame = requestAnimationFrame(() => inputRef.current?.focus());
-    return () => cancelAnimationFrame(frame);
   }, [open]);
+
+  useEffect(() => {
+    if (open) document.getElementById(`${listId}-${activeIndex}`)?.scrollIntoView({ block: "nearest" });
+  }, [activeIndex, listId, open, results]);
 
   useEffect(() => {
     setActiveIndex((index) =>
@@ -233,19 +238,6 @@ export function SettingsSearch({
     }
     onClose();
   };
-
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      event.preventDefault();
-      handleEscape();
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-    // handleEscape 每次渲染都是新引用，依赖 query 即可（onClose 由父层稳定）。
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [onClose, open, query]);
 
   if (!mounted) return null;
 
@@ -268,11 +260,20 @@ export function SettingsSearch({
       }}
     >
       <div
+        ref={dialogRef}
+        tabIndex={-1}
+        inert={exiting}
         role="dialog"
         aria-modal="true"
+        onKeyDown={(event) => {
+          if (event.key !== "Escape" || event.nativeEvent.isComposing || event.keyCode === 229) return;
+          event.preventDefault();
+          event.stopPropagation();
+          if (!event.repeat) handleEscape();
+        }}
         aria-label={t("settings.search.title")}
         className={cn(
-          "flex max-h-[70vh] w-full max-w-xl flex-col overflow-hidden rounded-xl border border-[var(--color-border)] bg-[var(--color-panel)] shadow-[var(--shadow-menu)] duration-150",
+          "flex max-h-[70vh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-border bg-popover shadow-[var(--shadow-menu)] duration-150",
           exiting
             ? "animate-out fade-out-0 zoom-out-95 fill-mode-forwards"
             : "animate-in fade-in-0 zoom-in-95 slide-in-from-top-2",
@@ -282,17 +283,18 @@ export function SettingsSearch({
           <Search className="size-4 shrink-0 text-[var(--color-foreground-subtlest)]" />
           <input
             ref={inputRef}
+            data-autofocus=""
+            role="combobox"
+            aria-controls={listId}
+            aria-expanded={open}
+            aria-activedescendant={results[activeIndex] ? `${listId}-${activeIndex}` : undefined}
             value={query}
-            onChange={(event) => setQuery(event.target.value)}
+            onChange={(event) => { setQuery(event.target.value); setActiveIndex(0); }}
             onKeyDown={(event) => {
-              if (event.key === "Escape") {
+              if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+              if (event.key === "ArrowDown") {
                 event.preventDefault();
-                handleEscape();
-              } else if (event.key === "ArrowDown") {
-                event.preventDefault();
-                setActiveIndex((index) =>
-                  Math.min(index + 1, results.length - 1),
-                );
+                setActiveIndex((index) => Math.max(0, Math.min(index + 1, results.length - 1)));
               } else if (event.key === "ArrowUp") {
                 event.preventDefault();
                 setActiveIndex((index) => Math.max(index - 1, 0));
@@ -315,7 +317,7 @@ export function SettingsSearch({
           </button>
         </div>
 
-        <div className="min-h-0 flex-1 overflow-y-auto p-1.5">
+        <div id={listId} role="listbox" aria-label={t("settings.search.results")} className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-1.5">
           {results.length === 0 ? (
             <p className="px-2 py-6 text-center text-ui-base text-[var(--color-foreground-subtlest)]">
               {t("settings.search.empty")}
@@ -324,17 +326,21 @@ export function SettingsSearch({
             results.map((entry, index) => (
               <button
                 key={entry.id}
+                role="option"
+                id={`${listId}-${index}`}
+                aria-selected={index === activeIndex}
+                tabIndex={-1}
                 type="button"
-                onMouseEnter={() => setActiveIndex(index)}
+                onMouseMove={() => setActiveIndex(index)}
                 onClick={() => select(entry)}
                 className={cn(
-                  "flex h-9 w-full items-center gap-3 rounded-md px-2 text-left transition-colors",
+                  "flex min-h-9 w-full items-center gap-3 rounded-lg px-2.5 py-1 text-left transition-colors duration-100",
                   index === activeIndex
-                    ? "bg-[var(--color-surface-hover)]"
-                    : "hover:bg-[var(--color-surface-hover)]",
+                    ? "bg-selected font-medium text-selected-foreground"
+                    : "text-foreground hover:bg-menu-hover",
                 )}
               >
-                <span className="min-w-0 flex-1 truncate text-ui-base text-[var(--color-foreground)]">
+                <span className="min-w-0 flex-1 truncate text-ui-base">
                   {entry.label}
                 </span>
                 <span className="shrink-0 text-ui-xs text-[var(--color-foreground-subtlest)]">

@@ -173,7 +173,27 @@ export function TerminalSessionView({
 
     let lastCols = term.cols;
     let lastRows = term.rows;
-    const resizeObserver = new ResizeObserver(() => {
+    let resizeRaf = 0;
+    let resizeTimer: number | null = null;
+    let resizeInFlight = false;
+    let pendingSize: { cols: number; rows: number } | null = null;
+
+    // 窗口/面板连续缩放时，xterm fit 是同步布局，PTY resize 是跨进程请求。
+    // 照 ZCode TerminalSession：RAF 合并帧，拖拽期间按 150ms 节流，尾帧补齐最终尺寸。
+    const flushResize = () => {
+      const size = pendingSize;
+      pendingSize = null;
+      if (!terminalId || !size || resizeInFlight) return;
+      resizeInFlight = true;
+      void services.terminalService
+        .resize({ terminalId, cols: size.cols, rows: size.rows })
+        .catch(() => undefined)
+        .finally(() => {
+          resizeInFlight = false;
+          if (pendingSize) flushResize();
+        });
+    };
+    const fitAndQueue = () => {
       if (disposed || element.clientWidth === 0 || element.clientHeight === 0)
         return;
       try {
@@ -181,20 +201,39 @@ export function TerminalSessionView({
       } catch {
         return;
       }
-      if (!terminalId) return;
       if (term.cols === lastCols && term.rows === lastRows) return;
       lastCols = term.cols;
       lastRows = term.rows;
-      void services.terminalService
-        .resize({ terminalId, cols: term.cols, rows: term.rows })
-        .catch(() => undefined);
-    });
+      pendingSize = { cols: term.cols, rows: term.rows };
+      flushResize();
+    };
+    const requestFit = () => {
+      if (resizeRaf) return;
+      resizeRaf = requestAnimationFrame(() => {
+        resizeRaf = 0;
+        fitAndQueue();
+      });
+    };
+    // 连续拖拽窗口时按 ~10fps 预览，停手后最后一帧补齐最终尺寸。
+    let lastFitAt = 0;
+    const scheduleFit = () => {
+      if (resizeTimer !== null) return;
+      const wait = Math.max(0, 100 - (performance.now() - lastFitAt));
+      resizeTimer = window.setTimeout(() => {
+        resizeTimer = null;
+        lastFitAt = performance.now();
+        requestFit();
+      }, wait);
+    };
+    const resizeObserver = new ResizeObserver(scheduleFit);
     resizeObserver.observe(element);
 
     return () => {
       disposed = true;
       themeObserver.disconnect();
       resizeObserver.disconnect();
+      if (resizeRaf) cancelAnimationFrame(resizeRaf);
+      if (resizeTimer !== null) window.clearTimeout(resizeTimer);
       for (const disposable of disposables) disposable.dispose();
       if (terminalId) {
         void services.terminalService
@@ -215,24 +254,37 @@ export function TerminalSessionView({
   );
 }
 
-/**
- * 从 CSS token 读取终端配色。
- *
- * 只映射核心四色：完整 ANSI 调色板等主题 token 落地后再补齐
- * （ZCode 有整套 `--color-terminal-*`）。
- */
+/** 终端颜色直接读取当前主题的 token，浅色和深色共用同一套读取逻辑。 */
 function readTerminalTheme(): ITheme {
   const style = getComputedStyle(document.documentElement);
-  const read = (name: string, fallback: string): string =>
-    style.getPropertyValue(name).trim() || fallback;
+  const read = (name: string, fallback: string): string => {
+    const value = style.getPropertyValue(name).trim();
+    return value || fallback;
+  };
 
   return {
-    background: read("--color-panel", "#191919"),
-    foreground: read("--color-foreground", "#ececec"),
-    cursor: read("--color-foreground", "#ececec"),
-    selectionBackground: read(
-      "--color-border-hover",
-      "rgba(255, 255, 255, 0.17)",
-    ),
+    background: read("--color-terminal-background", "#f8f8f8"),
+    foreground: read("--color-terminal-foreground", "#171717"),
+    cursor: read("--color-terminal-cursor", "#0d0d0d"),
+    cursorAccent: read("--color-terminal-background", "#f8f8f8"),
+    selectionBackground: read("--color-terminal-selection", "rgba(11, 127, 255, 0.22)"),
+    selectionForeground: read("--color-terminal-foreground", "#171717"),
+    selectionInactiveBackground: read("--color-terminal-selection", "rgba(11, 127, 255, 0.12)"),
+    black: read("--color-terminal-black", "#5c5c5c"),
+    red: read("--color-terminal-red", "#e03131"),
+    green: read("--color-terminal-green", "#1e8a3e"),
+    yellow: read("--color-terminal-yellow", "#e07b00"),
+    blue: read("--color-terminal-blue", "#0b7fff"),
+    magenta: read("--color-terminal-magenta", "#9e77ed"),
+    cyan: read("--color-terminal-cyan", "#0aa7a7"),
+    white: read("--color-terminal-white", "#adadad"),
+    brightBlack: read("--color-terminal-bright-black", "#888888"),
+    brightRed: read("--color-terminal-bright-red", "#e03131"),
+    brightGreen: read("--color-terminal-bright-green", "#1e8a3e"),
+    brightYellow: read("--color-terminal-bright-yellow", "#e07b00"),
+    brightBlue: read("--color-terminal-bright-blue", "#0066dd"),
+    brightMagenta: read("--color-terminal-bright-magenta", "#9e77ed"),
+    brightCyan: read("--color-terminal-bright-cyan", "#0aa7a7"),
+    brightWhite: read("--color-terminal-bright-white", "#0d0d0d"),
   };
 }

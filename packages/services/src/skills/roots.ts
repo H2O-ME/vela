@@ -31,10 +31,11 @@ export interface SkillRootDescriptor {
   workspaceBoundary?: string;
   /** 扫描根绝对路径。 */
   path: string;
-  scope: "workspace" | "user";
+  scope: "workspace" | "user" | "plugin";
   /**
    * 根的类型。`agents` 根需要额外的"被 `.zcode` 同名技能覆盖则跳过"判定
    * （ZCode `isUserAgentsSkillCoveredByZcode`），不能只按 scope 区分。
+   * 插件根复用 "zcode" 形态参与扫描（同名先到先赢），scope 单独记 "plugin"。
    */
   kind: "zcode" | "agents";
 }
@@ -88,7 +89,7 @@ export async function resolveSkillRoots(
     },
   );
 
-  // 嵌套过滤在 realpath 之前（ZCode 同顺序）；插件根的例外 Vela 不适用（无插件）。
+  // 嵌套过滤在 realpath 之前（ZCode 同顺序）；插件根由服务层追加，不进这里的合并链。
   const standalone = await filterNestedScanRoots(roots);
   return dedupeByRealpath(standalone);
 }

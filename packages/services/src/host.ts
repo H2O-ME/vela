@@ -14,21 +14,18 @@ import {
   goalResultSchema,
   mcpServerConfigSchema,
   modelSelectionSchema,
-  permissionDecisionSchema,
-  permissionUpdateSchema,
+  providerDiscoveryInputSchema,
+  providerDiscoveryResultSchema,
   projectSchema,
-  providerModelSchema,
   providerViewSchema,
-  requestedDeliverySchema,
   rowsRangeQuerySchema,
   rowsRangeResultSchema,
-  sessionCreateInputSchema,
-  sessionListQuerySchema,
-  sessionPatchInputSchema,
   sessionSchema,
   skillsListResultSchema,
   modelsCatalogStateSchema,
   workspacePresentationSchema,
+  pluginReferenceCatalogResultSchema,
+  pluginsMutationResultSchema,
   pluginsOverviewResultSchema,
   ServiceChannels,
 } from "@vela/shared";
@@ -132,8 +129,6 @@ export interface VelaHost {
 /** 变更类方法的统一返回值（频道边界对结果也做校验）。 */
 export const hostSchemas = { okResult } as const;
 
-// ---------------------------------------------------------------------------
-
 export async function createHost(
   transport: Transport,
   options: HostOptions,
@@ -146,13 +141,18 @@ export async function createHost(
   const sessionsRepo = new SessionRepository(database.db, database.sqlite);
   const providersRepo = ProviderRepository.open(database.sqlite, paths);
   providersRepo.seedDefaults(providerPresets);
+  const catalog = createModelsCatalogService({
+    cacheFilePath: join(paths.userDataDir, "models-catalog.json"),
+    onLoaded: (entries) => providersRepo.applyCatalog(entries),
+  });
+  await catalog.restoreCache();
 
   // 上次进程可能被强杀，数据库里残留 running/prewarming：
   // 不在这里收口，UI 会显示一个永远不会结束的会话。
   await sessionsRepo.fileCheckpoints.recoverInterruptedWrites();
   sessionsRepo.resetInterruptedStatuses();
-  // goal 跑动收口：上个进程死掉时残留的 activeRunStartedAt 只证明「曾经在跑」，
-  // 按 paused 收口——显式 `/goal resume` 才能再续（ZCode 冷恢复同规则）。
+  // goal 跑动收口：残留 activeRunStartedAt 只证明「曾经在跑」，按 paused
+  // 收口——显式 `/goal resume` 才能再续（ZCode 冷恢复同规则）。
   sessionsRepo.goals.recoverInterruptedRuns();
 
   const hostLogger = createServiceLogger("vela-host");
@@ -195,11 +195,9 @@ export async function createHost(
   const fileService = new FileService(filesystem);
   const git = new GitService();
   const terminal = new TerminalService();
-  // 附件文件本体与数据库分离存放：行里只留元数据，历史水合时按需读回。
   const attachments = new AttachmentStore(paths.attachmentsDir);
 
-  // MCP：配置是权威来源，启动时连接一次。
-  // 单个服务器失败不会拖垮 Host —— 适配器把它记成 failed 状态，其余服务器照常工作。
+  // MCP 配置是权威来源，启动时连接一次；单个服务器失败只记 failed，不拖垮 Host。
   const mcpConfig = loadMcpConfig(paths.mcpFile);
   if (mcpConfig.error) {
     hostLogger.warn("mcp config invalid", { error: mcpConfig.error });
@@ -219,12 +217,23 @@ export async function createHost(
     mcpLogger.warn("initial MCP connection interrupted", { error: String(error) });
   });
 
+  // 插件服务先构造（技能发现要读它的启用投影；见下方 extraSkillRoots 注入）。
+  const pluginsServiceImpl = createPluginsService({
+    pluginsDir: paths.pluginsDir,
+    cliConfigFile: paths.cliConfigFile,
+    homeDirectory: options.homeDirectory ?? homedir(),
+  });
+  const userHomeDirectory = options.homeDirectory ?? homedir();
+
   // 技能服务与 `SkillPort` 一起构造（端口依赖服务的发现逻辑，
   // 分开构造会让设置页与 Skill 工具看到不同技能集）。
-  const userHomeDirectory = options.homeDirectory ?? homedir();
   const skills = createSkillsService({
     homeDirectory: userHomeDirectory,
     stateFilePath: paths.skillsStateFile,
+    extraSkillRoots: async () => {
+      const projections = await pluginsServiceImpl.listEnabledPluginProjections();
+      return projections.flatMap((projection) => projection.skillRoots);
+    },
   });
 
   // 技能清单公告：装配期只决定"公告什么"，落行能力由 runtime 在构造时注入。
@@ -278,12 +287,7 @@ export async function createHost(
     createProvider: (input) => createProvider(input),
     resolveProviderConfig: (providerId, modelId) =>
       providersRepo.resolveConfig(providerId, modelId),
-    resolveContextWindow: (model) =>
-      providersRepo.findModel(model.providerId, model.modelId)?.contextWindow ??
-      null,
-    resolveMaxOutputTokens: (model) =>
-      providersRepo.findModel(model.providerId, model.modelId)?.maxOutputTokens ??
-      null,
+    resolveModelLimits: (model) => providersRepo.resolveModelLimits(model.providerId, model.modelId),
     attachmentReader: attachments,
     mcp,
     skills: {
@@ -297,7 +301,12 @@ export async function createHost(
     // 代次校验在 runner 内部：过期请求返回原快照，不会停掉恢复后的新执行。
     stopSubagent: createSubagentStopWiring(subagentService).stopSubagent,
     homeDirectory: userHomeDirectory,
+    // 启用插件的自定义命令根：与斜杠目录发现同源（listEnabledPluginCommandRoots）。
+    pluginCommandRoots: () => pluginsServiceImpl.listEnabledPluginCommandRoots(),
   });
+  const providerUpdates = providersRepo.onDidChange((change) => runtime.refreshProviderContexts(
+    change.kind === "upserted" ? change.provider.id : change.providerId,
+  ));
   await runtime.recoverInterruptedRewinds();
   // 启动恢复（回填子代理投影）在 SessionRuntime 构造器内完成：投影构造后
   // 立即 hydrate（Host 构造期没有订阅者，静默回填），此处不重复调用。
@@ -344,13 +353,19 @@ export async function createHost(
     })
     .register(IProjectService, new ProjectService(projectsRepo, (projectId) =>
       sessionsRepo.list({ projectId, includeArchived: true }).some((session) => runtime.hasActiveWork(session.id)),
-    { homeDirectory: userHomeDirectory }), {
+    {
+      homeDirectory: userHomeDirectory,
+      resolveExtraCommandRoots: () =>
+        pluginsServiceImpl.listEnabledPluginCommandRoots(),
+    }), {
       list: { result: z.array(projectSchema) },
       add: { params: schemas.projectAdd, result: projectSchema },
       onDynamicProjectChanged: { params: schemas.empty },
       update: { params: schemas.projectUpdate, result: projectSchema },
       remove: { params: schemas.projectId, result: okResult },
       open: { params: schemas.projectId, result: projectSchema },
+      getLastSelection: { params: schemas.empty, result: schemas.projectSelectionResult },
+      rememberLastSelection: { params: schemas.projectSelection, result: schemas.projectSelectionResult },
       readPresentation: { params: schemas.projectId, result: workspacePresentationSchema },
     })
     .register(ISessionService, new SessionService(sessionsRepo, runtime), {
@@ -376,12 +391,10 @@ export async function createHost(
     .register(IAgentService, new AgentService(runtime), {
       onDynamicSessionEvent: { params: schemas.sessionSubscription },
       onDynamicApprovalInbox: { params: schemas.empty },
-      send: { params: schemas.agentSend, result: okResult },
+      send: { params: schemas.agentSend, result: schemas.agentSendResult },
       cancel: { params: schemas.sessionId, result: okResult },
-      compact: {
-        params: schemas.sessionId,
-        result: z.object({ compacted: z.boolean() }).strict(),
-      },
+      compact: schemas.compact,
+      ...schemas.backgroundWork,
       goal: { params: schemas.agentGoal, result: goalResultSchema },
       removeQueued: { params: schemas.agentQueueItem, result: okResult },
       editQueued: { params: schemas.agentEditQueued, result: okResult },
@@ -409,6 +422,7 @@ export async function createHost(
       },
     })
     .register(IProviderService, new ProviderService(providersRepo), {
+      discoverModels: { params: providerDiscoveryInputSchema, result: providerDiscoveryResultSchema },
       onDynamicProviderChanged: { params: schemas.empty },
       list: { result: z.array(providerViewSchema) },
       getPreferredModel: { result: z.string().nullable() },
@@ -419,9 +433,7 @@ export async function createHost(
     })
     .register(
       IModelsCatalogService,
-      createModelsCatalogService({
-        cacheFilePath: join(paths.userDataDir, "models-catalog.json"),
-      }),
+      catalog,
       {
         list: { params: schemas.modelsCatalogList, result: modelsCatalogStateSchema },
         refresh: {
@@ -445,6 +457,7 @@ export async function createHost(
     })
     .register(IGitService, new GitServiceImpl(git), {
       status: { params: schemas.gitStatus },
+      getChanges: schemas.gitChanges,
       diff: { params: schemas.gitDiff },
     })
     .register(ITerminalService, new TerminalServiceImpl(terminal), {
@@ -460,10 +473,38 @@ export async function createHost(
       new AppServiceImpl(options.version, options.platform, paths.userDataDir),
       { info: { params: schemas.empty } },
     )
-    .register(IPluginsService, createPluginsService(), {
+    .register(IPluginsService, pluginsServiceImpl, {
       getOverview: {
         params: schemas.pluginsOverview,
         result: pluginsOverviewResultSchema,
+      },
+      getReferenceCatalog: {
+        params: schemas.pluginsOverview,
+        result: pluginReferenceCatalogResultSchema,
+      },
+      addMarketplace: {
+        params: schemas.pluginsAddMarketplace,
+        result: pluginsMutationResultSchema,
+      },
+      removeMarketplace: {
+        params: schemas.pluginsRemoveMarketplace,
+        result: pluginsMutationResultSchema,
+      },
+      updateMarketplace: {
+        params: schemas.pluginsUpdateMarketplace,
+        result: pluginsMutationResultSchema,
+      },
+      installPlugin: {
+        params: schemas.pluginsMutation,
+        result: pluginsMutationResultSchema,
+      },
+      uninstallPlugin: {
+        params: schemas.pluginsMutation,
+        result: pluginsMutationResultSchema,
+      },
+      setPluginEnabled: {
+        params: schemas.pluginsSetEnabled,
+        result: pluginsMutationResultSchema,
       },
     });
 
@@ -491,8 +532,7 @@ export async function createHost(
     pluginsService: collection.get(IPluginsService),
   };
 
-  // 频道集合与 accessor 必须一一对应：漏接一个服务会在启动时就暴露，
-  // 而不是等某次调用才发现 method not found。
+  // 频道集合与 accessor 必须一一对应：漏接一个服务会在启动时就暴露。
   assertChannelsCoverAccessor(collection, services);
 
   let shutdown: Promise<void> | undefined;
@@ -502,6 +542,7 @@ export async function createHost(
       channelServer.dispose();
       peer.dispose();
     }
+    providerUpdates.dispose();
     fileService.dispose();
     try {
       const results = await Promise.allSettled([

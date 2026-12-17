@@ -1,424 +1,180 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { CircleStop, MonitorActivity } from "lucide-react";
-import type {
-  EndedSubagentSummary,
-  RunningSubagentSummary,
-  SubagentProjectionState,
-} from "@vela/shared";
-import { cn } from "../lib/cn.js";
+import { useState } from "react";
+import { Bot, ChevronRight, CircleStop, MonitorActivity, SquareTerminal } from "lucide-react";
+import type { BackgroundBashJob, EndedSubagentSummary, RunningSubagentSummary } from "@vela/shared";
+import { BackgroundWorkStop } from "./BackgroundWorkStop.js";
 import { t } from "../i18n/messages.js";
-import { useVelaStore } from "../store/StoreProvider.js";
-import { MenuPopover } from "./ui/menu-popover.js";
+import { cn } from "../lib/cn.js";
 import { formatWorkDuration } from "../lib/workDuration.js";
 import { useSecondClock } from "../lib/secondClock.js";
-import type { FaceState } from "./workflow/workflowFaceMotion.js";
-import {
-  WorkflowAgentFace,
-  agentColor,
-  AgentResultBadge,
-  type AgentResult,
-} from "./workflow/WorkflowAgentFace.js";
+import type { OpenSubagentSideTabRequest } from "../lib/sidePaneTabs.js";
+import { useVelaStore } from "../store/StoreProvider.js";
+import { StatusCapsule } from "./ComposerStatusRow.js";
+import { Button } from "./ui/button.js";
+import { WorkflowAgentFace, agentColor } from "./workflow/WorkflowAgentFace.js";
 import { SUBAGENT_WORKFLOW_COLOR } from "./settings/subagentsSettingsShared.js";
 import { useToolPresentationCapabilities } from "./workflow/toolPresentationCapabilities.js";
-import type { OpenSubagentSideTabRequest } from "../lib/sidePaneTabs.js";
 
-/**
- * 子智能体活动胶囊（照 ZCode `ConversationStatusPanel` 的 activity StatusCapsule）。
- *
- * 这是 composer 上方状态行里的一枚药丸，与计划胶囊同形（h-8 圆角全圆、
- * 0.5px input 边框、input 底色 + backdrop-blur、composer 软阴影）。
- *
- * 可见呈现照 ZCode：
- * - **左侧图标槽**：有活动项时是头像组（每个运行中子代理一枚瓦片脸，
- *   按身份色 + 自身终态徽标）；无活动项但有历史时是结果徽标；否则是监视器图标；
- * - **文案**：有活动项 →「活跃中」；否则按结果 →「已完成」/「已停止」/「失败」；
- * - **计数**：活跃数 / 失败数 / 完成数（ZCode `activityCount` 同口径）；
- * - 点击展开：运行项逐条列出（头像 + 标题 + 已运行时长 + 停止按钮），
- *   已结束项按结果列出。
- *
- * 为什么读投影而不读 `subagent` 行：行会随历史折叠，且收官后不再变化；
- * 投影是"现在有几个在跑"的权威值（Host 侧 `SessionSubagentProjection` 维护）。
- *
- * 偏离 ZCode：没有工作流 run / 后台 Bash 两类活动项（Vela 两者都未实现），
- * 因此胶囊只表达子智能体这一种；也没有"已结束目录页"入口
- * （`ended` 只有尾部窗口，没有目录服务）。
- */
+export type ActivityAgent = RunningSubagentSummary | EndedSubagentSummary;
+const resultByStatus = { success: "completed", failed: "failed", cancelled: "stopped" } as const;
+function isEnded(item: ActivityAgent): item is EndedSubagentSummary {
+  return item.status === "success" || item.status === "failed" || item.status === "cancelled";
+}
 
-type ActivityResult = "completed" | "failed" | "stopped";
+export function ActivityAvatar({ item, className }: { item: ActivityAgent; className?: string }) {
+  const configured = useToolPresentationCapabilities().agentColor?.(item.subagentType);
+  const result = isEnded(item) ? resultByStatus[item.status] : undefined;
+  return (
+    <WorkflowAgentFace avatarIndex={undefined} name={item.subagentType}
+      color={configured ? SUBAGENT_WORKFLOW_COLOR[configured] : agentColor(undefined, item.subagentType)}
+      state={item.status === "running" ? "scanning" : item.status === "success" ? "content" : item.status === "failed" ? "sad" : "waiting"}
+      idle={item.status === "cancelled"} motionPaused={!!result} result={result}
+      className={cn("relative size-4 min-h-4! min-w-4!", className)} />
+  );
+}
 
-export function ConversationActivityCapsule({
-  onOpenChildSession,
-}: {
-  onOpenChildSession?: (request: OpenSubagentSideTabRequest) => void;
+export function ConversationActivityCapsule({ onOpenChildSession, onOpenDirectory, onOpenBackgroundBash }: {
+  onOpenChildSession(request: OpenSubagentSideTabRequest): void;
+  onOpenDirectory(sessionId: string): void;
+  onOpenBackgroundBash(sessionId: string, workId: string, title: string): void;
 }) {
-  const subagents = useVelaStore((state) => state.subagents);
+  const sessionId = useVelaStore((state) => state.activeSessionId);
+  const { running, ended, endedTotal } = useVelaStore((state) => state.subagents);
   const stopSubagent = useVelaStore((state) => state.stopSubagent);
-  const [open, setOpen] = useState(false);
-  const [stoppingIds, setStoppingIds] = useState<readonly string[]>([]);
-  const triggerRef = useRef<HTMLButtonElement>(null);
+  const [stopping, setStopping] = useState<readonly string[]>([]);
+  const jobs = useVelaStore((state) => state.backgroundWorks);
+  if (!sessionId || (!running.length && !endedTotal && !jobs.length)) return null;
 
-  const summary = useMemo(() => summarizeActivity(subagents), [subagents]);
-  const avatarView = buildActivityAvatars(subagents, summary);
-  // 没有任何活动也没有历史时整枚胶囊不出现（ZCode `empty:hidden` 同边界）。
-  if (summary.total === 0) return null;
-
-  const Icon = MonitorActivity;
-
-  const handleStop = async (item: RunningSubagentSummary): Promise<void> => {
-    const control = item.stopControl;
-    if (!control) return;
-    setStoppingIds((ids) =>
-      ids.includes(item.childSessionId) ? ids : [...ids, item.childSessionId],
-    );
+  const finished = ended ?? [];
+  const issues = finished.filter((item) => item.status !== "success");
+  const runningBash = jobs.filter((job) => job.status === "running");
+  const endedBash = jobs.filter((job) => job.status !== "running");
+  const activeCount = running.length + runningBash.length;
+  const failed = issues.filter((item) => item.status === "failed").length +
+    endedBash.filter((job) => job.status !== "completed" && job.status !== "cancelled").length;
+  const cancelled = issues.filter((item) => item.status === "cancelled").length +
+    endedBash.filter((job) => job.status === "cancelled").length;
+  const label = activeCount ? "running" : failed ? "failed" : cancelled ? "stopped" : "completed";
+  const avatars = activeCount > 0 && !running.length ? [] :
+    [...running, ...(running.length || !issues.length ? finished.filter((item) => item.status === "success") : issues)]
+      .slice(0, 3).sort((a, b) => Number(isEnded(b)) - Number(isEnded(a)));
+  const items: (ActivityAgent | BackgroundBashJob)[] = [
+    ...[...running, ...runningBash].sort((a, b) => (b.startedAt ?? 0) - (a.startedAt ?? 0)),
+    ...[...issues, ...endedBash].sort((a, b) => (b.endedAt ?? 0) - (a.endedAt ?? 0)),
+  ];
+  const stop = async (control: NonNullable<RunningSubagentSummary["stopControl"]>) => {
+    setStopping((ids) => [...ids, control.executionId]);
     try {
-      // 返回值 false = 代次过期 / 已结束：不改文案（终态由 Host 推回），
-      // 只解除按钮 loading，让用户能再点（ZCode pendingSubagentStops 同语义）。
       await stopSubagent(control.taskId, control.executionId);
     } finally {
-      setStoppingIds((ids) => ids.filter((id) => id !== item.childSessionId));
+      setStopping((ids) => ids.filter((id) => id !== control.executionId));
     }
   };
-
-  const handleOpen = (
-    item: RunningSubagentSummary | EndedSubagentSummary,
-  ): void => {
-    if (!onOpenChildSession) return;
-    onOpenChildSession({
-      childSessionId: item.childSessionId,
-      subagentType: item.subagentType,
-      title: item.title,
-    });
-  };
-
   return (
-    // 胶囊是 `ComposerStatusRow` 里的一个 flex 兄弟（ZCode 把 todo / activity
-    // 挂在同一行），行距由状态行统一承担，这里不再自带外层容器。
-    <>
-      <button
-        ref={triggerRef}
-        type="button"
-        aria-expanded={open}
-        data-status-capsule="activity"
-        onClick={() => setOpen((value) => !value)}
-        className={cn(
-          "flex h-8 min-w-min max-w-64 items-center gap-1.5 rounded-full border-[0.5px] border-[var(--color-input-border)] bg-[var(--color-input)] pl-2 pr-2.5 text-ui-base text-[var(--color-foreground)] shadow-[var(--shadow-composer-soft)] backdrop-blur-md transition-colors hover:bg-[var(--color-surface-hover)]",
-          summary.result === "failed" && "text-[var(--color-danger)]",
-        )}
-      >
-        <span className="relative flex shrink-0 items-center justify-center">
-          {avatarView.avatars.length > 0 ? (
-            // 头像组照 ZCode：最多 3 枚按运行 → 终止态占位；展示顺序是
-            // 已结束在左、运行中在右。每个头像带自己的终态徽标，互不遮挡
-            // （后一枚整体置顶；ZCode 同款 zIndex 处理）。
-            <span className="flex items-center">
-              {avatarView.avatars.map((avatar, index) => (
-                <span
-                  key={avatar.key}
-                  className="relative -ml-1.5 first:ml-0"
-                  style={{ zIndex: index + 1 }}
-                >
-                  <ActivityAvatar
-                    name={avatar.name}
-                    state={avatar.state}
-                    result={avatar.result}
-                    className="size-4 min-h-4! min-w-4!"
-                  />
-                </span>
-              ))}
+    <StatusCapsule id="activity" label={t(`chat.capsule.activity.${label}`)}
+      secondary={activeCount || failed || cancelled || endedTotal + endedBash.length}
+      dataAttributes={{ "data-background-subagent-count": running.length, "data-background-bash-count": runningBash.length,
+        "data-background-total-count": activeCount }}
+      icon={avatars.length ? (
+        <span className="isolate flex items-center">
+          {avatars.map((item, index) => (
+            <span key={item.childSessionId} className="relative -ml-1.5 size-4 shrink-0 first:ml-0" style={{ zIndex: index + 1 }}>
+              <ActivityAvatar item={item} />
             </span>
-          ) : summary.failedOrStopped.length > 0 ? (
-            <svg
-              aria-hidden
-              className="pointer-events-none size-4 overflow-visible"
-              viewBox="0 0 20 20"
-            >
-              <AgentResultBadge result={summary.result} />
-            </svg>
-          ) : (
-            <Icon className="size-4" aria-hidden="true" />
-          )}
+          ))}
         </span>
-        <span className="min-w-0 truncate">{summary.label}</span>
-        {summary.count > 0 ? (
-          <span className="shrink-0 text-ui-sm tabular-nums text-[var(--color-foreground-subtle)]">
-            {summary.count}
-          </span>
-        ) : null}
-      </button>
-
-      <MenuPopover
-        open={open}
-        onClose={() => setOpen(false)}
-        anchorRef={triggerRef}
-        align="center"
-        side="top"
-        className="w-80 max-h-[min(60dvh,60vh)] max-w-[calc(100vw-1.5rem)] overflow-y-auto rounded-xl p-2 shadow-[var(--shadow-status-panel)]"
-      >
-        <ul className="flex flex-col gap-0.5">
-          {summary.running.map((item) => (
-            <ActivityRow
-              key={item.childSessionId}
-              item={item}
-              stopping={stoppingIds.includes(item.childSessionId)}
-              onOpen={onOpenChildSession ? () => handleOpen(item) : undefined}
-              onStop={
-                item.stopControl ? () => void handleStop(item) : undefined
+      ) : <MonitorActivity className="size-4" />}>
+      {(close) => (
+        <>
+          <ul className="max-h-72 overflow-y-auto overscroll-contain">
+            {items.map((item) => {
+              if ("taskKind" in item) {
+                return <BashActivityRow key={item.workId} job={item} sessionId={sessionId}
+                  onOpen={() => { close(); onOpenBackgroundBash(sessionId, item.workId, item.title); }} />;
               }
-            />
-          ))}
-          {summary.failedOrStopped.map((item) => (
-            <ActivityRow
-              key={item.childSessionId}
-              item={item}
-              onOpen={onOpenChildSession ? () => handleOpen(item) : undefined}
-            />
-          ))}
-        </ul>
-      </MenuPopover>
-    </>
-  );
-}
-
-function ActivityAvatar({
-  name,
-  className,
-  state = "scanning",
-  result,
-}: {
-  name: string;
-  className?: string;
-  state?: FaceState;
-  /** 终态徽标（`AgentResult` 闭集）；运行中不传。 */
-  result?: AgentResult;
-}) {
-  const capabilities = useToolPresentationCapabilities();
-  const configured = capabilities.agentColor?.(name);
-  const color = configured
-    ? SUBAGENT_WORKFLOW_COLOR[configured]
-    : // 未配置时按名字散列；这是 ZCode「未配置颜色时按名字取 workflow 色」的兜底。
-      agentColor(undefined, name);
-  return (
-    <WorkflowAgentFace
-      avatarIndex={undefined}
-      name={name}
-      color={color}
-      state={state}
-      result={result}
-      className={className}
-    />
-  );
-}
-
-function ActivityRow({
-  item,
-  stopping = false,
-  onOpen,
-  onStop,
-}: {
-  item: RunningSubagentSummary | EndedSubagentSummary;
-  stopping?: boolean;
-  onOpen?: () => void;
-  onStop?: () => void;
-}) {
-  const running =
-    item.status === "running" ||
-    item.status === "waiting" ||
-    item.status === "blocked";
-  const endedStatus = running
-    ? undefined
-    : (item.status as "success" | "failed" | "cancelled");
-  const startedAt = item.startedAt;
-  // 只在运行中按 1s 滴答（ZCode `SubagentStatusSection` 的 timer 同条件）：
-  // 跟共享秒钟时钟，没有在跑的项就不订阅，静止界面不做无意义重渲染。
-  const now = useSecondClock(running);
-
-  const resultMap = {
-    success: "completed",
-    failed: "failed",
-    cancelled: "stopped",
-  } as const;
-  const faceState = running
-    ? item.status === "waiting" || item.status === "blocked"
-      ? // 等待授权 / 等待子模型：不能转圈，用等待表情（ZCode 同判据）。
-        "waiting"
-      : "scanning"
-    : endedStatus === "success"
-      ? "content"
-      : endedStatus === "failed"
-        ? "sad"
-        : "waiting";
-  // `endedAt` 只存在于 ended 分支：先按 status 窄化再读，不从 union 上强取。
-  const endedAt = running ? undefined : (item as EndedSubagentSummary).endedAt;
-
-  return (
-    <li
-      className={cn(
-        "group relative flex min-w-0 items-start gap-2 rounded-lg px-2 py-2",
-        onOpen && "cursor-pointer hover:bg-[var(--color-hover)]",
+              const control = isEnded(item) ? null : item.stopControl;
+              return (
+                <ActivityRow key={item.childSessionId} item={item}
+                  onOpen={() => { close(); onOpenChildSession({ childSessionId: item.childSessionId, subagentType: item.subagentType, title: item.title }); }}
+                  stopping={!!control && stopping.includes(control.executionId)}
+                  onStop={control ? () => void stop(control) : undefined} />
+              );
+            })}
+          </ul>
+          {endedTotal > 0 && (
+            <div className={cn("shrink-0", items.length > 0 && "mt-1 border-t-[0.5px] border-border/50 pt-1")}>
+              <button type="button" className="flex w-full items-center gap-2 rounded-lg p-2 text-left text-ui-base hover:bg-hover focus-visible:bg-hover"
+                onClick={() => { close(); onOpenDirectory(sessionId); }}>
+                <Bot className="size-4" />
+                {t("chat.statusPanel.allAgents")}
+                <span className="ml-auto text-ui-sm text-foreground-subtle tabular-nums">{endedTotal}</span>
+                <ChevronRight className="size-4 text-foreground-subtle" />
+              </button>
+            </div>
+          )}
+        </>
       )}
-      data-child-session-id={item.childSessionId}
-      data-work-status={running ? "running" : endedStatus}
-      onClick={onOpen}
-    >
-      <span className="pointer-events-none flex h-5 w-4 shrink-0 items-center justify-center">
-        <ActivityAvatar
-          name={item.subagentType}
-          state={faceState}
-          result={endedStatus ? resultMap[endedStatus] : undefined}
-          className="size-4 min-h-4! min-w-4!"
-        />
-      </span>
-      <div className="pointer-events-none flex min-w-0 flex-1 flex-col gap-1.5">
-        <span className="line-clamp-2 text-ui-base leading-5 text-[var(--color-foreground)]">
-          {item.title}
-        </span>
-        {/* 照 ZCode `EndedActivityItem`：已结束项的 summary 与 title 不同时
-            才显示（`line-clamp-2`），否则同一句会出现两遍。 */}
-        {!running && item.summary && item.summary.trim() !== item.title.trim() ? (
-          <span className="line-clamp-2 text-ui-sm text-[var(--color-foreground-subtle)]">
-            {item.summary}
-          </span>
-        ) : null}
-        <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-ui-base">
-          <span className="text-ui-sm tabular-nums text-[var(--color-foreground-subtle)]">
-            {running
-              ? formatWorkDuration(Math.max(0, now - (startedAt ?? now)))
-              : endedAt !== undefined && startedAt !== undefined
-                ? formatWorkDuration(Math.max(0, endedAt - startedAt))
-                : ""}
-          </span>
-          {!running && endedStatus ? (
-            <span className="text-ui-sm text-[var(--color-foreground-subtlest)]">
-              {t(`chat.capsule.activity.${resultMap[endedStatus]}`)}
-            </span>
-          ) : null}
-          {onStop ? (
-            <button
-              type="button"
-              aria-busy={stopping}
-              disabled={stopping}
-              onClick={(event) => {
-                // 整行是"打开详情"入口，停止必须自成一层且阻止冒泡（ZCode 同处理）。
-                event.stopPropagation();
-                onStop();
-              }}
-              className="pointer-events-auto ml-auto h-6 shrink-0 rounded-md px-1.5 text-ui-sm text-[var(--color-foreground)] transition-colors hover:bg-[var(--color-surface-hover)] disabled:opacity-50"
-            >
-              <span className="inline-flex items-center gap-1">
-                <CircleStop className="size-3" aria-hidden="true" />
-                {t("chat.statusPanel.runningStop")}
-              </span>
-            </button>
-          ) : null}
-        </span>
+    </StatusCapsule>
+  );
+}
+
+function BashActivityRow({ job, sessionId, onOpen }: {
+  job: BackgroundBashJob;
+  sessionId: string;
+  onOpen(): void;
+}) {
+  const running = job.status === "running";
+  const now = useSecondClock(running);
+  const duration = Math.max(0, (job.endedAt ?? now) - job.startedAt);
+  return (
+    <li data-work-id={job.workId} data-work-status={job.status}
+      className="group relative flex min-w-0 items-start gap-2 rounded-lg p-2 hover:bg-hover">
+      <button type="button" aria-label={`${t("chat.statusPanel.background")} · ${job.title}`} onClick={onOpen}
+        className="absolute inset-0 rounded-lg" />
+      <SquareTerminal aria-hidden className="pointer-events-none relative mt-0.5 size-4 shrink-0 text-foreground-subtle" />
+      <div className="pointer-events-none relative flex min-w-0 flex-1 flex-col gap-1.5">
+        <p className="line-clamp-2 text-ui-base leading-5 wrap-anywhere">{job.title}</p>
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-ui-sm text-foreground-subtle">
+          {!running && <span>{t(`chat.background.${job.status}`)}</span>}
+          <span className="tabular-nums">{formatWorkDuration(duration)}</span>
+          <BackgroundWorkStop sessionId={sessionId} job={job} />
+        </div>
       </div>
     </li>
   );
 }
 
-/**
- * 胶囊头像组（照 ZCode `activityAvatars` 的占位规则）：
- * - 有运行项时，名额优先给运行/等待，再补已成功的头像；
- * - 没有任何运行项且整体结果是完成时，展示成功头像；
- * - 失败/停止时展示对应终态头像（各自徽标已表达结果）；
- * - 先按「运行优先」截前 3，再按「已结束在左」重排（ZCode 两步排序同款）。
- */
-interface CapsuleAvatar {
-  key: string;
-  name: string;
-  state: FaceState;
-  result?: AgentResult;
-}
-
-function buildActivityAvatars(
-  subagents: SubagentProjectionState,
-  summary: ReturnType<typeof summarizeActivity>,
-): { avatars: CapsuleAvatar[] } {
-  const running: CapsuleAvatar[] = summary.running.map((item) => ({
-    key: item.childSessionId,
-    name: item.subagentType,
-    state:
-      item.status === "waiting" || item.status === "blocked"
-        ? "waiting"
-        : "scanning",
-  }));
-  const ended: CapsuleAvatar[] =
-    summary.running.length > 0 || summary.result === "completed"
-      ? (subagents.ended ?? [])
-          .filter((item) => item.status === "success")
-          .map((item) => ({
-            key: item.childSessionId,
-            name: item.subagentType,
-            state: "content",
-            result: "completed",
-          }))
-      : summary.failedOrStopped.map((item) => ({
-          key: item.childSessionId,
-          name: item.subagentType,
-          state: item.status === "failed" ? "sad" : "waiting",
-          result: item.status === "failed" ? "failed" : "stopped",
-        }));
-  return {
-    avatars: [...running, ...ended]
-      .slice(0, 3)
-      .sort(
-        (left, right) =>
-          Number(right.result !== undefined) -
-          Number(left.result !== undefined),
-      ),
-  };
-}
-
-/**
- * 胶囊文案与计数（照 ZCode `activityLabel` / `activityCount` 口径）。
- *
- * 结果优先级：失败 > 已停止 > 已完成——只要有一个失败就不能把整组说成完成。
- */
-function summarizeActivity(subagents: SubagentProjectionState) {
-  const running = subagents.running;
-  const ended = subagents.ended ?? [];
-  const failed = ended.filter((item) => item.status === "failed");
-  const cancelled = ended.filter((item) => item.status === "cancelled");
-  // 胶囊展开区只列"需要人看"的结束项：失败与停止。成功的子代理在时间线
-  // 工具行与右侧 tab 里都有迹可循，堆进胶囊会把活动区变成日志。
-  const failedOrStopped = [...failed, ...cancelled];
-  const completedCount = ended.filter(
-    (item) => item.status === "success",
-  ).length;
-
-  const result: ActivityResult =
-    running.length > 0
-      ? "completed"
-      : failed.length > 0
-        ? "failed"
-        : cancelled.length > 0
-          ? "stopped"
-          : "completed";
-
-  const label =
-    running.length > 0
-      ? t("chat.capsule.activity.running")
-      : failed.length > 0
-        ? t("chat.capsule.activity.failed")
-        : cancelled.length > 0
-          ? t("chat.capsule.activity.stopped")
-          : t("chat.capsule.activity.completed");
-
-  // 计数口径：活跃优先；否则失败数；否则完成数（ZCode activityCount 同式）。
-  const count =
-    running.length > 0
-      ? running.length
-      : failed.length > 0
-        ? failed.length
-        : completedCount;
-
-  return {
-    running,
-    failedOrStopped,
-    result,
-    label,
-    count,
-    // total 用于"是否渲染胶囊"：有活动或有历史才出现。
-    total: running.length + subagents.endedTotal,
-  };
+function ActivityRow({ item, onOpen, stopping, onStop }: {
+  item: ActivityAgent;
+  stopping: boolean;
+  onOpen(): void;
+  onStop?: () => void;
+}) {
+  const ended = isEnded(item);
+  const now = useSecondClock(!ended);
+  const until = ended ? item.endedAt : now;
+  return (
+    <li data-child-session-id={item.childSessionId} data-work-status={item.status}
+      className="group relative flex min-w-0 items-start gap-2 rounded-lg p-2 hover:bg-hover">
+      <button type="button" aria-label={item.title} onClick={onOpen} className="absolute inset-0 rounded-lg" />
+      <span className="pointer-events-none relative flex h-5 w-4 shrink-0 items-center justify-center">
+        <ActivityAvatar item={item} />
+      </span>
+      <div className="pointer-events-none relative flex min-w-0 flex-1 flex-col gap-1.5">
+        <span className="line-clamp-2 text-ui-base leading-5 wrap-anywhere">{item.title}</span>
+        {ended && item.summary && item.summary.trim() !== item.title.trim() && (
+          <span className="line-clamp-2 text-ui-sm wrap-anywhere text-foreground-subtle">{item.summary}</span>
+        )}
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-ui-sm text-foreground-subtle">
+          {ended && <span>{t(`chat.capsule.activity.${resultByStatus[item.status]}`)}</span>}
+          {until != null && item.startedAt != null && <span className="tabular-nums">{formatWorkDuration(Math.max(0, until - item.startedAt))}</span>}
+          {onStop && (
+            <Button variant="ghost" size="xs" disabled={stopping} aria-busy={stopping} onClick={onStop}
+              className="pointer-events-auto relative ml-auto h-6 px-1.5 text-ui-base font-normal text-foreground">
+              <CircleStop className="size-3" />{t("chat.statusPanel.runningStop")}
+            </Button>
+          )}
+        </div>
+      </div>
+    </li>
+  );
 }

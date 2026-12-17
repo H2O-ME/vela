@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { ArchiveRestore, Search, Trash2 } from "lucide-react";
+import { ChevronDown, ChevronRight, Folder, Trash2 } from "lucide-react";
 import type { Session, SessionDeletionPreview } from "@vela/shared";
 import { useVelaServices, useVelaStore } from "../../store/StoreProvider.js";
 import { t } from "../../i18n/messages.js";
@@ -8,7 +8,7 @@ import { formatSidebarRelativeTime } from "../../lib/sidebarTimeline.js";
 import { Button } from "../ui/button.js";
 import { toast } from "../ui/toast.js";
 import { ConfirmDialog } from "../ui/prompt-dialog.js";
-import { SettingsGroupCard } from "./SettingsControls.js";
+import { SettingsSearchInput, settingsSelectClass } from "./SettingsControls.js";
 import { cn } from "../../lib/cn.js";
 
 /**
@@ -42,6 +42,8 @@ export function ArchivesSettingsSection() {
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<ArchiveSort>("updated");
+  const [project, setProject] = useState("all");
+  const [openGroups, setOpenGroups] = useState<ReadonlySet<string>>(new Set());
   const [deleteTarget, setDeleteTarget] = useState<Session | null>(null);
   /** null = 尚未拿到预检结果（检查中 / 已关闭）；blockedReason 非空时禁用确认。 */
   const [deletePreview, setDeletePreview] =
@@ -72,13 +74,21 @@ export function ArchivesSettingsSection() {
       map.get(projectId ?? "") ?? t("archives.removedProject");
   }, [projects]);
 
+  const projectOptions = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const session of sessions) {
+      const key = session.projectId ?? "none";
+      if (!map.has(key)) map.set(key, projectName(session.projectId));
+    }
+    return [...map.entries()].map(([key, name]) => ({ key, name }));
+  }, [projectName, sessions]);
+
   const groups = useMemo(() => {
     const needle = query.trim().toLowerCase();
-    const matched = needle
-      ? sessions.filter((session) =>
-          session.title.toLowerCase().includes(needle),
-        )
-      : sessions;
+    const matched = sessions.filter((session) => {
+      if (project !== "all" && (session.projectId ?? "none") !== project) return false;
+      return !needle || session.title.toLowerCase().includes(needle);
+    });
     const sorted = [...matched].sort((a, b) =>
       sort === "updated"
         ? b.updatedAt - a.updatedAt
@@ -100,7 +110,16 @@ export function ArchivesSettingsSection() {
       group.sessions.push(session);
     }
     return [...map.values()];
-  }, [projectName, query, sessions, sort]);
+  }, [project, projectName, query, sessions, sort]);
+
+  function toggleGroup(key: string): void {
+    setOpenGroups((current) => {
+      const next = new Set(current);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  }
 
   async function unarchive(sessionId: string): Promise<void> {
     // patchSession 对归档会话会把它从 store 列表移除；取消归档后侧栏
@@ -149,47 +168,59 @@ export function ArchivesSettingsSection() {
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center gap-2">
-        <div className="relative min-w-0 flex-1 sm:max-w-xs">
-          <Search
-            className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-[var(--color-foreground-subtlest)]"
+      <div className="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-[minmax(0,1fr)_auto_minmax(0,13rem)]">
+        <SettingsSearchInput
+          value={query}
+          onChange={setQuery}
+          placeholder={t("archives.search")}
+          ariaLabel={t("archives.search")}
+          clearLabel={t("common.close")}
+          className="min-w-0 sm:col-span-2 lg:col-span-1"
+        />
+        <div className="flex min-w-0 items-center gap-2">
+          <label htmlFor="archive-sort" className="shrink-0 text-ui-base text-foreground-subtle">
+            {t("archives.sortLabel")}
+          </label>
+          <div className="relative min-w-0 flex-1">
+            <select
+              id="archive-sort"
+              value={sort}
+              onChange={(event) => setSort(event.target.value as ArchiveSort)}
+              aria-label={t("archives.sortLabel")}
+              className={settingsSelectClass}
+            >
+              {(["updated", "created"] as const).map((value) => (
+                <option key={value} value={value}>
+                  {t(value === "updated" ? "archives.sort.updated" : "archives.sort.created")}
+                </option>
+              ))}
+            </select>
+            <ChevronDown
+              className="pointer-events-none absolute right-2.5 top-1/2 size-4 -translate-y-1/2 text-foreground-subtle"
+              strokeWidth={1.8}
+              aria-hidden="true"
+            />
+          </div>
+        </div>
+        <div className="relative min-w-0">
+          <select
+            value={project}
+            onChange={(event) => setProject(event.target.value)}
+            aria-label="项目筛选"
+            className={settingsSelectClass}
+          >
+            <option value="all">全部项目</option>
+            {projectOptions.map((option) => (
+              <option key={option.key} value={option.key}>
+                {option.name}
+              </option>
+            ))}
+          </select>
+          <ChevronDown
+            className="pointer-events-none absolute right-2.5 top-1/2 size-4 -translate-y-1/2 text-foreground-subtle"
             strokeWidth={1.8}
             aria-hidden="true"
           />
-          <input
-            type="text"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            placeholder={t("archives.search")}
-            aria-label={t("archives.search")}
-            className="h-9 w-full rounded-xl border-[0.5px] border-[var(--color-border)] bg-transparent pl-8 pr-3 text-ui-base text-[var(--color-foreground)] outline-none placeholder:text-[var(--color-foreground-subtlest)] focus:border-[var(--color-input-border)]"
-          />
-        </div>
-        <div
-          role="group"
-          aria-label={t("archives.sortLabel")}
-          className="flex h-9 items-center rounded-xl border-[0.5px] border-[var(--color-border)] p-0.5"
-        >
-          {(["updated", "created"] as const).map((value) => (
-            <button
-              key={value}
-              type="button"
-              aria-pressed={sort === value}
-              onClick={() => setSort(value)}
-              className={cn(
-                "h-7 rounded-lg px-2.5 text-ui-caption transition-colors",
-                sort === value
-                  ? "bg-[var(--color-surface-hover)] text-[var(--color-foreground)]"
-                  : "text-[var(--color-foreground-subtle)] hover:text-[var(--color-foreground)]",
-              )}
-            >
-              {t(
-                value === "updated"
-                  ? "archives.sort.updated"
-                  : "archives.sort.created",
-              )}
-            </button>
-          ))}
         </div>
       </div>
 
@@ -215,54 +246,75 @@ export function ArchivesSettingsSection() {
           {t(query.trim() ? "archives.noResults" : "archives.empty")}
         </p>
       ) : (
-        groups.map((group) => (
-          <SettingsGroupCard key={group.key}>
-            <div className="flex items-center justify-between border-b border-[var(--color-border)]/50 px-4 py-2.5">
-              <span className="min-w-0 truncate text-ui-base font-medium text-[var(--color-foreground)]">
-                {group.name}
-              </span>
-              <span className="text-ui-caption text-[var(--color-foreground-subtlest)]">
-                {t("archives.count", { count: group.sessions.length })}
-              </span>
-            </div>
-            {group.sessions.map((session) => (
-              <div
-                key={session.id}
-                className="group/archiverow flex items-center justify-between gap-3 px-4 py-2.5"
-              >
-                <div className="min-w-0">
-                  <div className="truncate text-ui-base text-[var(--color-foreground)]">
-                    {session.title}
-                  </div>
-                  <div className="text-ui-caption text-[var(--color-foreground-subtlest)]">
-                    {formatSidebarRelativeTime(session.updatedAt)}
-                  </div>
-                </div>
-                <div className="flex shrink-0 items-center gap-1 opacity-0 transition-opacity group-hover/archiverow:opacity-100 focus-within:opacity-100">
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    aria-label={t("archives.unarchive")}
-                    title={t("archives.unarchive")}
-                    onClick={() => void unarchive(session.id)}
+        groups.map((group) => {
+          const open = openGroups.has(group.key);
+          return (
+            <section key={group.key} className="min-w-0">
+              <div className="flex min-w-0 items-center gap-2">
+                <h3 className="min-w-0 flex-1">
+                  <button
+                    type="button"
+                    aria-expanded={open}
+                    onClick={() => toggleGroup(group.key)}
+                    className="flex w-full min-w-0 items-center gap-2 rounded-lg px-0 py-1 text-left font-medium text-foreground transition-colors hover:bg-transparent"
                   >
-                    <ArchiveRestore className="size-4" strokeWidth={1.8} />
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    aria-label={t("archives.delete")}
-                    title={t("archives.deleteTask", { title: session.title })}
-                    className="text-[var(--color-danger)]"
-                    onClick={() => openDeleteDialog(session)}
-                  >
-                    <Trash2 className="size-4" strokeWidth={1.8} />
-                  </Button>
-                </div>
+                    <Folder aria-hidden="true" className="size-4 shrink-0 text-foreground-subtle" />
+                    <span className="min-w-0 truncate" title={group.name}>
+                      {group.name}
+                    </span>
+                    <ChevronRight
+                      aria-hidden="true"
+                      className={cn(
+                        "size-3.5 shrink-0 text-foreground-subtle transition-transform",
+                        open && "rotate-90",
+                      )}
+                    />
+                  </button>
+                </h3>
+                <span className="shrink-0 text-ui-sm text-foreground-subtle">
+                  {t("archives.count", { count: group.sessions.length })}
+                </span>
               </div>
-            ))}
-          </SettingsGroupCard>
-        ))
+              {open ? (
+                <div className="mt-3 divide-y divide-border overflow-hidden rounded-xl border border-border bg-surface px-4">
+                  {group.sessions.map((session) => (
+                    <div
+                      key={session.id}
+                      className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 py-3 sm:flex-nowrap"
+                    >
+                      <div className="min-w-0 flex-1 basis-full sm:basis-auto">
+                        <p className="truncate text-ui-base font-medium text-foreground" title={session.title}>
+                          {session.title}
+                        </p>
+                        <time className="text-ui-sm text-foreground-subtle">
+                          {formatSidebarRelativeTime(session.updatedAt)}
+                        </time>
+                      </div>
+                      <div className="ml-auto flex shrink-0 items-center gap-2">
+                        <Button
+                          size="icon-sm"
+                          variant="ghost"
+                          aria-label={t("archives.delete")}
+                          title={t("archives.deleteTask", { title: session.title })}
+                          onClick={() => openDeleteDialog(session)}
+                        >
+                          <Trash2 className="size-4 text-foreground-subtle" />
+                        </Button>
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          onClick={() => void unarchive(session.id)}
+                        >
+                          {t("archives.unarchive")}
+                        </Button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : null}
+            </section>
+          );
+        })
       )}
 
       {loading ? null : (

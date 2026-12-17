@@ -1,5 +1,6 @@
 import type {
   ApprovalInboxSnapshot,
+  BackgroundBashJob,
   PendingApprovalRef,
   ChatAttachmentRef,
   ConversationRow,
@@ -62,8 +63,8 @@ export interface WorkbenchState {
   providers: ProviderView[];
   providersLoaded: boolean;
   /**
-   * 各项目桶内记住的当前会话（照 ZCode `workspaces[key].activeTaskId` 分桶）。
-   * 切项目时恢复目标桶的会话，一步到位不经草稿页；新建任务时清当前桶（回草稿）。
+   * 各项目桶内即时会话位（仅本窗口内草稿/会话互切的即时状态）。
+   * 跨工作区导航不再读它自动恢复历史任务，落位真相在 Host 选择记录。
    */
   activeSessionByProject: Record<string, string | null>;
   /** 首选模型偏好（Host 持久化，审计 A2）：向导选用后记住，草稿默认模型兜底源之一。 */
@@ -96,6 +97,7 @@ export interface WorkbenchState {
    * —— composer 状态胶囊、右侧子会话 tab 回收、打开子会话入口都读它。
    */
   subagents: SubagentProjectionState;
+  backgroundWorks: BackgroundBashJob[];
   /** 会话目标投影（`/goal`；`null` = 没有目标）。横幅读它，不单独拉取。 */
   goal: GoalState | null;
   /** 正在编辑的队列项（ZCode 编辑锁的 Vela 单窗口简化）：发送 = 原地替换。 */
@@ -110,6 +112,8 @@ export interface WorkbenchState {
    * 不能再用一个全局字符串——切任务时旧文本会被带进新任务并被误发送。
    */
   composerDrafts: Record<string, string>;
+  /** 正在提交的作用域。原文保留到 Host 接纳，新的输入立即解除占用。 */
+  submittingDraftScope: string | null;
   errorMessage: string | null;
   loadingSessions: boolean;
   /** 正在向前补拉历史（ZCode `loadingOlder`）；分页单飞。 */
@@ -128,6 +132,13 @@ export interface WorkbenchState {
    * Workbench 的 side-pane hook，store 只发意图信号，不持有面板状态。
    */
   sidePaneCollapseRequestVersion: number;
+  /**
+   * 回到对话主视图请求版本（照 ZCode `showChatMainView()` 的等价信号）：
+   * 侧栏点任务 / 新建任务 / 切项目 / 打开审批卡都属导航意图，主视图状态归
+   * Workbench 的 `useWorkspaceMainView`，store 只递增此 nonce 广播意图，
+   * 钩子监听后把插件市场主视图关回 chat——否则新选中的会话会被市场页盖住。
+   */
+  chatFocusRequestVersion: number;
   /**
    * 命令中心定位高亮（照 ZCode `task-search-result-highlight`）：命令中心选中会话后
    * 侧栏目标行闪 1.2s；结构是 {sessionId, nonce}，nonce 递增保证同会话重复定位也重播。
@@ -151,15 +162,19 @@ export interface WorkbenchActions {
   loadAppInfo(): Promise<void>;
 
   loadProjects(): Promise<void>;
+  /** 启动/刷新恢复 Host 记的上次落位（仅一次）；目录刷新不走这里。 */
+  restoreInitialSelection(): Promise<void>;
   loadProviders(): Promise<void>;
   /** 记住首选模型并落 Host 持久化（审计 A2；null = 清除偏好）。 */
   rememberPreferredModel(model: ModelSelection | null): Promise<void>;
+  chooseModel(model: ModelSelection, target?: { sessionId: string | null; projectId: string | null }): Promise<boolean>;
+  waitForModelSelection(sessionId: string): Promise<boolean>;
   /** 保存 Provider 配置。密钥为空字符串表示"保留现有密钥"。 */
   saveProvider(input: {
     /** 缺省表示新建自定义 Provider；由服务端派生唯一 id。 */
     id?: string;
     name: string;
-    kind: string;
+    kind: ProviderView["kind"];
     baseUrl: string | null;
     apiKey?: string;
     models?: ProviderModel[];
@@ -175,11 +190,8 @@ export interface WorkbenchActions {
   }): Promise<void>;
   removeProject(projectId: string): Promise<void>;
 
-  /**
-   * 刷新会话列表。`preferredSessionId` 用于 createSession：新会话必须优先于
-   * 「项目第一条会话」被补选，否则创建瞬间会先闪进旧会话并白建一次订阅。
-   */
-  loadSessions(preferredSessionId?: string): Promise<void>;
+  /** 只同步目录，用户选择与首发落位各自持有导航代次。 */
+  loadSessions(): Promise<void>;
   /**
    * 应用服务端推送的会话变更（ZCode 侧栏任务列表的 Vela 对应物）：
    * 自动标题、阶段变化、归档与删除都从这条事件进入 `sessions` 列表。
@@ -199,6 +211,8 @@ export interface WorkbenchActions {
   /** 创建并选中会话；草稿页首发时由 sendMessage 调用，返回新会话 id（失败为 null）。 */
   createSession(): Promise<string | null>;
   selectSession(sessionId: string): Promise<void>;
+  /** 广播「回对话」意图（递增 chatFocusRequestVersion）；纯主视图切换，不碰会话投影。 */
+  requestChatFocus(): void;
   selectApproval(sessionId: string, interactionId: string, activationId?: string): Promise<"selected" | "expired" | "retry" | "superseded">;
   /** 重新订阅当前会话并重新拉快照（会话加载失败面板的「重试」）。 */
   retrySessionSubscription(): Promise<void>;
@@ -232,6 +246,8 @@ export interface WorkbenchActions {
     text: string,
     options?: {
       requestedDelivery?: "startNow" | "queue";
+      /** 只投递到发起命令的会话。无消息行的控制命令在输入框给出结果。 */
+      onCommandResult?: (result: import("@vela/shared").AgentSendResult) => void;
       /** 已由附件服务落盘的引用（composer 上传完成后冻结传入）。 */
       attachments?: ChatAttachmentRef[];
     },

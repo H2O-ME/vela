@@ -1,5 +1,5 @@
 import { ServiceChannels } from "@vela/shared";
-import type { Project, ProjectChange, WorkspacePresentation } from "@vela/shared";
+import type { Project, ProjectChange, ProjectSelection, ProjectSelectionInput, WorkspacePresentation } from "@vela/shared";
 import type { Event } from "@vela/rpc";
 import { createServiceDescriptor } from "../descriptors.js";
 
@@ -14,8 +14,17 @@ export interface IProjectService {
   add(input: { rootPath: string; name?: string }): Promise<Project>;
   update(input: { projectId: string; name?: string; pinned?: boolean }): Promise<Project>;
   remove(input: { projectId: string }): Promise<{ ok: true }>;
-  /** 记录"最近打开"，用于排序与自动选中。 */
+  /** 记录"最近打开"，用于排序与启动兜底。 */
   open(input: { projectId: string }): Promise<Project>;
+  /**
+   * 上次实际落位的工作区（`settings` KV，Host 唯一所有者）。
+   * `sessionId: null` 表示新任务草稿；无有效记录时返回 null。
+   */
+  getLastSelection(): Promise<ProjectSelection | null>;
+  /** 记录一次已落位选择；会话不属于项目、已删或已归档时由 Host 拒绝。 */
+  rememberLastSelection(
+    input: ProjectSelectionInput,
+  ): Promise<ProjectSelection>;
   /** 侧栏项目的实时源（ZCode 项目列表是推送态）：add / update / remove 都推。 */
   onDynamicProjectChanged(params: Record<string, never>): Event<ProjectChange>;
   /**

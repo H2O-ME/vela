@@ -1,4 +1,4 @@
-import { ServiceChannels } from "@vela/shared";
+import { ServiceChannels, type GitChangesResult, type GitDiffQuery } from "@vela/shared";
 import { createServiceDescriptor } from "../descriptors.js";
 
 /**
@@ -12,7 +12,8 @@ export interface IGitService {
     branch: string | null;
     files: Array<{ path: string; status: string }>;
   }>;
-  diff(input: { rootPath: string; path?: string }): Promise<{ patch: string }>;
+  getChanges(input: { rootPath: string }): Promise<GitChangesResult>;
+  diff(input: GitDiffQuery): Promise<{ patch: string }>;
 }
 
 export const IGitService = createServiceDescriptor<IGitService>(ServiceChannels.Git);

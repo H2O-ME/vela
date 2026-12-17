@@ -1,7 +1,7 @@
 import type { Event } from "@vela/rpc";
 import { checkEndpointUrl, modelSelectionSchema } from "@vela/shared";
-import type { CloudModelSetupInput, CloudModelSetupResult, ProviderChange, ProviderView } from "@vela/shared";
-import { modelBaseUrl, probeCloudModel } from "@vela/provider";
+import type { CloudModelSetupInput, CloudModelSetupResult, ProviderChange, ProviderView, ProviderDiscoveryInput, ProviderDiscoveryResult, ProviderUpsertInput } from "@vela/shared";
+import { discoverProviderModels, modelBaseUrl, probeCloudModel } from "@vela/provider";
 import type { IProviderService } from "#src/provider/contract.js";
 import type { ProviderRepository } from "#src/provider-repository.js";
 
@@ -97,21 +97,50 @@ export class ProviderService implements IProviderService {
     }
   }
 
-  async upsert(input: {
-    id?: string;
-    name: string;
-    kind: string;
-    baseUrl?: string | null;
-    apiKey?: string;
-    models?: Array<{
-      id: string;
-      name: string;
-      contextWindow: number | null;
-      supportsTools: boolean;
-      enabled: boolean;
-    }>;
-    enabled?: boolean;
-  }): Promise<ProviderView> {
+  private readonly pending = new Map<string, { version: number; promise: Promise<ProviderDiscoveryResult> }>();
+  private readonly lastSync = new Map<string, { version: number; time: number; result: ProviderDiscoveryResult }>();
+
+  async discoverModels({ providerId, force }: ProviderDiscoveryInput): Promise<ProviderDiscoveryResult> {
+    const version = this.providers.version(providerId);
+    const current = this.pending.get(providerId);
+    if (current?.version === version) return current.promise;
+    const cached = this.lastSync.get(providerId);
+    if (!force && cached?.version === version && Date.now() - cached.time < 15 * 60_000) return cached.result;
+    const promise = this.syncModels(providerId, version);
+    this.pending.set(providerId, { version, promise });
+    try { return await promise; }
+    finally {
+      if (this.pending.get(providerId)?.promise === promise) this.pending.delete(providerId);
+    }
+  }
+
+  private async syncModels(id: string, version: number): Promise<ProviderDiscoveryResult> {
+    const provider = this.providers.listViews().find((entry) => entry.id === id);
+    if (!provider?.enabled || !provider.hasApiKey) return { status: "unavailable", count: 0 };
+    const config = this.providers.resolveConfig(id);
+    if (!config?.apiKey) return { status: "unavailable", count: 0 };
+    const discovery = await discoverProviderModels({ ...config, apiKey: config.apiKey });
+    if (version !== this.providers.version(id)) return { status: "changed", count: 0 };
+    const result = { status: discovery.status, count: discovery.models.length };
+    if (result.status !== "ready") return result;
+    const additions = new Map(discovery.models.map((item) => [item.id, item]));
+    const models = provider.models.map((model) => {
+      const remote = additions.get(model.id);
+      additions.delete(model.id);
+      return remote ? { ...model, remote: remote.capabilities } : model;
+    });
+    for (const item of additions.values()) {
+      models.push({ id: item.id, name: item.name, enabled: false, supportsTools: true,
+        contextWindow: null, remote: item.capabilities });
+    }
+    if (JSON.stringify(models) !== JSON.stringify(provider.models)) {
+      this.providers.upsert({ id, kind: provider.kind, name: provider.name, models });
+    }
+    this.lastSync.set(id, { version: this.providers.version(id), time: Date.now(), result });
+    return result;
+  }
+
+  async upsert(input: ProviderUpsertInput): Promise<ProviderView> {
     if (input.id && !input.apiKey) {
       const saved = this.providers.listViews().find((provider) => provider.id === input.id);
       if (saved?.hasApiKey || saved?.apiKeyUnavailable) {
@@ -121,7 +150,14 @@ export class ProviderService implements IProviderService {
         }
       }
     }
-    return this.providers.upsert(input);
+    const previous = input.id ? this.providers.listViews().find((item) => item.id === input.id) : undefined;
+    const sameEndpoint = previous && previous.kind === input.kind && (input.baseUrl === undefined || input.baseUrl === previous.baseUrl);
+    const known = new Map(previous?.models.map((item) => [item.id, item.remote]));
+    const models = (input.models ?? previous?.models)?.map(({ catalog: _catalog, remote: _remote, ...model }) => {
+      const remote = sameEndpoint && known.get(model.id);
+      return remote ? { ...model, remote } : model;
+    });
+    return this.providers.upsert({ ...input, ...(models ? { models } : {}) });
   }
 
   async remove(input: { providerId: string }): Promise<{ ok: true }> {

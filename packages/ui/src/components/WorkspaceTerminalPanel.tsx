@@ -5,6 +5,7 @@ import { t } from "../i18n/messages.js";
 import { Button } from "./ui/button.js";
 import { TerminalSessionView } from "../terminal/TerminalSessionView.js";
 import { TerminalTabTrigger } from "../terminal/TerminalTabTrigger.js";
+import { usePanelTabList } from "./side-pane/usePanelTabList.js";
 import {
   closeTerminalSession,
   createTerminalSession,
@@ -32,10 +33,13 @@ import {
 export function WorkspaceTerminalPanel({
   projectRootPath,
   open,
+  embedded = false,
   onClose,
 }: {
   projectRootPath: string;
   open: boolean;
+  /** 侧栏自带外框和关闭标签入口。 */
+  embedded?: boolean;
   onClose(): void;
 }) {
   const workspaceKey = projectRootPath;
@@ -238,101 +242,92 @@ export function WorkspaceTerminalPanel({
     return formatTerminalTabTitle(projectName, session.index);
   };
 
-  // 关闭面板只收起 UI，不 dispose tab；tab 上的关闭按钮始终删除对应 session。
+  const tabList = usePanelTabList(activeSession?.id);
   return (
-    // 外框照 ZCode `AnimatedTerminalPanel` 的 frame：rounded + border +
-    // bg-background，面板内部 section 不再自带圆角边框。
-    <div
+    <section
+      aria-label={t("terminal.title")}
       className={cn(
-        "h-full overflow-hidden rounded-[var(--workspace-panel-radius)] border-[0.5px] border-[var(--color-border)] bg-[var(--color-background)] animate-in fade-in-0 slide-in-from-bottom-1 duration-150 motion-reduce:animate-none",
-        // 收起只是隐藏，不卸载：PTY 与滚动缓冲都保留。
+        "@container/terminal flex h-full min-h-0 min-w-0 flex-col overflow-hidden border-border bg-terminal-background",
+        !embedded && "rounded-[var(--workspace-panel-radius)] border-[0.5px]",
+        // 底部面板收起只隐藏，不卸载 PTY。
         !open && "hidden",
       )}
     >
-      <section className="flex h-full min-h-0 flex-col gap-2 overflow-hidden bg-[var(--color-background)] p-3 pb-2">
-        <div className="flex h-full min-h-0 flex-col gap-2">
-          <div className="flex shrink-0 items-center gap-2">
-            <div className="flex min-w-0 shrink-0 items-center gap-2">
-              <div className="truncate text-ui-base font-medium text-[var(--color-foreground)]">
-                {t("terminal.title")}
-              </div>
-              {activeSession?.shellLabel ? (
-                <div className="shrink-0 text-ui-base text-[var(--color-foreground-subtle)]">
-                  {activeSession.shellLabel}
-                </div>
-              ) : null}
-            </div>
-
-            <div className="min-w-0 flex-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-              <div
-                role="tablist"
-                aria-label={t("terminal.title")}
-                className="flex h-7 w-max justify-start gap-1 rounded-none bg-transparent p-0"
-              >
-                {currentSessions.map((session) => {
-                  const title = tabTitleFor(session);
-                  return (
-                    <TerminalTabTrigger
-                      key={session.id}
-                      session={session}
-                      title={title}
-                      closeLabel={t("terminal.closeTab", { title })}
-                      isActive={session.id === activeSession?.id}
-                      onActivate={handleActivateSession}
-                      onClose={handleCloseSession}
-                    />
-                  );
-                })}
-              </div>
-            </div>
-
-            <div className="flex shrink-0 items-center gap-1">
-              <Button
-                type="button"
-                size="icon-md"
-                variant="ghost"
-                onClick={handleCreateSession}
-                title={t("terminal.new")}
-                aria-label={t("terminal.new")}
-              >
-                <Plus className="size-4" />
-              </Button>
-              <Button
-                type="button"
-                size="icon-md"
-                variant="ghost"
-                onClick={onClose}
-                title={t("terminal.close")}
-                aria-label={t("terminal.close")}
-              >
-                <X className="size-4" />
-              </Button>
-            </div>
-          </div>
-
-          <div className="min-h-0 flex-1 overflow-hidden">
-            {currentSessions.map((session) => (
-              // 会话保持挂载（收 tab 只隐藏）：xterm 缓冲与 PTY 都保留。
-              <div
+      <div className="flex h-10 min-w-0 shrink-0 items-center gap-2 border-b border-border bg-header px-2">
+        {!embedded && (
+          <span className="shrink-0 pl-1 text-ui-base font-medium">{t("terminal.title")}</span>
+        )}
+        {activeSession?.shellLabel && (
+          <span
+            className="max-w-1/4 truncate font-mono text-ui-caption text-[var(--color-foreground-subtle)] @max-xs/terminal:hidden"
+            title={activeSession.shellLabel}
+          >
+            {activeSession.shellLabel}
+          </span>
+        )}
+        <div
+          {...tabList}
+          role="tablist"
+          aria-label={t("terminal.title")}
+          className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto overscroll-x-contain py-1 [scrollbar-width:none]"
+        >
+          {currentSessions.map((session) => {
+            const title = tabTitleFor(session);
+            return (
+              <TerminalTabTrigger
                 key={session.id}
-                className={cn(
-                  "h-full min-h-0",
-                  session.id !== activeSession?.id && "hidden",
-                )}
-              >
-                <TerminalSessionView
-                  sessionId={session.id}
-                  rootPath={session.cwd ?? projectRootPath}
-                  isVisible={open && session.id === activeSession?.id}
-                  onShellLabelChange={handleShellLabelChange}
-                  onExit={handleSessionExit}
-                />
-              </div>
-            ))}
-          </div>
+                session={session}
+                title={title}
+                closeLabel={t("terminal.closeTab", { title })}
+                isActive={session.id === activeSession?.id}
+                onActivate={handleActivateSession}
+                onClose={handleCloseSession}
+              />
+            );
+          })}
         </div>
-      </section>
-    </div>
+        <div className="flex shrink-0 items-center gap-1">
+          <Button
+            size="icon-md"
+            variant="ghost"
+            onClick={handleCreateSession}
+            title={t("terminal.new")}
+            aria-label={t("terminal.new")}
+          >
+            <Plus className="size-4" />
+          </Button>
+          {!embedded && (
+            <Button
+              size="icon-md"
+              variant="ghost"
+              onClick={onClose}
+              title={t("terminal.close")}
+              aria-label={t("terminal.close")}
+            >
+              <X className="size-4" />
+            </Button>
+          )}
+        </div>
+      </div>
+      <div className="min-h-0 min-w-0 flex-1 overflow-hidden p-2 @md/terminal:px-3">
+        {currentSessions.map((session) => (
+          <div
+            key={session.id}
+            role="tabpanel"
+            aria-label={tabTitleFor(session)}
+            className={cn("h-full min-h-0 min-w-0", session.id !== activeSession?.id && "hidden")}
+          >
+            <TerminalSessionView
+              sessionId={session.id}
+              rootPath={session.cwd ?? projectRootPath}
+              isVisible={open && session.id === activeSession?.id}
+              onShellLabelChange={handleShellLabelChange}
+              onExit={handleSessionExit}
+            />
+          </div>
+        ))}
+      </div>
+    </section>
   );
 }
 

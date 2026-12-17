@@ -6,10 +6,13 @@ import { WorkspaceTerminalPanel } from "./WorkspaceTerminalPanel.js";
 import { SidePaneTabStrip } from "./side-pane/SidePaneTabStrip.js";
 import { SidePaneTabLauncher } from "./side-pane/SidePaneTabLauncher.js";
 import { SubagentSessionPane } from "./SubagentSessionPane.js";
+import { GitPane } from "./side-pane/GitPane.js";
+import { SubagentDirectoryPane } from "./side-pane/SubagentDirectoryPane.js";
+import { BackgroundBashOutputSidePane } from "./side-pane/BackgroundBashOutputSidePane.js";
 import { t } from "../i18n/messages.js";
 import type {
-  FilesSidePaneTab,
-  SessionSidePaneTab,
+  GitReviewTarget,
+  OpenSubagentSideTabRequest,
   SidePaneTab,
   SidePaneTabState,
 } from "../lib/sidePaneTabs.js";
@@ -35,6 +38,7 @@ import type {
  */
 export function WorkspaceSidePane({
   state,
+  visible,
   rootPath,
   workspaceName,
   onActivate,
@@ -44,11 +48,15 @@ export function WorkspaceSidePane({
   onAdd,
   onOpenFiles,
   onOpenTerminal,
+  onOpenFile,
+  onOpenGitReview,
+  onOpenChildSession,
   onOpenPreview,
   onClosePreview,
   onTogglePane,
 }: {
   state: SidePaneTabState;
+  visible: boolean;
   rootPath: string;
   workspaceName?: string;
   onActivate(tabId: string): void;
@@ -58,6 +66,9 @@ export function WorkspaceSidePane({
   onAdd(): void;
   onOpenFiles(): void;
   onOpenTerminal(): void;
+  onOpenFile(relativePath: string): void;
+  onOpenGitReview(target: GitReviewTarget): void;
+  onOpenChildSession(request: OpenSubagentSideTabRequest): void;
   onOpenPreview(relativePath: string): void;
   onClosePreview(): void;
   onTogglePane(): void;
@@ -66,7 +77,7 @@ export function WorkspaceSidePane({
     state.tabs.find((tab) => tab.id === state.activeTabId) ?? state.tabs[0];
 
   return (
-    <aside className="flex h-full min-h-0 flex-col bg-[var(--color-background)]">
+    <aside aria-label={t("vela.sidePanel")} className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden bg-[var(--color-background)]">
       <SidePaneTabStrip
         tabs={state.tabs}
         activeTabId={activeTab?.id ?? ""}
@@ -90,14 +101,24 @@ export function WorkspaceSidePane({
           </>
         }
       />
-      <div className="min-h-0 flex-1">
+      <div
+        role="tabpanel"
+        id={activeTab && `panel-${activeTab.id}`}
+        aria-labelledby={activeTab?.id}
+        className="min-h-0 min-w-0 flex-1 overflow-hidden"
+      >
         {activeTab ? (
           <SidePaneTabContent
             tab={activeTab}
+            visible={visible}
+            onCloseTerminal={() => onClose(activeTab.id)}
             rootPath={rootPath}
             workspaceName={workspaceName}
             onOpenFiles={onOpenFiles}
             onOpenTerminal={onOpenTerminal}
+            onOpenFile={onOpenFile}
+            onOpenGitReview={onOpenGitReview}
+            onOpenChildSession={onOpenChildSession}
             onOpenPreview={onOpenPreview}
             onClosePreview={onClosePreview}
           />
@@ -109,18 +130,28 @@ export function WorkspaceSidePane({
 
 function SidePaneTabContent({
   tab,
+  visible,
+  onCloseTerminal,
   rootPath,
   workspaceName,
   onOpenFiles,
   onOpenTerminal,
+  onOpenFile,
+  onOpenGitReview,
+  onOpenChildSession,
   onOpenPreview,
   onClosePreview,
 }: {
   tab: SidePaneTab;
+  visible: boolean;
+  onCloseTerminal(): void;
   rootPath: string;
   workspaceName?: string;
   onOpenFiles(): void;
   onOpenTerminal(): void;
+  onOpenFile(relativePath: string): void;
+  onOpenGitReview(target: GitReviewTarget): void;
+  onOpenChildSession(request: OpenSubagentSideTabRequest): void;
   onOpenPreview(relativePath: string): void;
   onClosePreview(): void;
 }) {
@@ -137,23 +168,29 @@ function SidePaneTabContent({
       <WorkspaceTerminalPanel
         projectRootPath={rootPath}
         open
-        onClose={onClosePreview}
+        embedded
+        onClose={onCloseTerminal}
       />
     );
   }
   if (tab.kind === "session") {
-    // 子会话 tab：只读时间线（ZCode 从 Agent 行打开右侧 panel 的同一边界）。
-    const session = tab as SessionSidePaneTab;
-    return (
-      <SubagentSessionPane sessionId={session.sessionId} />
-    );
+    return <SubagentSessionPane key={tab.sessionId} sessionId={tab.sessionId} />;
+  }
+  if (tab.kind === "git") {
+    return <GitPane rootPath={rootPath} target={tab.target} onOpenFile={onOpenFile} onSelect={onOpenGitReview} />;
+  }
+  if (tab.kind === "subagent-directory") {
+    return <SubagentDirectoryPane key={tab.id} sessionId={tab.sessionId} onOpen={onOpenChildSession} />;
+  }
+  if (tab.kind === "background-bash") {
+    return <BackgroundBashOutputSidePane key={tab.id} visible={visible} sessionId={tab.sessionId} workId={tab.workId} />;
   }
   return (
     <FileManagerPane
       rootPath={rootPath}
       workspaceName={workspaceName}
-      previewRelativePath={(tab as FilesSidePaneTab).previewRelativePath}
-      previewPatch={(tab as FilesSidePaneTab).previewPatch ?? null}
+      previewRelativePath={tab.previewRelativePath}
+      previewPatch={tab.previewPatch ?? null}
       onOpenPreview={onOpenPreview}
       onClosePreview={onClosePreview}
     />

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { cn } from "../lib/cn.js";
 import { useWorkbenchShortcuts } from "../lib/useWorkbenchShortcuts.js";
 import { useSessionErrorBanner } from "../lib/useSessionErrorBanner.js";
@@ -6,12 +6,13 @@ import { createPortal } from "react-dom";
 import { usePanelRef } from "react-resizable-panels";
 import { useDismissOnApprovalNavigation, useVelaStore } from "../store/StoreProvider.js";
 import { ProjectSidebar } from "./ProjectSidebar.js";
-import { ConversationTimeline } from "./ConversationTimeline.js";
+import { ActiveConversationTimeline } from "./ActiveConversationTimeline.js";
 import { Composer } from "./Composer.js";
 import { PermissionBar } from "./PermissionBar.js";
 import { ConversationPlanCapsule } from "./ConversationPlanCapsule.js";
 import { ConversationActivityCapsule } from "./ConversationActivityCapsule.js";
 import { ConversationGitCapsule } from "./ConversationGitCapsule.js";
+import { GitStatusRepositoryProvider } from "./GitStatusRepositoryContext.js";
 import { ComposerStatusRow } from "./ComposerStatusRow.js";
 import { ConversationQueuePanel } from "./ConversationQueuePanel.js";
 import { ConversationGoalCapsule } from "./ConversationGoalCapsule.js";
@@ -32,12 +33,14 @@ import {
   ResizablePanel,
   ResizablePanelGroup,
   WorkspaceResizeHandle,
+  WORKSPACE_RESIZE_HANDLE_CLASS_NAME,
 } from "./ui/resizable.js";
 import { useSettingsOverlay } from "../lib/useSettingsOverlay.js";
+import { useWorkspaceMainView } from "../lib/useWorkspaceMainView.js";
+import { PluginStorePage } from "./sidebar/PluginStorePageContainer.js";
 import { useScrollbarReveal } from "../lib/useScrollbarReveal.js";
 import { useAnimatedPanel } from "../lib/useAnimatedPanel.js";
 import { useSidebarResize } from "./useSidebarResize.js";
-import { hasOlderRows } from "../store/projection.js";
 import { t } from "../i18n/messages.js";
 import { Button } from "./ui/button.js";
 import { AgentPresentationProvider } from "./workflow/AgentPresentationProvider.js";
@@ -66,52 +69,40 @@ export function Workbench() {
   const activeProjectId = useVelaStore((state) => state.activeProjectId);
   const projects = useVelaStore((state) => state.projects);
   const sessions = useVelaStore((state) => state.sessions);
-  const rows = useVelaStore((state) => state.rows);
-  const control = useVelaStore((state) => state.control);
-  const pendingInteractions = useVelaStore((state) => state.pendingInteractions);
+  const lastError = useVelaStore((state) => state.control.lastError);
   const meta = useVelaStore((state) => state.meta);
   const sessionLoading = useVelaStore((state) => state.sessionLoading);
   const sessionLoadError = useVelaStore((state) => state.sessionLoadError);
   const retrySessionSubscription = useVelaStore(
     (state) => state.retrySessionSubscription,
   );
-  const firstRowId = useVelaStore((state) => state.firstRowId);
-  const loadingOlder = useVelaStore((state) => state.loadingOlder);
-  const loadOlder = useVelaStore((state) => state.loadOlder);
   const selectSession = useVelaStore((state) => state.selectSession);
   const highlightSession = useVelaStore((state) => state.highlightSession);
-  // 快照尾部窗口之上还有更早历史（ZCode hasOlderRows 的 firstRowId 判定）。
-  const hasOlder = hasOlderRows(rows, firstRowId);
   // 子智能体投影：活动胶囊与右侧 tab 回收共用（ZCode SessionPane 取
   // `snapshot.subagents` 后同时喂给状态面板与 tab 同步）。
   const subagents = useVelaStore((state) => state.subagents);
-  const goal = useVelaStore((state) => state.goal);
 
-  // 设置页：打开态、目标分区与退出动画（ZCode `settingsOpen` +
-  // `pendingSettingsPluginIntent`；presence 含 100ms 淡出，直接卸载会"啪"地消失）。
+  // 设置页打开态/分区/退出动画（ZCode settingsOpen 同职责）。
   const settings = useSettingsOverlay();
   const { openSettings, openSettingsAt } = settings;
   const settingsPresence = settings.presence;
   const settingsOpen = settings.open;
+  const workspaceMainView = useWorkspaceMainView();
   const [terminalOpen, setTerminalOpen] = useState(false);
-  /**
-   * 终端首次打开后保持挂载：ZCode `AnimatedTerminalPanel` 收起只隐藏，
-   * 不 dispose PTY。Vela 旧实现用 `terminalOpen ? <TerminalPane/> : null`，
-   * 收起再打开会拿到新 shell，正在跑的长命令被杀。
-   */
+  // 终端首次打开后保持挂载（收起只隐藏，不 dispose PTY）。
   const [terminalRendered, setTerminalRendered] = useState(false);
-  /**
-   * 侧边面板多标签页：状态与动作都由 useSidePaneTabs 唯一持有
-   * （ZCode 同职责放 `useAppPanels`）。首个 files tab 在首次打开面板时创建，
-   * 避免一进应用就出现一个空面板。
-   */
-  const sidePane = useSidePaneTabs(activeProjectId, subagents);
+  // 侧边面板多标签状态/动作由 useSidePaneTabs 唯一持有。
+  const sidePane = useSidePaneTabs(activeProjectId, sessionLoading ? undefined : subagents, activeSessionId);
   const terminalPanelRef = usePanelRef();
   const sidePanePanelRef = usePanelRef();
 
   // 侧栏宽度 / 折叠 / 拖拽（状态机在 useSidebarResize，Workbench 触到行数上限）。
   const {
+    sidebarPanelRef,
+    sidebarHandleRef,
     sidebarWidth,
+    sidebarMinWidth,
+    resizeSidebarByKey,
     sidebarCollapsed,
     sidebarResizing,
     toggleSidebar,
@@ -128,7 +119,7 @@ export function Workbench() {
   // 会话错误横幅：投影事实 + 指纹抑制（状态在 useSessionErrorBanner）。
   const { bannerError, dismissBannerError } = useSessionErrorBanner({
     sessionId: activeSessionId,
-    lastError: control.lastError,
+    lastError,
     sessionLoading,
   });
 
@@ -176,7 +167,7 @@ export function Workbench() {
   // 已有会话快照未到时画空时间线（非旧内容、非骨架转圈、非居中 composer）——
   // 旧实现只看 rows.length，切会话清投影后会闪一帧草稿居中布局再跳回底部，
   // 用户感知是「切过去先回欢迎页、再蹦回来」（修复3）。
-  const centeredEmptyLayout = activeSessionId === null && rows.length === 0;
+  const centeredEmptyLayout = activeSessionId === null;
 
   // 终端/侧边面板开关走宽度过渡（照 ZCode useAnimatedResizablePanel）：
   // 只在 open 变化时临时加 flex-grow 过渡，拖拽/resize 不触发，主区宽度平滑动画。
@@ -216,7 +207,7 @@ export function Workbench() {
       if (!activeProject) return;
       sidePane.openFile(relativePath, previewPatch ?? null);
     },
-    [activeProject, sidePane],
+    [activeProject, sidePane.openFile],
   );
 
   // Agent/Task 行 → 子会话只读 tab（ZCode agentSummaryAction 同职责：
@@ -230,7 +221,7 @@ export function Workbench() {
         request.subagentType.trim() || "general-purpose",
       );
     },
-    [sessions, sidePane],
+    [sessions, sidePane.openSession],
   );
 
   // 滚动条自动显隐（ZCode WorkspaceShellLayout 的 reveal effect 同职责）：
@@ -240,9 +231,10 @@ export function Workbench() {
 
   return (
     <AgentPresentationProvider workspacePath={activeProject?.rootPath ?? null}>
+    <GitStatusRepositoryProvider rootPath={activeProject?.rootPath ?? null}>
     <div
       ref={shellRef}
-      className="flex h-full w-full overflow-hidden bg-[var(--color-background-win-alt)] animate-in fade-in-0 duration-200 motion-reduce:animate-none"
+      className="flex h-full w-full overflow-hidden bg-background-win-alt"
     >
       {expiredNotice && createPortal(
         <div role="status" className="fixed right-4 top-10 z-[100] max-w-sm overflow-hidden rounded-lg shadow-md">
@@ -251,7 +243,9 @@ export function Workbench() {
       )}
       {/* 侧栏宽度过渡：展开/收起 200ms，拖动期关过渡，折叠保持挂载。 */}
       <div
+        ref={sidebarPanelRef}
         data-project-sidebar-panel=""
+        inert={sidebarCollapsed}
         className={cn(
           "relative flex flex-none overflow-hidden opacity-100 transition-[width,opacity] duration-200 ease-out motion-reduce:transition-none",
           sidebarCollapsed && "pointer-events-none opacity-0",
@@ -259,7 +253,7 @@ export function Workbench() {
         )}
         style={{
           // 收起保留外沿留白（同 frame 外壳；ZCode collapsedSidebarWidthPx 同语义）。
-          width: sidebarCollapsed ? "var(--workspace-outer-gap)" : sidebarWidth,
+          width: sidebarCollapsed ? "var(--workspace-outer-gap)" : `var(--workspace-sidebar-panel-width, ${sidebarWidth}px)`,
           maxWidth: "50%",
         }}
       >
@@ -274,6 +268,8 @@ export function Workbench() {
             onToggleSidebar={toggleSidebar}
             onOpenCommandCenter={commandCenter.openCommandCenter}
             shortcutsEnabled={!settingsOpen}
+            onTogglePluginStore={workspaceMainView.togglePluginStore}
+            pluginStoreActive={workspaceMainView.pluginStoreOpen}
           />
         </ScopedErrorBoundary>
       </div>
@@ -282,13 +278,19 @@ export function Workbench() {
         <div
           role="separator"
           aria-orientation="vertical"
-          aria-label={t("vela.sidebar.collapse")}
+          aria-label={t("vela.sidebar.resize")}
+          ref={sidebarHandleRef}
+          aria-valuemin={sidebarMinWidth}
+          tabIndex={0}
+          onKeyDown={resizeSidebarByKey}
           onPointerDown={startSidebarResize}
           onPointerMove={moveSidebarResize}
           onPointerUp={endSidebarResize}
           onPointerCancel={endSidebarResize}
+          onLostPointerCapture={endSidebarResize}
           onDoubleClick={toggleSidebar}
-          className="relative z-20 -ml-px w-[3px] flex-none cursor-col-resize bg-transparent transition-colors hover:bg-[var(--color-border)]"
+          data-separator={sidebarResizing ? "active" : undefined}
+          className={cn(WORKSPACE_RESIZE_HANDLE_CLASS_NAME, "-ml-1 touch-none aria-[orientation=vertical]:w-2")}
         />
       ) : null}
 
@@ -326,7 +328,13 @@ export function Workbench() {
                     className="border-b"
                   >
                     <WorkspaceHeader
+                      variant={
+                        workspaceMainView.pluginStoreOpen
+                          ? "plugin-store"
+                          : "workspace"
+                      }
                       title={headerTitle}
+                      projectName={activeProject?.name}
                       sessionId={activeSessionId}
                       workspacePath={activeProject?.rootPath ?? null}
                       hasStartedTask={activeSessionId !== null}
@@ -335,18 +343,23 @@ export function Workbench() {
                       onToggleSidebar={toggleSidebar}
                       terminalOpen={terminalOpen}
                       onToggleTerminal={
-                        activeProject
-                          ? () => setTerminalOpen((open) => !open)
-                          : undefined
+                        workspaceMainView.pluginStoreOpen
+                          ? undefined
+                          : activeProject
+                            ? () => setTerminalOpen((open) => !open)
+                            : undefined
                       }
                       sidePaneOpen={sidePane.open}
                       onToggleSidePane={
-                        activeProject ? sidePane.toggle : undefined
+                        workspaceMainView.pluginStoreOpen
+                          ? undefined
+                          : activeProject
+                            ? sidePane.toggle
+                            : undefined
                       }
                     />
                   </ScopedErrorBoundary>
 
-                  <CloudModelSetupEntry firstRun />
                   {errorMessage && !expiredNotice ? (
                     <ErrorBanner
                       message={errorMessage}
@@ -355,13 +368,18 @@ export function Workbench() {
                   ) : null}
 
                   {/* 对齐 ZCode：chat 内容区（含 bottom dock 的 composer）整块隔离，
-                      崩溃只替换这块面板，侧栏/终端/设置仍可用。 */}
+                      崩溃只替换这块面板，侧栏/终端/设置仍可用。
+                      插件市场是同列互斥主视图（workspaceMainView），只替换这一栏，
+                      侧栏选中态与右侧文件面板保持不变（照 ZCode 参考图）。 */}
                   <ScopedErrorBoundary
                     scope="workspace-chat"
                     resetKeys={[activeProjectId, activeSessionId]}
                     variant="panel"
                     className="h-full"
                   >
+                    {workspaceMainView.pluginStoreOpen ? (
+                      <PluginStorePage workspacePath={activeProject?.rootPath ?? null} />
+                    ) : (
                     <div className="flex min-h-0 flex-1 flex-col">
                       {sessionLoadError ? (
                         // 对齐 ZCode `SessionSubscriptionErrorPanel`：错误面板替换
@@ -374,39 +392,30 @@ export function Workbench() {
                         // 草稿与会话共用同一个 Timeline + 同一个 Composer 实例
                         // （ZCode m5-composer-parity）：只切 centeredEmptyLayout 摆位，
                         // 不再在两套 JSX 之间卸载重建输入框。
-                        <ConversationTimeline
-                          rows={rows}
-                          sessionId={activeSessionId}
+                        <ActiveConversationTimeline
                           workspacePath={activeProject?.rootPath ?? null}
-                          running={control.phase === "running"}
-                          waitingForPermission={pendingInteractions.length > 0}
-                          hasOlder={hasOlder}
-                          loadingOlder={loadingOlder}
                           centeredEmptyLayout={centeredEmptyLayout}
-                          onLoadOlder={() => void loadOlder()}
                           onOpenFilePreview={openFilePreview}
                           onOpenChildSession={openChildSession}
                           emptyState={centeredEmptyLayout ? draftEmptyState : null}
                           bottomDock={
                             <>
                               {!centeredEmptyLayout ? (
-                                <ComposerStatusRow>
-                                  {/* 胶囊顺序照 ZCode ConversationStatusPanel：
-                                      goal → todo → git → activity。 */}
+                                <ComposerStatusRow key={activeSessionId}>
                                   <ConversationGoalCapsule />
                                   <ConversationPlanCapsule />
-                                  <ConversationGitCapsule
-                                    onOpenFilePreview={openFilePreview}
-                                  />
+                                  <ConversationGitCapsule onOpenGitReview={sidePane.openGitReview} />
                                   <ConversationActivityCapsule
                                     onOpenChildSession={openChildSession}
+                                    onOpenDirectory={sidePane.openSubagentDirectory}
+                                    onOpenBackgroundBash={sidePane.openBackgroundBash}
                                   />
                                 </ComposerStatusRow>
                               ) : null}
                               <PermissionBar />
                               {!centeredEmptyLayout ? <ConversationQueuePanel /> : null}
                               {!centeredEmptyLayout && bannerError ? (
-                                <div className="mx-auto mb-3 w-full max-w-6xl px-2">
+                                <div className="mx-auto mb-3 w-full px-2">
                                   <SessionErrorBanner
                                     error={bannerError.error}
                                     onDismiss={dismissBannerError}
@@ -415,16 +424,17 @@ export function Workbench() {
                               ) : null}
                               <Composer
                                 key="composer"
-                                className="w-full"
-                                contentClassName={centeredEmptyLayout ? "max-w-2xl" : undefined}
+                                className={activeProject || activeSessionId ? "w-full" : "hidden"}
                                 draftHeader={centeredEmptyLayout}
-                                onOpenSettings={openSettings}
+                                onOpenSettings={openSettingsAt}
                               />
+                              <CloudModelSetupEntry firstRun />
                             </>
                           }
                         />
                       )}
                     </div>
+                    )}
                   </ScopedErrorBoundary>
                 </section>
               </ResizablePanel>
@@ -501,9 +511,13 @@ export function Workbench() {
                 {sidePane.state ? (
                   <WorkspaceSidePane
                     state={sidePane.state}
+                    visible={sidePane.open}
                     rootPath={activeProject.rootPath}
                     workspaceName={activeProject.name}
                     onActivate={sidePane.activate}
+                    onOpenGitReview={sidePane.openGitReview}
+                    onOpenFile={openFilePreview}
+                    onOpenChildSession={openChildSession}
                     onClose={sidePane.close}
                     onCloseOthers={sidePane.closeOthers}
                     onCloseAll={sidePane.closeAll}
@@ -541,6 +555,7 @@ export function Workbench() {
           )}
         >
           <SettingsPage
+            open={settingsOpen}
             onBack={settings.closeSettings}
             initialSection={settings.section}
           />
@@ -563,6 +578,7 @@ export function Workbench() {
         onOpenFilePreview={openFilePreview}
       />
     </div>
+    </GitStatusRepositoryProvider>
     </AgentPresentationProvider>
   );
 }

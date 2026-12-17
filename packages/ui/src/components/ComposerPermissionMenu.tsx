@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { memo, useRef, useState } from "react";
 import {
   Check,
   ChevronDown,
@@ -61,7 +61,7 @@ function triggerTone(mode: SessionPermissionMode): string {
   return "text-[var(--color-foreground-subtle)] hover:text-[var(--color-foreground)]";
 }
 
-export function ComposerPermissionMenu() {
+export const ComposerPermissionMenu = memo(function ComposerPermissionMenu() {
   const sessionId = useVelaStore((state) => state.activeSessionId);
   const sessionMode = useVelaStore(
     (state) => state.sessions.find((entry) => entry.id === state.activeSessionId)?.permissionMode,
@@ -89,16 +89,17 @@ export function ComposerPermissionMenu() {
         aria-haspopup="menu"
         aria-expanded={open}
         aria-label={t("chat.toolbar.mode.label")}
-        title={t("chat.toolbar.mode.label")}
+        title={t(selected.label)}
+        onMouseDown={(event) => event.preventDefault()}
         onClick={() => setOpen((value) => !value)}
         className={cn(
-          "flex h-7 min-w-0 items-center gap-1 rounded-lg px-2 text-ui-base transition-colors hover:bg-[var(--color-surface-hover)] disabled:pointer-events-none disabled:opacity-50",
+          "flex h-7 min-w-0 items-center gap-1 rounded-lg px-2 text-ui-caption transition-colors hover:bg-hover aria-expanded:bg-selected disabled:pointer-events-none disabled:opacity-50",
           triggerTone(mode),
         )}
       >
         <SelectedIcon className="size-4 shrink-0" strokeWidth={1.8} />
-        <span className="truncate">{t(selected.label)}</span>
-        <ChevronDown className="size-3.5 shrink-0" strokeWidth={1.8} />
+        <span className="truncate text-foreground-subtle @max-[26rem]/editor:sr-only">{t(selected.label)}</span>
+        <ChevronDown className="size-3.5 shrink-0 text-foreground-subtle" strokeWidth={1.8} />
       </button>
 
       <MenuPopover
@@ -132,7 +133,10 @@ export function ComposerPermissionMenu() {
                   },
                 );
               }}
-              className="relative flex min-h-13 w-full items-start gap-3 rounded-md py-2 pl-2 pr-8 text-left text-ui-base text-[var(--color-foreground)] transition-colors hover:bg-[var(--color-surface-hover)]"
+              className={cn(
+                "relative flex min-h-13 w-full items-start gap-2.5 rounded-md py-2 pl-2 pr-8 text-left text-ui-base transition-colors duration-100",
+                active ? "bg-selected text-selected-foreground" : "text-foreground hover:bg-menu-hover",
+              )}
             >
               <Icon className="mt-0.5 size-4.5 shrink-0" strokeWidth={1.8} />
               <span className="flex min-w-0 flex-col gap-0.5">
@@ -154,4 +158,4 @@ export function ComposerPermissionMenu() {
       </MenuPopover>
     </div>
   );
-}
+});

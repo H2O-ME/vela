@@ -2,6 +2,7 @@ import type { ModelProvider } from "@vela/agent-core";
 import { createModelProvider } from "./providers.js";
 
 export * from "./providers.js";
+export * from "./model-discovery.js";
 export * from "./messages.js";
 export * from "./retry.js";
 export * from "./stream-retry.js";

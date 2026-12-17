@@ -25,6 +25,15 @@ import { createServiceLogger } from "./service-logger.js";
 export interface ListProtocolSlashCommandsOptions {
   workingDirectory?: string;
   homeDirectory?: string;
+  /** 插件命令根（Host 插件服务投影注入）；透传给 custom-commands 发现。 */
+  extraCommandRoots?: Array<{ path: string; pluginId: string }>;
+  /**
+   * 插件命令根求值钩子：装配层注入时用它在每次目录刷新时现读启用投影
+   * （只在启用开关变化后才需重查，与 runtime 展开共用同一数据源）。
+   */
+  resolveExtraCommandRoots?: () => Promise<
+    Array<{ path: string; pluginId: string }>
+  >;
   /** 只有显式 false 才剔除 `workflow`（当前目录无此命令，保留门控形状与 ZCode 同构）。 */
   dynamicWorkflowEnabled?: boolean;
 }
@@ -54,9 +63,15 @@ export async function listProtocolSlashCommands(
   let custom: WorkspaceSlashCommand[] = [];
   if (options.workingDirectory) {
     try {
+      const resolvedExtraRoots = options.resolveExtraCommandRoots
+        ? await options.resolveExtraCommandRoots().catch(() => [])
+        : (options.extraCommandRoots ?? []);
       const discovered = await listCustomCommands({
         workingDirectory: options.workingDirectory,
         ...(options.homeDirectory ? { homeDirectory: options.homeDirectory } : {}),
+        ...(resolvedExtraRoots.length > 0
+          ? { extraCommandRoots: resolvedExtraRoots }
+          : {}),
       });
       custom = discovered
         .filter((command) => !command.disableNonInteractive)

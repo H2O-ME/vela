@@ -45,8 +45,8 @@ export const WORKSPACE_RESIZE_HANDLE_CLASS_NAME = cn(
   "aria-[orientation=horizontal]:h-1 aria-[orientation=horizontal]:w-full aria-[orientation=horizontal]:cursor-row-resize",
   "after:pointer-events-none after:absolute after:rounded-full after:bg-[var(--color-resize-handle)] after:opacity-0 after:transition-opacity after:content-['']",
   "hover:after:opacity-100 data-[separator=hover]:after:opacity-100 data-[separator=active]:after:opacity-100 focus-visible:after:opacity-100",
-  "aria-[orientation=vertical]:after:inset-y-[var(--workspace-panel-radius)] aria-[orientation=vertical]:after:w-0.5",
-  "aria-[orientation=horizontal]:after:inset-x-[var(--workspace-panel-radius)] aria-[orientation=horizontal]:after:h-0.5",
+  "aria-[orientation=vertical]:after:inset-y-[var(--workspace-resize-inset)] aria-[orientation=vertical]:after:w-0.5",
+  "aria-[orientation=horizontal]:after:inset-x-[var(--workspace-resize-inset)] aria-[orientation=horizontal]:after:h-0.5",
 );
 
 /**

@@ -64,12 +64,32 @@ export const providerKindSchema = z.enum(["openai-compatible", "anthropic"]);
 
 export type ProviderKind = z.infer<typeof providerKindSchema>;
 
+export const modelCapabilitiesSchema = z.object({
+  contextWindow: z.number().int().positive().optional(),
+  maxOutputTokens: z.number().int().positive().optional(),
+  thoughtLevels: z.array(z.string().trim().min(1)).optional(),
+}).strict();
+export type ModelCapabilities = z.infer<typeof modelCapabilitiesSchema>;
+
+export const providerDiscoveryInputSchema = z.object({
+  providerId: z.string().min(1), force: z.boolean().optional(),
+}).strict();
+export type ProviderDiscoveryInput = z.infer<typeof providerDiscoveryInputSchema>;
+export const providerDiscoveryResultSchema = z.object({
+  status: z.enum(["ready", "empty", "unsupported", "authentication", "timeout", "unavailable", "changed"]),
+  count: z.number().int().nonnegative(),
+}).strict();
+export type ProviderDiscoveryResult = z.infer<typeof providerDiscoveryResultSchema>;
+
 export const providerModelSchema = z
   .object({
     id: z.string().min(1),
     name: z.string().min(1),
     contextWindow: z.number().int().positive().nullable(),
     supportsTools: z.boolean(),
+    /** Host 维护的供应商元数据和目录投影。顶层各项只记录用户覆盖。 */
+    remote: modelCapabilitiesSchema.optional(),
+    catalog: modelCapabilitiesSchema.optional(),
     /**
      * 模型是否可选。设置页允许逐个停用模型；缺省 true 兼容加这个字段之前
      * 落盘的旧 JSON（读取时由 schema 的 default 补齐）。
