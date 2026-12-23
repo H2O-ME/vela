@@ -49,21 +49,11 @@ export function AppearanceSettingsSection({
 
   return (
     <div className="min-w-0 space-y-3">
-      <div>
-        <h3 className="text-ui-lg font-semibold text-[var(--color-foreground)]">
-          {t("settings.appearance.interfaceTitle")}
-        </h3>
-        <p className="mt-1 text-ui-base leading-6 text-[var(--color-foreground-subtle)]">
-          {t("settings.appearance.interfaceDescription")}
-        </p>
-      </div>
-
       <SettingsGroupCard>
         <SettingsRow
           settingId="appearance-theme"
           searchHighlighted={highlightedSettingId === "appearance-theme"}
           label={t("settings.themeMode")}
-          description={t("settings.themeModeDescription")}
           controlLayout="wide"
           control={
             <div className="relative w-[260px] max-w-full">
@@ -94,7 +84,6 @@ export function AppearanceSettingsSection({
           settingId="appearance-font-size"
           searchHighlighted={highlightedSettingId === "appearance-font-size"}
           label={t("settings.uiFontSize")}
-          description={t("settings.uiFontSizeDescription")}
           control={
             <FontSizeInput
               key={fontSizePx}

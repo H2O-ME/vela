@@ -21,6 +21,7 @@ import type { InstalledPluginRecord, KnownMarketplaceRecord } from "./store.js";
 import { pathExists, readMarketplaceSnapshotText } from "./store.js";
 import {
   parseMarketplaceManifest,
+  readPluginManifestFromRoot,
   type PluginMarketplaceManifest,
 } from "./manifest.js";
 import { isOfficialMarketplaceId } from "./defaults.js";
@@ -147,10 +148,13 @@ export async function buildOverview(input: {
   const groupsFor = (record: InstalledPluginRecord) => {
     let pending = groupsByPluginId.get(record.id);
     if (!pending) {
-      pending = enumeratePluginComponents(
-        installedPluginPath(storageRoot, record),
-        null,
-      ).catch(() => []);
+      pending = (async () => {
+        const root = installedPluginPath(storageRoot, record);
+        // 已安装插件的组件枚举必须带上真实 plugin.json：`.mcp.json` 与
+        // manifest 内联字段（hooks/mcpServers）需要合并，否则详情页漏组件。
+        const loaded = await readPluginManifestFromRoot(root).catch(() => null);
+        return enumeratePluginComponents(root, loaded?.manifest ?? null);
+      })().catch(() => []);
       groupsByPluginId.set(record.id, pending);
     }
     return pending;

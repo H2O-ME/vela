@@ -45,7 +45,6 @@ export function GeneralSettingsSection({
       <SettingsGroupCard>
         <SettingsRow
           label={t("settings.locale")}
-          description={t("vela.settings.localeDescription")}
           control={
             <span className="text-ui-base font-medium text-[var(--color-foreground)]">
               {t("vela.settings.localeValue")}
@@ -63,7 +62,6 @@ export function GeneralSettingsSection({
       <SettingsGroupCard>
         <SettingsRow
           label={t("settings.about.version")}
-          description={t("vela.settings.about.versionDescription")}
           control={
             <span className="text-ui-base font-medium tabular-nums text-[var(--color-foreground)]">
               {appInfo?.version ?? "—"}
@@ -72,7 +70,6 @@ export function GeneralSettingsSection({
         />
         <SettingsRow
           label={t("settings.about.platform")}
-          description={t("vela.settings.about.platformDescription")}
           control={
             <span className="text-ui-base font-medium text-[var(--color-foreground)]">
               {platformLabel(appInfo?.platform)}
@@ -86,7 +83,6 @@ export function GeneralSettingsSection({
           settingId="general-data-dir"
           searchHighlighted={highlightedSettingId === "general-data-dir"}
           label={t("settings.about.dataDir")}
-          description={t("vela.settings.about.dataDirDescription")}
           control={
             <Button
               variant="secondary"
@@ -123,7 +119,6 @@ export function GeneralSettingsSection({
       <SettingsGroupCard>
         <SettingsRow
           label={t("vela.settings.dataSecurity")}
-          description={t("vela.settings.description")}
           control={
             <span className="rounded-md bg-[var(--color-surface)] px-2.5 py-1 text-ui-base font-medium text-[var(--color-foreground-subtle)]">
               {t("vela.settings.encrypted")}

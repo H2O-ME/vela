@@ -201,10 +201,6 @@ export function SkillsSettingsSection() {
 
   return (
     <div className="space-y-4">
-      <p className="text-ui-base text-foreground-subtle">
-        {t("skillsSettings.description")}
-      </p>
-
       {!capability.userScopeAvailable ? (
         <p className="rounded-lg border border-border bg-card px-3 py-2 text-ui-base text-foreground-subtle">
           {t("skillsSettings.userScopeDesktopOnly")}
@@ -360,9 +356,11 @@ function SkillRow({
               {skill.name}
             </span>
           </div>
-          <div className={cn("mt-0.5 text-ui-sm leading-relaxed text-foreground-subtle", expanded ? "[overflow-wrap:anywhere]" : "truncate")}>
-            {skill.description || t("skillsSettings.noDescription")}
-          </div>
+          {skill.description ? (
+            <div className={cn("mt-0.5 text-ui-sm leading-relaxed text-foreground-subtle", expanded ? "[overflow-wrap:anywhere]" : "truncate")}>
+              {skill.description}
+            </div>
+          ) : null}
         </button>
         {showToggle ? (
           <Toggle

@@ -6,29 +6,29 @@ import { modelSelectionSchema } from "./domain/model.js";
  *
  * 逐条照 ZCode `packages/shared/src/subagents-types.ts` 移植，按 Vela 现有能力裁剪：
  *
- * 保留：scope / source / 诊断、`AgentSummary` 的可见字段、创建/更新/删除入参、
+ * 保留：scope / source / 诊断、`AgentSummary` 的可见字段（含插件来源的
+ * `source: "plugin"` / `pluginId` / `pluginName`）、创建/更新/删除入参、
  * 稳定 id 生成（`createAgentStateId`）。
  *
  * 省略（理由随条目）：
- * - `plugin` 作用域与 `pluginId` / `pluginName`：Vela 没有插件市场；
  * - `skills` / `mcpServers`：Vela 的技能按会话注入、MCP 配置是全局的，
  *   "按 agent 收窄"没有对应运行时能力，写了也不会生效（缺能力就不伪造字段）；
  * - `builtInThoughtLevelOverrides`（独立档位覆盖字段）：Vela 的
  *   `builtInModelSelectionOverrides` 直接保存含 `options.reasoningLevel` 的
  *   `ModelSelection`，与 ZCode 新版单一 selection map 同职责（旧双 map 仅用于
  *   版本回滚迁移，Vela 从未写过，无需保留）；
- * - `plugin` 作用域与远端作用域的推理档位：Vela 没有插件体系。
+ * - 远端作用域的推理档位：Vela 没有远端设备。
  *
  * 启停（`enabled`）**保留**：它是 ZCode 设置页「子智能体」分区的核心交互，
  * 且 Vela 的磁盘状态文件与技能启停同一机制，不需要额外能力。
  */
 
-/** 作用域（ZCode `AgentScope`，去掉 plugin）。 */
+/** 作用域（ZCode `AgentScope`，不含 plugin；插件 agent 作用域沿用安装作用域）。 */
 export const agentScopeSchema = z.enum(["built-in", "workspace", "user"]);
 export type AgentScope = z.infer<typeof agentScopeSchema>;
 
-/** 来源（ZCode `AgentSource` 去掉 plugin）。 */
-export const agentSourceSchema = z.enum(["built-in", "user"]);
+/** 来源（ZCode `AgentSource`，含插件发现的只读 profile）。 */
+export const agentSourceSchema = z.enum(["built-in", "user", "plugin"]);
 export type AgentSource = z.infer<typeof agentSourceSchema>;
 
 /** 内置子智能体名（ZCode `BuiltInSubagentName`）。 */
@@ -117,6 +117,9 @@ export const agentSummarySchema = z.object({
   readOnly: z.boolean().optional(),
   /** workspace 作用域所属项目根。 */
   projectPath: z.string().optional(),
+  /** 来源插件（`source === "plugin"` 时由插件发现填充）。 */
+  pluginId: z.string().optional(),
+  pluginName: z.string().optional(),
   diagnostics: z.array(agentDiagnosticSchema).optional(),
 });
 export type AgentSummary = z.infer<typeof agentSummarySchema>;
@@ -128,10 +131,12 @@ export const agentsCapabilitySchema = z.object({
 export type AgentsCapability = z.infer<typeof agentsCapabilitySchema>;
 
 export const agentsListResultSchema = z.object({
-  /** 运行期可见的完整清单（内置 → 用户 → 项目，按名去重后段覆盖前段）。 */
+  /** 运行期可见的完整清单（内置 → 用户 → 项目 → 插件及唯一裸名别名，按名去重后段覆盖前段）。 */
   agents: z.array(agentSummarySchema),
   /** 用户作用域的可编辑条目（设置页分组用）。 */
   userAgents: z.array(agentSummarySchema),
+  /** 插件贡献的只读资源投影（一文件一条规范名，不含运行时裸名别名）。 */
+  pluginAgents: z.array(agentSummarySchema),
   capability: agentsCapabilitySchema,
   diagnostics: z.array(agentDiagnosticSchema),
 });

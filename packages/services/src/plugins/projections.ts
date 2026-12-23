@@ -27,8 +27,8 @@ export interface EnabledPluginProjection {
   skillRoots: string[];
   commandRoots: string[];
   agentRoots: string[];
-  /** manifest 声明但 Vela 一期不执行的组件（hooks/mcp），仅作诊断登记。 */
-  unsupportedComponents: Array<"hook" | "mcp" | "lsp">;
+  /** manifest 声明但 Vela 一期不执行的组件（hooks），仅作诊断登记；MCP 已接入运行时。 */
+  unsupportedComponents: Array<"hook" | "lsp">;
 }
 
 /** 给技能/命令发现喂插件根的最小契约（Host 装配点与运行时共用）。 */
@@ -131,8 +131,8 @@ export async function listEnabledPluginProjections(input: {
       commandRoots,
       agentRoots,
       unsupportedComponents: groups
-        .filter((g) => g.kind === "hook" || g.kind === "mcp")
-        .map((g) => g.kind as "hook" | "mcp"),
+        .filter((g) => g.kind === "hook")
+        .map(() => "hook" as const),
     });
   }
   return projections;

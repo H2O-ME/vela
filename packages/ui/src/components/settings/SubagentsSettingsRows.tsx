@@ -178,6 +178,12 @@ function AgentRow({
     ? t("subagentsSettings.tools.all")
     : t("subagentsSettings.toolsCount", { count: String(agent.tools?.length ?? 0) });
   const modelLabel = agent.modelSelection ? agent.modelSelection.modelId : null;
+  // 插件 agent 规范名是 `<plugin-name>:<agent>`；分组标题已表达来源，
+  // 行内只显示裸名（ZCode `AgentListRow` 的 displayName 同规则）。
+  const displayName =
+    agent.source === "plugin" && agent.name.includes(":")
+      ? agent.name.slice(agent.name.indexOf(":") + 1)
+      : agent.name;
 
   return (
     <div
@@ -208,7 +214,7 @@ function AgentRow({
       <div className="min-w-0">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <span className="truncate text-ui-base font-medium text-[var(--color-foreground)]">
-            {agent.name}
+            {displayName}
           </span>
           {showModelBadge && modelLabel ? <AgentBadge>{modelLabel}</AgentBadge> : null}
           <AgentBadge>{toolsLabel}</AgentBadge>

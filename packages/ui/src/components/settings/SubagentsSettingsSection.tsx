@@ -200,7 +200,9 @@ export function SubagentsSettingsSection() {
   }
 
   const groups = useMemo(() => {
-    if (state.status !== "ready") return { user: [], builtIn: [] };
+    if (state.status !== "ready") {
+      return { user: [], plugin: [] as Array<[string, AgentSummary[]]>, builtIn: [] };
+    }
     const normalizedQuery = query.trim().toLowerCase();
     // 照 ZCode `SubagentsSection` 的搜索字段集：名称 / 描述 / 模型 / 路径 /
     // 作用域 / 来源 / 工具 / 禁用工具。Vela 没有 skills 字段（见 agent-types.ts
@@ -224,10 +226,23 @@ export function SubagentsSettingsSection() {
         .toLowerCase();
       return haystack.includes(normalizedQuery);
     };
-    const agents = state.result.agents.filter(matches);
+    // 插件 agent 使用一文件一条的 pluginAgents 投影，不复用 agents 里的运行时
+    // 裸名别名，避免设置页同一文件出现两行。
+    const agents = [
+      ...state.result.agents.filter((agent) => agent.source !== "plugin"),
+      ...state.result.pluginAgents,
+    ].filter(matches);
+    const pluginGroups = new Map<string, AgentSummary[]>();
+    for (const agent of agents.filter((item) => item.source === "plugin")) {
+      const key = agent.pluginId?.trim() || agent.pluginName?.trim() || "plugin";
+      pluginGroups.set(key, [...(pluginGroups.get(key) ?? []), agent]);
+    }
     return {
       user: agents.filter((agent) => isEditableUserAgent(agent)),
-      builtIn: agents.filter((agent) => !isEditableUserAgent(agent)),
+      plugin: [...pluginGroups.entries()].sort(([left], [right]) =>
+        left.localeCompare(right),
+      ),
+      builtIn: agents.filter((agent) => agent.source === "built-in"),
     };
   }, [state, query]);
 
@@ -255,38 +270,12 @@ export function SubagentsSettingsSection() {
     );
   }
 
-  const total = state.status === "ready" ? state.result.agents.length : 0;
   const hasQuery = query.trim().length > 0;
 
   return (
     <div className="space-y-4">
-      {/* 单一作用域是描述信息，不使用下拉按钮的外观。 */}
-      <div className="flex min-w-0 flex-wrap items-center gap-3">
-        <div
-          role="group"
-          aria-label={t("subagentsSettings.scope.label")}
-          className="flex h-8 items-center gap-2 text-ui-caption text-foreground-subtle"
-        >
-          <span
-            className="size-1.5 rounded-full bg-[var(--color-foreground-subtle)]"
-            aria-hidden="true"
-          />
-          <span>{t("subagentsSettings.scope.device")}</span>
-          <span className="text-[var(--color-foreground-subtlest)]" aria-hidden="true">
-            ·
-          </span>
-          <span className="text-[var(--color-foreground-subtle)]">
-            {t("subagentsSettings.scope.user")}
-          </span>
-        </div>
-        <div className="hidden h-4 w-px bg-[var(--color-border)] sm:block" aria-hidden="true" />
-        <div className="flex h-7 items-center gap-1.5 text-ui-base font-medium text-[var(--color-foreground)]">
-          <span>{t("settings.subagentsTitle")}</span>
-          <span className="text-ui-sm font-normal text-[var(--color-foreground-subtle)]">
-            {total}
-          </span>
-        </div>
-        <div className="relative ml-auto w-full sm:w-64">
+      <div className="flex min-w-0 items-center justify-end gap-3">
+        <div className="relative w-full sm:w-64">
           <input
             type="search"
             value={query}
@@ -361,7 +350,10 @@ export function SubagentsSettingsSection() {
 
       {state.status === "loading" ? (
         <SettingsPlaceholderCard label={t("common.loading")} />
-      ) : hasQuery && groups.user.length === 0 && groups.builtIn.length === 0 ? (
+      ) : hasQuery &&
+        groups.user.length === 0 &&
+        groups.builtIn.length === 0 &&
+        groups.plugin.length === 0 ? (
         <SettingsPlaceholderCard label={t("subagentsSettings.empty")} />
       ) : (
         <div className="flex flex-col gap-6 animate-in fade-in-0 duration-150 motion-reduce:animate-none">
@@ -375,12 +367,26 @@ export function SubagentsSettingsSection() {
             onRefresh={() => void load({ block: false })}
             refreshing={refreshing}
             emptyTitle={t("subagentsSettings.empty")}
-            emptyDescription={t("subagentsSettings.emptyDescription")}
             onEdit={openForm}
             onDelete={setDeleteTarget}
             onToggle={(agent, enabled) => void toggle(agent, enabled)}
             operatingIds={operatingIds}
           />
+
+          {groups.plugin.map(([pluginId, agents]) => (
+            <AgentGroup
+              key={pluginId}
+              title={agents[0]?.pluginName ?? pluginId}
+              countLabel={t("subagentsSettings.group.count", {
+                count: String(agents.length),
+              })}
+              agents={agents}
+              onEdit={() => undefined}
+              onDelete={() => undefined}
+              onToggle={() => undefined}
+              operatingIds={operatingIds}
+            />
+          ))}
 
           {groups.builtIn.length > 0 ? (
             <AgentGroup

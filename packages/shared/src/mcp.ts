@@ -348,6 +348,10 @@ export const mcpServerViewSchema = z.object({
   name: z.string().min(1),
   config: mcpServerConfigSchema,
   status: mcpServerStatusSchema,
+  /** 配置来源：用户 mcp.json 或启用插件（插件条目只读，不接受保存/编辑）。 */
+  source: z.enum(["user", "plugin"]).optional(),
+  pluginId: z.string().optional(),
+  pluginName: z.string().optional(),
 });
 
 export type McpServerView = z.infer<typeof mcpServerViewSchema>;

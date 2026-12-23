@@ -158,3 +158,59 @@ test("MCP 服务：probe 里单条失败不影响其余服务器的状态返回"
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("MCP 服务：插件 MCP 合并连接，保存不写回 mcp.json，插件变更后重连", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "vela-mcp-plugin-"));
+  const configPath = join(dir, "mcp.json");
+  const adapter = new FakeAdapter();
+  let pluginEntries: Record<
+    string,
+    { config: McpServerConfig; pluginId: string; pluginName: string }
+  > = {
+    "plugin:demo:main": {
+      config: { type: "stdio", command: "node", args: ["server.mjs"] },
+      pluginId: "demo@market",
+      pluginName: "demo",
+    },
+  };
+  const service = new McpServiceImpl(
+    configPath,
+    adapter as unknown as McpAdapter,
+    Promise.resolve(),
+    async () => pluginEntries,
+  );
+  try {
+    await service.save({
+      servers: { user: { type: "http", url: "https://example.test/mcp" } },
+    });
+    assert.deepEqual(Object.keys(adapter.connected.at(-1)!).sort(), [
+      "plugin:demo:main",
+      "user",
+    ]);
+    // 插件配置是只读投影，绝不写进用户 mcp.json。
+    const file = readFileSync(configPath, "utf8");
+    assert.match(file, /"user"/);
+    assert.doesNotMatch(file, /plugin:demo:main/);
+
+    const snapshot = await service.list();
+    const pluginRow = snapshot.servers.find((server) => server.name === "plugin:demo:main");
+    assert.equal(pluginRow?.source, "plugin");
+    assert.equal(pluginRow?.pluginId, "demo@market");
+    assert.equal(pluginRow?.pluginName, "demo");
+    assert.equal(snapshot.servers.find((server) => server.name === "user")?.source, "user");
+
+    adapter.revalidated = [];
+    await service.probe();
+    assert.deepEqual(adapter.revalidated.sort(), ["plugin:demo:main", "user"]);
+
+    pluginEntries = {};
+    await service.reloadPluginServers();
+    assert.deepEqual(Object.keys(adapter.connected.at(-1)!), ["user"]);
+    assert.equal(
+      (await service.list()).servers.some((server) => server.source === "plugin"),
+      false,
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

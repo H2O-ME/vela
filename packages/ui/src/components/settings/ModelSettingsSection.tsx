@@ -61,8 +61,7 @@ export function ModelSettingsSection({ onDirtyChange, highlightedSettingId, sear
     ? catalog.entries.length ? "正在使用上次的能力目录" : "能力目录暂不可用" : "模型能力自动匹配";
   return (
     <div className="@container/models min-w-0 space-y-4">
-      <header className="flex flex-wrap items-start justify-between gap-3">
-        <p className="min-w-0 flex-[1_1_16rem] text-ui-base leading-6 text-foreground-subtle">{t("settings.modelProviderDescription")}</p>
+      <header className="flex flex-wrap items-center justify-end gap-3">
         <div className="flex shrink-0 flex-wrap items-center gap-2">
           <CloudModelSetupEntry disabled={dirty} />
           <Button

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Check, ChevronDown, Eye, EyeOff, KeyRound, LoaderCircle, Trash2 } from "lucide-react";
+import { Check, ChevronDown, Eye, EyeOff, LoaderCircle, Trash2 } from "lucide-react";
 import { checkEndpointUrl, type ModelsCatalogState, type ProviderKind, type ProviderModel, type ProviderView } from "@vela/shared";
 import { useVelaServices, useVelaStore } from "../../store/StoreProvider.js";
 import { t } from "../../i18n/messages.js";
@@ -104,7 +104,6 @@ export function ProviderDetailForm({ provider, catalog, onSaved, onDeleted, onCa
     }
   }
 
-  const status = provider?.apiKeyUnavailable ? "密钥不可用" : !provider?.hasApiKey ? "未配置密钥" : "已配置密钥";
   const title = provider?.name ?? t("vela.settings.providerNewTitle");
   return (
     <section className="@container/detail flex min-w-0 flex-col gap-3 p-4 pb-20 sm:p-6 sm:pb-24" aria-label={title}>
@@ -138,7 +137,6 @@ export function ProviderDetailForm({ provider, catalog, onSaved, onDeleted, onCa
             disabled={busy} onChange={(e) => setBaseUrl(e.target.value)}
             placeholder={kind === "anthropic" ? "https://api.anthropic.com" : "https://api.openai.com/v1"}
             className={cn(settingsInputClass, highlightedSettingId === "provider-base-url" && "task-search-result-highlight")} />
-          <p className="mt-1.5 text-ui-sm text-foreground-subtle">{t("vela.settings.providerBaseUrlHint")}</p>
         </div>
         <div>
           <label htmlFor="provider-api-format" className="mb-1 block text-ui-base text-foreground-subtle">
@@ -167,8 +165,7 @@ export function ProviderDetailForm({ provider, catalog, onSaved, onDeleted, onCa
 
       <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-border pt-3">
         <span role="status" className="mr-auto min-w-0 text-ui-caption text-foreground-subtle">
-          {dirty ? t("vela.settings.providerDirtyHint") : saved ? <span className="flex items-center gap-1"><Check className="size-4 text-success" />已保存</span>
-            : provider ? `${status} · 已启用 ${models.filter((model) => model.enabled).length} 个模型` : null}
+          {dirty ? t("vela.settings.providerDirtyHint") : saved ? <span className="flex items-center gap-1"><Check className="size-4 text-success" />已保存</span> : null}
         </span>
         {provider && !provider.isBuiltin && (
           <Button variant="ghost" className="text-destructive hover:bg-danger-surface hover:text-destructive" disabled={busy} onClick={() => setConfirmDelete(true)}>
@@ -206,10 +203,11 @@ function KeyField({ value, onChange, provider, disabled, highlighted }: {
           {visible ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
         </Button>
       </div>
-      <p className="mt-2 flex items-start gap-1.5 text-ui-sm leading-5 text-foreground-subtle">
-        <KeyRound className="mt-0.5 size-3.5 shrink-0" />
-        {provider?.apiKeyUnavailable ? `${t("vela.error.credentialUnavailable")} 保存新密钥会替换旧凭据。` : "密钥保存在本机。保存连接后会自动拉取模型列表。"}
-      </p>
+      {provider?.apiKeyUnavailable ? (
+        <p className="mt-2 text-ui-sm leading-5 text-foreground-subtle" role="status">
+          {t("vela.error.credentialUnavailable")} 保存新密钥会替换旧凭据。
+        </p>
+      ) : null}
     </div>
   );
 }

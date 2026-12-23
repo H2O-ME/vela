@@ -117,10 +117,17 @@
     刷新失败保留快照）。默认播种三市场：`zcode-plugins-official`、
     `claude-plugins-official`、`vela-plugins`（`H2O-ME/vela-plugins`）。
     存储在 `<userData>/plugins/`（**不与 ZCode 共用 `~/.zcode` 目录**，
-    文件名与 JSON 形状同构、目录互不读写）。启用插件的 skills/commands 已接
-    运行时投影；**未做**：插件 hooks 子系统、插件 MCP server 运行时、
-    插件 `ui.surfaces` 面板、`userConfig` 表单、workspace 作用域安装
-    （服务层显式拒绝，不静默降级）。后续补 hooks/MCP 时按本条契约扩展，
+    文件名与 JSON 形状同构、目录互不读写）。启用插件的 skills/commands/
+    agents/MCP 已接运行时投影：agent 以规范名 `<plugin-name>:<agent>` 与唯一
+    裸名别名进入子智能体清单（设置页按插件分组只读展示 `pluginAgents`）；
+    插件 MCP 从 `.mcp.json` 与 manifest `mcpServers` 合并解析，命名空间化为
+    `plugin:<plugin-name>:<server>` 后与用户 `mcp.json` 合并连接（用户同名优先，
+    名称含 `${ZCODE_PLUGIN_ROOT}` / `${CLAUDE_PLUGIN_ROOT}` / `*_PLUGIN_DATA` /
+    `*_PROJECT_DIR` / `${user_config.*}` 变量展开），插件启停/安装/卸载后自动
+    重连；设置页 MCP 列表按插件分组只读展示并保留连接状态。组件枚举同口径
+    合并 `hooks/hooks.json` 与 `.mcp.json`。**未做**：插件 hooks 执行、插件
+    `ui.surfaces` 面板、`userConfig` 表单与持久化、workspace 作用域安装
+    （服务层显式拒绝，不静默降级）。后续补 hooks/UI 时按本条契约扩展，
     禁止在 UI 里自造插件运行逻辑。
     界面层（2026-12-13 收口）：市场页是主视图（替换中间对话列，侧栏保留），
     顶栏在市场视图下只剩窗口 chrome；任何任务导航（点任务行/新建/切项目/

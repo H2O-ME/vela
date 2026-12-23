@@ -2,7 +2,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import type { AgentProfile } from "./profiles.js";
 import type { ISubagentsService } from "./contract.js";
-import { createSubagentsService } from "./agents-service.js";
+import { createSubagentsService, type PluginAgentRootGroup } from "./agents-service.js";
 import { toRuntimeAgentProfile } from "./profiles.js";
 
 /**
@@ -23,6 +23,8 @@ export interface SubagentWiringInput {
   /** 用户主目录（可被测试指向临时目录）。 */
   homeDirectory?: string;
   workspaceRoots?: () => string[];
+  /** 启用插件的 agent 目录投影（Host 插件服务注入）。 */
+  pluginAgentRoots?: () => Promise<PluginAgentRootGroup[]>;
 }
 
 export interface SubagentWiring {
@@ -42,7 +44,12 @@ export function createSubagentWiring(input: SubagentWiringInput = {}): SubagentW
   const homeDirectory = input.homeDirectory ?? homedir();
   const userAgentsDir = join(homeDirectory, ".zcode", "agents");
   const stateFilePath = join(homeDirectory, ".zcode", "v2", "agents-state.json");
-  const service = createSubagentsService({ userAgentsDir, stateFilePath, workspaceRoots: input.workspaceRoots });
+  const service = createSubagentsService({
+    userAgentsDir,
+    stateFilePath,
+    workspaceRoots: input.workspaceRoots,
+    ...(input.pluginAgentRoots ? { pluginAgentRoots: input.pluginAgentRoots } : {}),
+  });
   return {
     service,
     userAgentsDir,

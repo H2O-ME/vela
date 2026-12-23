@@ -95,8 +95,67 @@ export function resolveWorkspaceAgentsDir(workspacePath: string): string {
   return join(workspacePath, ".zcode", "agents");
 }
 
+export interface PluginAgentRootGroup {
+  pluginId: string;
+  pluginName: string;
+  rootPaths: string[];
+}
+
 export interface SubagentsServiceDeps extends AgentStorageOptions {
   workspaceRoots?: () => string[];
+  /** 启用插件的 agent 目录投影（由 Host 插件服务注入；只读运行期发现）。 */
+  pluginAgentRoots?: () => Promise<PluginAgentRootGroup[]>;
+}
+
+interface DiscoveredPluginAgent {
+  bareName: string;
+  agent: AgentSummary;
+}
+
+/**
+ * 插件贡献的 agent 只读发现（照 ZCode `discoverPluginAgents` 子集）。
+ *
+ * 插件根已由 Host 插件服务按启用态投影好（`pluginAgentRoots`）；这里只把
+ * 每个 Markdown 解析成规范名 `<plugin-name>:<agent>`、稳定 id
+ * `plugin:<pluginId>:<agent>` 与 `source: "plugin"` 的只读 AgentSummary。
+ * 文件读写失败只记诊断，不影响其它 profile。
+ */
+async function discoverPluginAgents(
+  deps: SubagentsServiceDeps,
+  diagnostics: AgentDiagnostic[],
+): Promise<DiscoveredPluginAgent[]> {
+  if (!deps.pluginAgentRoots) return [];
+  let groups: PluginAgentRootGroup[];
+  try {
+    groups = await deps.pluginAgentRoots();
+  } catch {
+    return [];
+  }
+  const items: DiscoveredPluginAgent[] = [];
+  for (const group of groups) {
+    for (const rootPath of group.rootPaths) {
+      const agents = await discoverAgentsUnderRoot({
+        rootPath,
+        scope: "user",
+        diagnostics,
+      });
+      for (const agent of agents) {
+        items.push({
+          bareName: agent.name,
+          agent: {
+            ...agent,
+            id: `plugin:${group.pluginId}:${agent.name.toLowerCase()}`,
+            name: `${group.pluginName}:${agent.name}`,
+            source: "plugin",
+            readOnly: true,
+            pluginId: group.pluginId,
+            pluginName: group.pluginName,
+          },
+        });
+      }
+    }
+  }
+  return items.sort((left, right) => left.agent.name.localeCompare(right.agent.name));
 }
 
 export function createSubagentsService(
@@ -137,12 +196,38 @@ export function createSubagentsService(
           })
         ).sort((left, right) => left.name.localeCompare(right.name))
       : [];
+    const pluginDiscovery = await discoverPluginAgents(deps, diagnostics);
+
+    // 插件规范名（<plugin-name>:<agent>）始终进入运行期；裸名只在无冲突时
+    // 作为同一文件的调用别名暴露（ZCode plugin-bundled agents 同规则），
+    // 设置页只展示 `pluginAgents`（一文件一条）避免重复行。
+    const reservedNames = new Set([
+      ...builtInAgents.map((agent) => agent.name),
+      ...userAgents.map((agent) => agent.name),
+      ...workspaceAgents.map((agent) => agent.name),
+    ]);
+    const bareCounts = new Map<string, number>();
+    for (const item of pluginDiscovery) {
+      bareCounts.set(item.bareName, (bareCounts.get(item.bareName) ?? 0) + 1);
+    }
+    const pluginRuntimeAgents: AgentSummary[] = [];
+    for (const item of pluginDiscovery) {
+      pluginRuntimeAgents.push(item.agent);
+      if (bareCounts.get(item.bareName) === 1 && !reservedNames.has(item.bareName)) {
+        pluginRuntimeAgents.push({
+          ...item.agent,
+          id: `plugin:${item.agent.pluginId}:alias:${item.bareName.toLowerCase()}`,
+          name: item.bareName,
+        });
+      }
+    }
 
     const agents = attachAgentEnabledState(
       applyAgentRuntimePrecedence([
         ...builtInAgents,
         ...userAgents,
         ...workspaceAgents,
+        ...pluginRuntimeAgents,
       ]),
       state,
     );
@@ -151,6 +236,10 @@ export function createSubagentsService(
       agents,
       userAgents: agents.filter(
         (agent) => agent.source === "user" && agent.scope === "user",
+      ),
+      pluginAgents: attachAgentEnabledState(
+        pluginDiscovery.map((item) => item.agent),
+        state,
       ),
       capability,
       diagnostics,

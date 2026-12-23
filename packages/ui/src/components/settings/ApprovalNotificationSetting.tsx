@@ -39,7 +39,6 @@ export function ApprovalNotificationSetting({
   }
   return (
     <SettingsRow settingId={settingId} searchHighlighted={searchHighlighted} label={t("approval.notifications.title")}
-      description={t("approval.notifications.description")}
       control={<Toggle label={t("approval.notifications.title")} checked={enabled === true}
         disabled={enabled === null || saving} onChange={(next) => void change(next)} />}
       detail={error ? <span role="alert">{error}</span> : undefined}

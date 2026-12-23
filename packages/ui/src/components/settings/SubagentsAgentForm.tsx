@@ -151,9 +151,6 @@ export function AgentFormView({
         <h3 className="text-ui-xl font-semibold text-[var(--color-foreground)]">
           {editing ? t("subagentsSettings.edit") : t("subagentsSettings.addNew")}
         </h3>
-        <p className="text-ui-base text-[var(--color-foreground-subtle)]">
-          {editing ? t("subagentsSettings.editDescription") : t("subagentsSettings.addDescription")}
-        </p>
       </div>
 
       {error ? (
@@ -166,7 +163,6 @@ export function AgentFormView({
       <div className="grid gap-4 md:grid-cols-[minmax(12rem,14rem)_auto_minmax(0,1fr)] md:items-start">
         <Field
           label={t("subagentsSettings.form.name")}
-          hint={t("subagentsSettings.form.nameHint")}
           error={nameError}
         >
           <input
@@ -283,13 +279,13 @@ export function AgentFormView({
               <option value="custom">{t("subagentsSettings.toolsMode.custom")}</option>
             </select>
           </SelectShell>
-          <span className="min-w-0 text-ui-base text-[var(--color-foreground-subtle)]">
-            {draft.toolsMode === "all"
-              ? t("subagentsSettings.form.toolsAllHint")
-              : t("subagentsSettings.toolsSelected", {
-                  count: String(selectedTools.length),
-                })}
-          </span>
+          {draft.toolsMode === "custom" ? (
+            <span className="min-w-0 text-ui-base text-[var(--color-foreground-subtle)]">
+              {t("subagentsSettings.toolsSelected", {
+                count: String(selectedTools.length),
+              })}
+            </span>
+          ) : null}
         </div>
         {draft.toolsMode === "custom" ? (
           <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-background)] p-1">

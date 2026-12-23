@@ -185,14 +185,9 @@ async function collectSkillComponents(
   return items;
 }
 
-/** hook 事件名（manifest.hooks 形状；只展示名，不构造执行体）。 */
-function collectHookEvents(manifest: PluginManifestLike | null): string[] {
-  if (!manifest) return [];
-  const hooksField =
-    isRecord(manifest.hooks) && isRecord((manifest.hooks as Record<string, unknown>).hooks)
-      ? ((manifest.hooks as Record<string, unknown>).hooks as Record<string, unknown>)
-      : manifest.hooks;
-  if (!isRecord(hooksField)) return [];
+/** hook 事件名（已合并的 hooks 记录；只展示名，不构造执行体）。 */
+function collectHookEvents(hooksField: Record<string, unknown> | null): string[] {
+  if (!hooksField) return [];
   const seen = new Set<string>();
   const names: string[] = [];
   for (const event of Object.keys(hooksField)) {
@@ -204,12 +199,111 @@ function collectHookEvents(manifest: PluginManifestLike | null): string[] {
   return names;
 }
 
-/** mcp server 名单（manifest.mcpServers 的键）。 */
-function collectMcpNames(manifest: PluginManifestLike | null): string[] {
-  if (!manifest || !isRecord(manifest.mcpServers)) return [];
-  return Object.keys(manifest.mcpServers)
-    .map((name) => name.trim())
-    .filter((name) => name.length > 0);
+function extractHookMap(value: unknown): Record<string, unknown> | null {
+  if (!isRecord(value)) return null;
+  if (isRecord(value.hooks)) return value.hooks;
+  return value;
+}
+
+/**
+ * 读插件 hook 配置：`hooks/hooks.json` 与 manifest `hooks` 合并（与 ZCode
+ * `plugins/describe` 的 hook 枚举口径一致）。manifest `hooks` 可以是内联对象
+ * 或指向 JSON 文件的相对路径；文件都缺失/损坏时返回 null，不阻断插件加载。
+ */
+export async function readPluginHooksConfig(
+  rootPath: string,
+  manifest: Record<string, unknown> | null,
+): Promise<Record<string, unknown> | null> {
+  const merged: Record<string, unknown> = {};
+  const fileMap = extractHookMap(await readJsonUnderRoot(rootPath, "hooks/hooks.json"));
+  if (fileMap) Object.assign(merged, fileMap);
+  const declared = manifest?.hooks;
+  if (typeof declared === "string") {
+    const resolved = resolveInside(rootPath, declared.replace(/^\.\//, ""));
+    if (resolved) {
+      const declaredMap = extractHookMap(await readJsonFile(resolved));
+      if (declaredMap) Object.assign(merged, declaredMap);
+    }
+  } else {
+    const declaredMap = extractHookMap(declared);
+    if (declaredMap) Object.assign(merged, declaredMap);
+  }
+  return Object.keys(merged).length > 0 ? merged : null;
+}
+
+/** 从 `.mcp.json` / manifest.mcpServers 读取到的单条 MCP 配置（未展开变量）。 */
+export interface PluginMcpSource {
+  name: string;
+  config: unknown;
+  sourcePath: string;
+}
+
+function extractMcpServerMap(value: unknown): Record<string, unknown> | null {
+  if (!isRecord(value)) return null;
+  if (isRecord(value.mcpServers)) return value.mcpServers;
+  const values = Object.values(value);
+  if (values.length > 0 && values.every((item) => isRecord(item))) {
+    return value;
+  }
+  return null;
+}
+
+async function readJsonFile(path: string): Promise<unknown> {
+  try {
+    return JSON.parse(await readFile(path, "utf8")) as unknown;
+  } catch {
+    return undefined;
+  }
+}
+
+async function readJsonUnderRoot(rootPath: string, relativePath: string): Promise<unknown> {
+  const resolved = resolveInside(rootPath, relativePath);
+  if (!resolved) return undefined;
+  return readJsonFile(resolved);
+}
+
+/**
+ * 读插件 MCP 配置：根目录 `.mcp.json` 与 manifest `mcpServers` 合并。
+ *
+ * 两者在同一 server 名上冲突时 manifest 内联声明优先（manifest 是插件作者
+ * 对本插件的显式覆盖）；manifest `mcpServers` 也支持指向相对 JSON 文件
+ * （Claude 插件常见 `mcpServers: "./.mcp.json"`）。路径一律夹在插件根内。
+ */
+export async function readPluginMcpConfigEntries(
+  rootPath: string,
+  manifest: Record<string, unknown> | null,
+): Promise<PluginMcpSource[]> {
+  const entries = new Map<string, PluginMcpSource>();
+  const add = (map: Record<string, unknown> | null, sourcePath: string): void => {
+    if (!map) return;
+    for (const [rawName, config] of Object.entries(map)) {
+      const name = rawName.trim();
+      if (!name || !isRecord(config)) continue;
+      entries.set(name, { name, config, sourcePath });
+    }
+  };
+  const rootMcpPath = join(rootPath, ".mcp.json");
+  add(extractMcpServerMap(await readJsonFile(rootMcpPath)), rootMcpPath);
+  const declared = manifest?.mcpServers;
+  if (typeof declared === "string") {
+    const resolved = resolveInside(rootPath, declared.replace(/^\.\//, ""));
+    if (resolved) {
+      add(extractMcpServerMap(await readJsonFile(resolved)), resolved);
+    }
+  } else {
+    add(extractMcpServerMap(declared), "plugin.json#mcpServers");
+  }
+  return [...entries.values()];
+}
+
+/** mcp server 名单（`.mcp.json` + manifest.mcpServers 合并后的键）。 */
+async function collectMcpNames(
+  rootPath: string,
+  manifest: PluginManifestLike | null,
+): Promise<string[]> {
+  return (await readPluginMcpConfigEntries(rootPath, manifest)).map(
+    (entry) => entry.name,
+  );
 }
 
 /**
@@ -234,10 +328,11 @@ export async function enumeratePluginComponents(
   const skillItems = await collectSkillComponents(rootPath, manifest?.skills);
   if (skillItems.length > 0) groups.push({ kind: "skill", items: skillItems });
 
-  const hookItems = collectHookEvents(manifest).map((name) => ({ name }));
+  const hookItems = collectHookEvents(await readPluginHooksConfig(rootPath, manifest))
+    .map((name) => ({ name }));
   if (hookItems.length > 0) groups.push({ kind: "hook", items: hookItems });
 
-  const mcpItems = collectMcpNames(manifest).map((name) => ({ name }));
+  const mcpItems = (await collectMcpNames(rootPath, manifest)).map((name) => ({ name }));
   if (mcpItems.length > 0) groups.push({ kind: "mcp", items: mcpItems });
 
   return groups;

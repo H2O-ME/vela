@@ -45,7 +45,7 @@ import { FileService } from "#src/file/service.js";
 import { IGitService } from "#src/git/contract.js";
 import { GitServiceImpl } from "#src/git/service.js";
 import { IMcpService } from "#src/mcp/service.js";
-import { McpServiceImpl } from "#src/mcp/impl.js";
+import { createHostMcpRuntime } from "#src/mcp/host-runtime.js";
 import { IProjectService } from "#src/project/contract.js";
 import { ProjectService } from "#src/project/service.js";
 import { IProviderService } from "#src/provider/contract.js";
@@ -63,7 +63,7 @@ import { createSubagentWiring } from "#src/subagent/wiring.js";
 import { SubagentService } from "#src/subagent/service.js";
 import { createSubagentStopWiring } from "#src/subagent/stop-wiring.js";
 import { IPluginsService } from "#src/plugins/contract.js";
-import { createPluginsService } from "#src/plugins/service.js";
+import { createHostPluginRuntime } from "#src/plugins/host-runtime.js";
 import { ITerminalService } from "#src/terminal/contract.js";
 import { TerminalServiceImpl } from "#src/terminal/service.js";
 import { ServiceCollection } from "#src/collection.js";
@@ -77,8 +77,6 @@ import { GitService } from "#src/git-service.js";
 import { TerminalService } from "#src/terminal-service.js";
 import { ensureUserDataDir, resolveAppPaths } from "#src/app-paths.js";
 import { createServiceLogger } from "#src/service-logger.js";
-import { McpAdapter } from "#src/mcp-adapter.js";
-import { loadMcpConfig } from "#src/mcp-config.js";
 
 /**
  * Host：把仓储、运行时与协议装配成一个可运行的 RPC 端点。
@@ -197,33 +195,29 @@ export async function createHost(
   const terminal = new TerminalService();
   const attachments = new AttachmentStore(paths.attachmentsDir);
 
-  // MCP 配置是权威来源，启动时连接一次；单个服务器失败只记 failed，不拖垮 Host。
-  const mcpConfig = loadMcpConfig(paths.mcpFile);
-  if (mcpConfig.error) {
-    hostLogger.warn("mcp config invalid", { error: mcpConfig.error });
-  }
+  // 插件运行时先构造：MCP 要读它的启用投影，技能/命令/子代理发现也共享同一份。
+  const userHomeDirectory = options.homeDirectory ?? homedir();
+  const pluginRuntime = createHostPluginRuntime({
+    pluginsDir: paths.pluginsDir,
+    cliConfigFile: paths.cliConfigFile,
+    homeDirectory: userHomeDirectory,
+    projectDirectory: () => projectsRepo.list()[0]?.rootPath ?? userHomeDirectory,
+  });
+  const pluginsServiceImpl = pluginRuntime.service;
   const mcpLogger = createServiceLogger("vela-mcp");
-  const mcp = new McpAdapter({
-    // 适配器内部按白名单过滤，Host 只交出自己的环境；不把整个 process.env
-    // 直接塞进子进程（与 bash 工具同一套边界）。
-    env: process.env,
+  const mcpRuntime = createHostMcpRuntime({
+    mcpFile: paths.mcpFile,
+    pluginServers: () => pluginRuntime.resolveMcpServerEntries(),
     logger: {
       info: (message, data) => mcpLogger.info(message, data),
       warn: (message, data) => mcpLogger.warn(message, data),
     },
   });
-  // 桌面启动不依赖外部 MCP 的握手速度，设置页可直接读取 connecting 状态。
-  const initialMcpConnection = mcp.connectConfiguredServers(mcpConfig.servers).catch((error: unknown) => {
-    mcpLogger.warn("initial MCP connection interrupted", { error: String(error) });
+  const mcp = mcpRuntime.adapter;
+  // 插件安装/启停/卸载后重算插件 MCP 集合并重连（与用户保存共用写队列）。
+  pluginRuntime.onDidChange(() => {
+    void mcpRuntime.service.reloadPluginServers().catch(() => undefined);
   });
-
-  // 插件服务先构造（技能发现要读它的启用投影；见下方 extraSkillRoots 注入）。
-  const pluginsServiceImpl = createPluginsService({
-    pluginsDir: paths.pluginsDir,
-    cliConfigFile: paths.cliConfigFile,
-    homeDirectory: options.homeDirectory ?? homedir(),
-  });
-  const userHomeDirectory = options.homeDirectory ?? homedir();
 
   // 技能服务与 `SkillPort` 一起构造（端口依赖服务的发现逻辑，
   // 分开构造会让设置页与 Skill 工具看到不同技能集）。
@@ -263,6 +257,12 @@ export async function createHost(
   const subagentWiring = createSubagentWiring({
     homeDirectory: userHomeDirectory,
     workspaceRoots: () => projectsRepo.list().map((project) => project.rootPath),
+    pluginAgentRoots: async () =>
+      (await pluginRuntime.listEnabledPluginProjections()).map((projection) => ({
+        pluginId: projection.pluginId,
+        pluginName: projection.name,
+        rootPaths: projection.agentRoots,
+      })),
   });
   const subagentsService = subagentWiring.service;
   const subagentService = new SubagentService({
@@ -409,7 +409,7 @@ export async function createHost(
       listExternalReadGrants: { params: schemas.sessionId, result: schemas.externalReadGrants },
       revokeExternalReadGrant: { params: schemas.revokeExternalRead, result: okResult },
     })
-    .register(IMcpService, new McpServiceImpl(paths.mcpFile, mcp, initialMcpConnection), {
+    .register(IMcpService, mcpRuntime.service, {
       list: {},
       // 显式探活：与 list 同样无参，返回探活后的快照。
       probe: {},
@@ -546,7 +546,7 @@ export async function createHost(
     fileService.dispose();
     try {
       const results = await Promise.allSettled([
-        subagentService.close(), runtime.dispose(), mcp.close(),
+        subagentService.close(), runtime.dispose(), mcpRuntime.adapter.close(),
         ...[...connectionTerminals].map((service) => service.disposeAll()),
       ]);
       for (const result of results) {

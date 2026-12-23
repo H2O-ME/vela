@@ -20,6 +20,7 @@ import {
 } from "../../lib/keyboardShortcuts.js";
 import { t, type MessageId } from "../../i18n/messages.js";
 import { WindowControls } from "../WindowControls.js";
+import { VelaLogoBadge } from "../VelaLogo.js";
 import { Button } from "../ui/button.js";
 import { ConfirmDialog } from "../ui/prompt-dialog.js";
 import { SettingsSearch } from "./SettingsSearch.js";
@@ -234,6 +235,18 @@ export function SettingsPage({
       aria-label={t("settings.title")}
       className="fixed inset-0 z-50 grid h-full w-full grid-cols-[68px_minmax(0,1fr)] grid-rows-[minmax(0,1fr)] overflow-hidden bg-background-win-alt outline-none lg:grid-cols-[268px_minmax(0,1fr)]"
     >
+      {/* 标题栏徽标照 ZCode `WindowsTopLeftLogo`：left-1 top-1 ml-px px-3 + size-5，
+          中心落在窗口左缘 27px，与主侧栏徽标同一位置；设置页无收起动作，仅作静态标记。 */}
+      <div className="absolute left-1 top-1 z-20 mt-px ml-px flex h-12 items-center px-3 app-drag">
+        <span
+          role="img"
+          aria-label="Vela"
+          className="pointer-events-none flex size-5 items-center justify-center select-none"
+        >
+          <VelaLogoBadge />
+        </span>
+      </div>
+
       {/* ZCode 的窗控容器带 px-2：图标组离窗口右沿约 20px，
           不是紧贴 6px 外沿。少了这段留白，关闭按钮会显得被边框挤住。 */}
       <div className="absolute right-1.5 top-1.5 z-30 flex h-12 items-center gap-0.5 px-2 app-no-drag">
