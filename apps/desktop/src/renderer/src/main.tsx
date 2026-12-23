@@ -19,9 +19,10 @@ import "@vela/ui/styles.css";
  * Renderer 入口。
  *
  * 启动顺序是被刻意设计的：
- * 1. 先应用主题（避免白闪）。
- * 2. 等待主进程投递 MessagePort。
- * 3. 用该 port 建立 RPC 连接，再挂载 UI。
+ * 1. 先应用平台标记、主题与字号（避免白闪和首帧跳变）。
+ * 2. 首帧保持 index.html 的窗口底色，不渲染开屏/启动插画，避免每次启动
+ *    一闪而过的 BootScreen。
+ * 3. 等待主进程投递 MessagePort 后用该 port 建立 RPC 连接，直接挂载 UI。
  *
  * 等待 port 而不是"边渲染边连"的原因：UI 首屏就要拉项目列表，
  * 如果连接尚未建立，用户会看到一个错误的空状态，然后数据突然出现。
@@ -31,29 +32,24 @@ const container = document.getElementById("root");
 if (!container) throw new Error("Root container missing");
 
 const root = createRoot(container);
-root.render(
-  <StrictMode>
-    <BootScreen message="正在启动 Vela…" />
-  </StrictMode>,
+
+// 平台标记必须在首帧前落到 <html>：工作区面板圆角/外沿留白按平台切换
+// （Windows 6px，macOS/Linux 12px），晚一帧会出现圆角跳变。
+const platform = window.vela?.platform ?? "web";
+document.documentElement.classList.add(
+  `platform-${platform}`,
+  "platform-desktop",
 );
+
+// 主题偏好由用户在设置页选择（system/light/dark），存储于 renderer 本地。
+applyThemePreference(readThemePreference());
+watchSystemTheme();
+// 界面字号同样在首帧前应用：晚一帧会让整页从 14px 跳到偏好值。
+applyUiFontSizePx(readUiFontSizePx());
 
 void boot();
 
 async function boot(): Promise<void> {
-  // 平台标记必须在首帧前落到 <html>：工作区面板圆角/外沿留白按平台切换
-  // （Windows 6px，macOS/Linux 12px），晚一帧会出现圆角跳变。
-  const platform = window.vela?.platform ?? "web";
-  document.documentElement.classList.add(
-    `platform-${platform}`,
-    "platform-desktop",
-  );
-
-  // 主题偏好由用户在设置页选择（system/light/dark），存储于 renderer 本地。
-  applyThemePreference(readThemePreference());
-  watchSystemTheme();
-  // 界面字号同样在首帧前应用：晚一帧会让整页从 14px 跳到偏好值。
-  applyUiFontSizePx(readUiFontSizePx());
-
   let hostExited = false;
   window.velaHostEvents?.onExited(() => {
     hostExited = true;

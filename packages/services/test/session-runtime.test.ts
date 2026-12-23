@@ -412,7 +412,57 @@ test("session permission rules survive turn boundary (ZCode sessionRules lifetim
   }
 });
 
-test("external file reads require their own revocable session grant even in yolo mode", async () => {
+test("external file reads follow permission mode: yolo/guarded auto-allow, build asks", async () => {
+  const folder = join(dir, randomUUID());
+  mkdirSync(folder);
+  const outside = join(folder, "external.md");
+  writeFileSync(outside, "mode-marker");
+  const read = (id: string): StreamEvent[] => [
+    { type: "toolCall.start", toolName: "Read", toolCallId: id },
+    { type: "toolCall.input", toolCallId: id, input: { file_path: outside } },
+    { type: "finish", reason: "toolUse" },
+  ];
+  const done: StreamEvent[] = [{ type: "text.delta", text: "done" }, { type: "finish", reason: "stop" }];
+  const provider = scriptedProvider([
+    read("read_yolo"), done,
+    read("read_guarded"), done,
+    read("read_build"), done,
+  ]);
+  const harness = await createHarness(provider);
+  const { runtime, sessionId, sessions, frames } = harness;
+  const service = new AgentService(runtime);
+  try {
+    for (const mode of ["yolo", "guarded"] as const) {
+      sessions.patch(sessionId, { permissionMode: mode });
+      await runtime.startTurn(sessionId, `read in ${mode}`);
+      assert.deepEqual(pendingFromFrames(frames), [], `${mode} must not ask for external reads`);
+      assert.match(
+        JSON.stringify(provider.calls.at(-1)!.messages),
+        /mode-marker/,
+        `${mode} must execute the external read`,
+      );
+      assert.deepEqual(await service.listExternalReadGrants({ sessionId }), []);
+    }
+
+    // build：项目外只读仍走一次性 ExternalReadScope 审批，拒绝即不读取。
+    sessions.patch(sessionId, { permissionMode: "build" });
+    const buildTurn = runtime.startTurn(sessionId, "read in build");
+    await waitFor(() => pendingFromFrames(frames).length === 1);
+    const pending = pendingFromFrames(frames)[0]!;
+    assert.equal(pending.payload.externalRead?.kind, "file");
+    await service.respondPermission({ sessionId, interactionId: pending.interactionId, decision: "deny" });
+    await buildTurn;
+    const denied = provider.calls.at(-1)!.messages.find(
+      (entry) => entry.role === "tool" && entry.toolCallId === "read_build",
+    );
+    assert.match(JSON.stringify(denied), /permission_denied/);
+    assert.deepEqual(await service.listExternalReadGrants({ sessionId }), []);
+  } finally {
+    harness.dispose();
+  }
+});
+
+test("external file reads in build mode require their own revocable session grant", async () => {
   const folder = join(dir, randomUUID());
   mkdirSync(folder);
   const outside = join(folder, "external.md");
@@ -434,7 +484,7 @@ test("external file reads require their own revocable session grant even in yolo
   const { runtime, sessionId, sessions, frames } = harness;
   const service = new AgentService(runtime);
   try {
-    sessions.patch(sessionId, { permissionMode: "yolo" });
+    sessions.patch(sessionId, { permissionMode: "build" });
     const first = runtime.startTurn(sessionId, "read");
     await waitFor(() => pendingFromFrames(frames).length === 1);
     const request = pendingFromFrames(frames)[0]!;

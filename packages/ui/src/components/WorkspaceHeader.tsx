@@ -1,7 +1,6 @@
 import { useRef, useState } from "react";
 import {
   AlertCircle,
-  ChevronRight,
   Copy,
   Ellipsis,
   Folder,
@@ -67,8 +66,10 @@ export function WorkspaceHeader({
   return (
     <header
       className={cn(
-        "relative flex h-12 w-full flex-none items-center justify-between gap-2 border-b p-2 app-drag",
-        pluginStore || sidePaneOpen ? "border-border bg-header" : "border-transparent bg-background",
+        // 照 ZCode WorkspaceHeader：顶栏始终落在面板背景色上（不再用白色 bg-header 盖一条），
+        // 任务态底边是 border-border/50，草稿态透明。
+        "relative flex h-12 w-full flex-none items-center justify-between gap-2 border-b bg-background p-2 app-drag",
+        pluginStore ? "border-border" : hasStartedTask ? "border-border/50" : "border-transparent",
       )}
     >
       {pluginStore ? (
@@ -105,10 +106,14 @@ export function WorkspaceHeader({
           {hasStartedTask ? (
             <>
               {workspacePath ? (
-                <span title={workspacePath} className="ml-1 hidden min-w-0 max-w-48 items-center gap-2 text-ui-caption text-foreground-subtle @min-[40rem]/conversation:flex">
-                  <Folder className="size-4 shrink-0" strokeWidth={1.8} />
-                  <span className="truncate">{projectName ?? workspacePath}</span>
-                  <ChevronRight aria-hidden className="size-3.5 shrink-0 text-foreground-subtlest" />
+                // 照 ZCode WorkspaceHeader：工作区上下文收成图标按钮（名称/路径交给 hover 提示），
+                // 侧面板挤压标题宽度时仍保留项目标识，不再整段面包屑突然消失。
+                <span
+                  title={`${projectName ?? workspacePath} · ${workspacePath}`}
+                  aria-label={`工作区 · ${projectName ?? workspacePath}`}
+                  className="ml-0.5 flex size-7 shrink-0 items-center justify-center text-foreground-subtle"
+                >
+                  <Folder className="size-4" strokeWidth={1.8} aria-hidden="true" />
                 </span>
               ) : null}
               <span title={title} className="min-w-0 truncate text-ui-base font-medium text-foreground">

@@ -29,13 +29,17 @@
 ## 已知偏离（按优先级）
 
 1. **权限规则引擎**（高）：Vela 只有会话级三档模式（`build` / `guarded` / `yolo`）
-   + `allow|deny` + 会话级规则。`guarded` 的"有风险"按 `sideEffect === "execute"`
-   判定。已实现：会话级 `ruleContent` 粒度（`permissionRuleScope`，WebFetch 走
+   + `allow|deny` + 会话级规则。`guarded` 已对齐 ZCode 的「YOLO 基础策略 + 危险命令
+   单次批准」：`guarded-command.ts` 覆盖 rm/系统存储/git 破坏性操作/rsync/find/CMD
+   删除/Robocopy 的有限文法，未命中或无法解析沿 YOLO 放行，且危险命令只给允许一次/
+   拒绝、不生成会话规则；子代理经父会话 broker 走同一模式与单次审批。已实现：
+   会话级 `ruleContent` 粒度（`permissionRuleScope`，WebFetch 走
    `domain:host`，规则带 `match: "exact"`）、Edit 规则命中 Write、审批选项由 Host
    生成、审批卡照 ZCode `PermissionDialog`。ZCode 仍有完整规则匹配引擎
    （glob / `escalate|modify`）与持久化 `permissionUpdates`（跨会话），Vela 未实现。
    外部路径只读授权（PR #1）：`ExternalReadScope` + `requestExternalRead`，
-   授权是一次性的，不落会话规则。
+   授权是一次性的，不落会话规则；跟随权限模式轴，`guarded`/`yolo` 自动放行，
+   `build` 才弹一次性只读授权。
 2. **MCP**（中）：配置管理服务 + 设置页分区、stdio/http/sse、`tools/list_changed`、
    探活+重连（`revalidateServer`）、failureKind 分类与技术详情 popover。
    仍无 OAuth、连接池租约、resource 订阅/elicitation/插件 UI。

@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useMemo, useRef } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { ArrowDown, LoaderCircle } from "lucide-react";
 import type { ConversationRow } from "@vela/shared";
@@ -171,6 +171,43 @@ export function ConversationTimeline({
   };
   const virtualRows = virtualizer.getVirtualItems();
   const totalVirtualSize = virtualizer.getTotalSize();
+  const [measuredLayoutRevision, commitMeasuredLayout] = useState(0);
+
+  // 首帧同步测高（照 ZCode ConversationTimeline 的批量测高提交）：ResizeObserver 的
+  // 测高提交默认晚一帧，首屏会先按估算高度绘制再跳一次（开屏一卡一顿）。这里在
+  // 绘制前测完已挂载轮次并提交坐标，重渲染一次把布局与吸底一次落位。
+  useLayoutEffect(() => {
+    if (!useVirtualHistory) return;
+    const root = scroller.current;
+    if (!root) return;
+    const nodes = root.querySelectorAll<HTMLElement>("[data-index]");
+    if (nodes.length === 0) return;
+    let changed = false;
+    for (const node of nodes) {
+      const index = Number(node.getAttribute("data-index"));
+      const unit = virtualizedUnits[index];
+      if (!unit || !Number.isFinite(index)) continue;
+      const height = measureElement(node, undefined);
+      const rendered = virtualRows.find((row) => row.index === index);
+      if (!rendered || Math.abs(rendered.size - height) > 0.5) {
+        virtualizer.resizeItem(index, height);
+        changed = true;
+      }
+    }
+    if (changed) commitMeasuredLayout((revision) => revision + 1);
+    if (stickRef.current) scrollToBottom();
+  }, [
+    commitMeasuredLayout,
+    measureElement,
+    measuredLayoutRevision,
+    scroller,
+    scrollToBottom,
+    stickRef,
+    useVirtualHistory,
+    virtualRows,
+    virtualizedUnits,
+    virtualizer,
+  ]);
 
   // Navigator 几何（照 ZCode turnNavigatorVirtualItems 同形）：
   // 虚拟行 start/size + live tail 的覆盖区间。live tail 不进 virtualizer

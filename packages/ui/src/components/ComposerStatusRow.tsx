@@ -84,7 +84,8 @@ export function ComposerStatusRow({ children }: { children: ReactNode }) {
 export function StatusCapsuleTitle({ title }: { title: string }) {
   const ref = useRef<HTMLSpanElement>(null);
   const [overflow, setOverflow] = useState(false);
-  useLayoutEffect(() => {
+  // 照 ZCode v4/ConversationStatusPanel：溢出淡出在首帧绘制后再测，不阻塞开屏提交。
+  useEffect(() => {
     const node = ref.current;
     if (!node) return;
     const measure = () => setOverflow(node.scrollWidth > node.clientWidth);

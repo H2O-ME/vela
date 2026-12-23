@@ -5,7 +5,7 @@ import { describeError } from "../lib/errors.js";
 import { isModelAvailable, pickDefaultModel } from "../lib/providerSelection.js";
 import { emptySessionProjection } from "./projection.js";
 import { beginNavigation, selectSessionAction } from "./sessionNavigation.js";
-import { forgetSession, releaseSession } from "./sessionDataLayer.js";
+import { forgetSession, releaseSession, waitForSessionSnapshot } from "./sessionDataLayer.js";
 import type { WorkbenchActions, WorkbenchState } from "./workbenchTypes.js";
 
 /**
@@ -87,7 +87,10 @@ export function createNavigationActions(
       }
       selection = selectionWithValidSession(selection, get().sessions);
       if (selection.sessionId !== null) {
-        await selectSessionAction(requireServices, get, set, selection.sessionId, undefined, navigation);
+        const result = await selectSessionAction(requireServices, get, set, selection.sessionId, undefined, navigation);
+        // 冷启动恢复等首帧快照落位后再放行工作台：否则会先挂一个「新任务」空壳
+        // （无标题、空时间线），等快照到达才填充，用户看到页面闪一下并跳到底部。
+        if (result === "selected") await waitForSessionSnapshot(selection.sessionId, navigation);
         return;
       }
       // 草稿落位：打开工作区目录并落草稿，不触发历史会话恢复。

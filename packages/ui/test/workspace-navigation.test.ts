@@ -88,6 +88,7 @@ interface FakeHost {
   deferNextCreate: { promise: Promise<Session>; resolve: (session: Session) => void } | null;
   deferNextOpen: { promise: Promise<void>; resolve: () => void } | null;
   dropSession: (sessionId: string) => void;
+  deliverSnapshot: (sessionId: string) => void;
 }
 
 function deferred<T>() {
@@ -102,6 +103,7 @@ function createFakeHost(opts: {
   projects: Project[];
   sessions: Session[];
   selection: ProjectSelection | null;
+  autoDeliverSnapshot?: boolean;
 }): FakeHost {
   const remembered: ProjectSelection[] = [];
   const opened: string[] = [];
@@ -201,7 +203,7 @@ function createFakeHost(opts: {
             listeners.set(sessionId, set);
           }
           set.add(listener);
-          queueMicrotask(() => deliver(sessionId));
+          if (opts.autoDeliverSnapshot !== false) queueMicrotask(() => deliver(sessionId));
           return {
             dispose() {
               set!.delete(listener);
@@ -233,6 +235,7 @@ function createFakeHost(opts: {
     dropSession(sessionId: string) {
       sessionList = sessionList.filter((s) => s.id !== sessionId);
     },
+    deliverSnapshot: deliver,
   };
 }
 
@@ -313,6 +316,33 @@ test("启动恢复：落位为有效会话时恢复该会话；落位为草稿�
   assert.equal(useWorkbench.getState().activeProjectId, "A");
   assert.equal(useWorkbench.getState().activeSessionId, "ses_a1");
   assert.deepEqual(host.remembered.at(-1), { projectId: "A", sessionId: "ses_a1" });
+});
+
+test("启动恢复：会话快照到达前不结束恢复，避免先挂空会话壳再填充", async (tctx) => {
+  const host = createFakeHost({
+    projects: [project("A", 100)],
+    sessions: [session("ses_a1", "A")],
+    selection: { projectId: "A", sessionId: "ses_a1" },
+    autoDeliverSnapshot: false,
+  });
+  setServiceAccess(host.services);
+  resetStore();
+  tctx.after(() => {
+    disposeSessionDataLayer();
+    setServiceAccess(null);
+  });
+
+  await useWorkbench.getState().loadProjects();
+  let restored = false;
+  const restoring = useWorkbench.getState().restoreInitialSelection().then(() => {
+    restored = true;
+  });
+  await flush();
+  assert.equal(restored, false);
+  assert.equal(useWorkbench.getState().activeSessionId, "ses_a1");
+  host.deliverSnapshot("ses_a1");
+  await restoring;
+  assert.equal(restored, true);
 });
 
 test("新任务页切工作区进草稿，A→B→A 不自动跳历史会话；同项目重复选择是无操作", async (tctx) => {

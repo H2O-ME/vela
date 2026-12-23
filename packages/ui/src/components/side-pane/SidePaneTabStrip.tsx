@@ -51,7 +51,7 @@ export function SidePaneTabStrip({
   }
 
   return (
-    <div className="flex h-12 min-w-0 shrink-0 items-center gap-1 border-b border-border bg-header px-2 app-drag">
+    <div className="flex h-12 min-w-0 shrink-0 items-center gap-1 border-b border-border/50 bg-background px-2 app-drag">
       <div
         {...tabList}
         role="tablist"

@@ -65,20 +65,34 @@ function renderableWindow(usage: SessionUsageState) {
   return ctx;
 }
 
-function formatCompactToken(value: number, maximumFractionDigits = 1): string {
-  if (!Number.isFinite(value)) return "";
-  return new Intl.NumberFormat(undefined, {
-    notation: Math.abs(value) >= 1000 ? "compact" : "standard",
-    maximumFractionDigits,
-    minimumFractionDigits: 0,
-  }).format(value);
+// Intl.NumberFormat 构造开销大：容量圆环每次流式帧都会重算文案，按档位缓存实例。
+const compactTokenFormatters = new Map<string, Intl.NumberFormat>();
+function compactTokenFormatter(compact: boolean, maximumFractionDigits: number): Intl.NumberFormat {
+  const key = `${compact ? "compact" : "standard"}:${maximumFractionDigits}`;
+  let formatter = compactTokenFormatters.get(key);
+  if (!formatter) {
+    formatter = new Intl.NumberFormat(undefined, {
+      notation: compact ? "compact" : "standard",
+      maximumFractionDigits,
+      minimumFractionDigits: 0,
+    });
+    compactTokenFormatters.set(key, formatter);
+  }
+  return formatter;
 }
 
+function formatCompactToken(value: number, maximumFractionDigits = 1): string {
+  if (!Number.isFinite(value)) return "";
+  return compactTokenFormatter(Math.abs(value) >= 1000, maximumFractionDigits).format(value);
+}
+
+const percentFormatter = new Intl.NumberFormat(undefined, {
+  maximumFractionDigits: 1,
+  style: "percent",
+});
+
 function formatPercent(value: number): string {
-  return new Intl.NumberFormat(undefined, {
-    maximumFractionDigits: 1,
-    style: "percent",
-  }).format(Math.max(0, Math.min(1, value)));
+  return percentFormatter.format(Math.max(0, Math.min(1, value)));
 }
 
 interface Segment {

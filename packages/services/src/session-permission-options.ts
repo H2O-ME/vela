@@ -25,6 +25,10 @@ export function buildPermissionOptions(
     options.push({ optionId: "deny" });
     return options;
   }
+  // guarded 危险命令只允许单次批准（ZCode user-once），不提供会话或持久化规则。
+  if (request.singleApproval) {
+    return [{ optionId: "allow" }, { optionId: "deny" }];
+  }
   const ruleContent = permissionRuleScope(request);
   // 修复依据：这五个工具必须带 ruleContent 才能给会话免确认。
   // 没有可识别入参时（例如 WebFetch 收到 `example.com` 这类无 scheme 字符串，

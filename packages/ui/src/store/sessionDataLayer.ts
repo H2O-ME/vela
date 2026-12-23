@@ -44,6 +44,7 @@ export interface SessionEntrySnapshot {
 
 interface SessionEntry extends SessionEntrySnapshot {
   approvalWaiters: Set<() => void>;
+  snapshotWaiters: Set<() => void>;
   subscription: IDisposable | null;
   generation: number;
   snapshotTimer: ReturnType<typeof setTimeout> | null;
@@ -107,6 +108,7 @@ export function acquireSession(
     entry = {
       sessionId,
       approvalWaiters: new Set(),
+      snapshotWaiters: new Set(),
       projection: emptySessionProjection(),
       status: "connecting",
       error: null,
@@ -138,6 +140,24 @@ export function releaseSession(sessionId: string): void {
     if (workbench?.getState().activeSessionId === sessionId) return;
     destroyEntry(entry);
   }, SESSION_DATA_LAYER_KEEP_WARM_MS);
+}
+
+/** 等首帧快照落位（或失败/取消）后再继续，用于冷启动恢复避免挂空会话壳。 */
+export function waitForSessionSnapshot(sessionId: string, signal?: AbortSignal): Promise<void> {
+  const entry = entries.get(sessionId);
+  if (!entry || entry.hasSnapshot || entry.status === "error" || signal?.aborted) return Promise.resolve();
+  return new Promise((resolve) => {
+    const check = () => {
+      if (signal?.aborted || entries.get(sessionId) !== entry || entry.hasSnapshot || entry.status === "error") {
+        entry.snapshotWaiters.delete(check);
+        signal?.removeEventListener("abort", check);
+        resolve();
+      }
+    };
+    entry.snapshotWaiters.add(check);
+    signal?.addEventListener("abort", check, { once: true });
+    check();
+  });
 }
 
 /** 复用会话订阅，等准确的审批卡可显示后再切走当前编辑界面。 */
@@ -355,6 +375,7 @@ export function loadOlderSession(
 /** 只有当前会话的更新才写进 workbench；keep-warm 会话只更新自己的 entry。 */
 function publish(entry: SessionEntry): void {
   for (const check of entry.approvalWaiters) check();
+  for (const check of entry.snapshotWaiters) check();
   if (!workbench || entries.get(entry.sessionId) !== entry || workbench.getState().activeSessionId !== entry.sessionId)
     return;
   if (entry.status === "error") {
@@ -385,6 +406,7 @@ function destroyEntry(entry: SessionEntry): void {
   entry.subscription = null;
   entries.delete(entry.sessionId);
   for (const check of entry.approvalWaiters) check();
+  for (const check of entry.snapshotWaiters) check();
 }
 
 function clearSnapshotTimer(entry: SessionEntry): void {

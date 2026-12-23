@@ -1,5 +1,4 @@
-import { useMemo } from "react";
-import { ChevronDown, Trash2, LoaderCircle, Plus, RefreshCcw } from "lucide-react";
+import { Trash2, LoaderCircle, Plus, RefreshCcw } from "lucide-react";
 import type { AgentSummary, ProviderView } from "@vela/shared";
 import { cn } from "../../lib/cn.js";
 import { t } from "../../i18n/messages.js";
@@ -8,14 +7,13 @@ import {
   SettingsResourceGroupHeader,
   SettingsResourceList,
   Toggle,
-  settingsSelectClass,
 } from "./SettingsControls.js";
 import { WorkflowAgentFace } from "../workflow/WorkflowAgentFace.js";
+import { SettingsModelPicker } from "./SettingsModelPicker.js";
 import {
   agentFaceColor,
   allowsAllTools,
   isEditableUserAgent,
-  modelOptionGroups,
   parseModelValue,
   supportsEnabledToggle,
   supportsModelOverride,
@@ -184,8 +182,11 @@ function AgentRow({
   return (
     <div
       className={cn(
-        "grid cursor-default grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 px-4 py-3 transition-colors",
+        "grid cursor-default items-center gap-3 px-4 py-3 transition-colors",
         editable && "hover:bg-hover",
+        showModelControl
+          ? "grid-cols-[auto_minmax(0,1fr)] sm:grid-cols-[auto_minmax(0,1fr)_auto]"
+          : "grid-cols-[auto_minmax(0,1fr)_auto]",
       )}
       onClick={editable ? onEdit : undefined}
     >
@@ -215,13 +216,18 @@ function AgentRow({
             <AgentBadge>{t("subagentsSettings.scope.workspace")}</AgentBadge>
           ) : null}
         </div>
-        <p className="mt-0.5 truncate text-ui-sm text-foreground-subtle">
+        <p className="mt-0.5 line-clamp-2 text-ui-sm text-foreground-subtle">
           {agent.description || t("subagentsSettings.noDescription")}
         </p>
       </div>
 
       <div
-        className="flex shrink-0 items-center gap-2"
+        className={cn(
+          "flex items-center gap-2",
+          showModelControl
+            ? "col-span-2 min-w-0 flex-wrap justify-end sm:col-span-1 sm:shrink-0 sm:flex-nowrap"
+            : "shrink-0",
+        )}
         onClick={(event) => event.stopPropagation()}
       >
         {showModelControl ? (
@@ -274,14 +280,6 @@ function ModelOverrideSelect({
     ? `${agent.modelSelection.providerId}/${agent.modelSelection.modelId}`
     : "";
 
-  // 照 ZCode `buildRegistryModelSelectGroups`：按供应商分组（Vela 无接入徽标，
-  // 只做 optgroup 这一层）。失效覆盖值单独补在继承项之后，避免 select 显示成
-  // 空串、看起来像"继承默认"（ZCode 同处理）。
-  const groups = useMemo(() => modelOptionGroups(providers), [providers]);
-  const missingValue =
-    value.length > 0 &&
-    !groups.some((group) => group.options.some((option) => option.value === value));
-
   // 照 ZCode `SubagentModelOverrideControl`：行内覆盖同时管模型与推理档位，
   // 两者合起来是一个 ModelSelection。change 时用 Picker 字符串回传（照 ZCode
   // 的边界：持久化的是 selection 对象，字符串只在 UI 边界传递）。
@@ -311,47 +309,25 @@ function ModelOverrideSelect({
   };
 
   return (
-    <div className="flex shrink-0 items-center gap-1.5">
-      <div className="relative">
-        <select
-          value={value}
-          disabled={disabled}
-          aria-label={t("subagentsSettings.model.select")}
-          onChange={(event) => {
-            const next = event.target.value;
-            if (next === "") {
-              onChange(undefined);
-              return;
-            }
-            // 换模型时照 ZCode `completeNewModelSelection` 补目录声明的最高档。
-            const parsed = parseModelValue(next);
-            const levels = parsed && resolveModelThoughtOption({ providers, ...parsed })?.options;
-            commit(next, levels?.at(-1)?.value ?? "");
-          }}
-          className={cn(
-            settingsSelectClass,
-            "h-8 w-40 truncate pl-2.5 pr-7 text-ui-sm",
-            disabled && "opacity-60",
-          )}
-        >
-          <option value="">{t("subagentsSettings.model.inherit")}</option>
-          {missingValue ? <option value={value}>{value}</option> : null}
-          {groups.map((group) => (
-            <optgroup key={group.provider} label={group.provider}>
-              {group.options.map((option) => (
-                <option key={option.value} value={option.value}>
-                  {option.label}
-                </option>
-              ))}
-            </optgroup>
-          ))}
-        </select>
-        <ChevronDown
-          className="pointer-events-none absolute right-2 top-1/2 size-3.5 -translate-y-1/2 text-[var(--color-foreground-subtle)]"
-          strokeWidth={1.8}
-          aria-hidden="true"
-        />
-      </div>
+    <div className="flex min-w-0 max-w-full flex-wrap items-center justify-end gap-2">
+      <SettingsModelPicker
+        value={value}
+        providers={providers}
+        disabled={disabled}
+        inheritLabel={t("subagentsSettings.model.inherit")}
+        placeholderLabel={t("subagentsSettings.model.inherit")}
+        ariaLabel={t("subagentsSettings.model.select")}
+        onChange={(next) => {
+          if (next === "") {
+            onChange(undefined);
+            return;
+          }
+          // 换模型时照 ZCode `completeNewModelSelection` 补目录声明的最高档。
+          const parsed = parseModelValue(next);
+          const levels = parsed && resolveModelThoughtOption({ providers, ...parsed })?.options;
+          commit(next, levels?.at(-1)?.value ?? "");
+        }}
+      />
       <SubagentReasoningField
         state={thoughtLevelState}
         disabled={disabled}

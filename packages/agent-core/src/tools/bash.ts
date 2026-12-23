@@ -78,10 +78,14 @@ export const bashTool = createBashTool();
 function executeCommand(command: string, rootPath: string, timeout: number, signal: AbortSignal, append: (chunk: string) => void) {
   return new Promise<BashExit>((resolve) => {
     signal.throwIfAborted();
-    const child = spawn(command, {
-      cwd: rootPath, shell: true, windowsHide: true, env: pickChildProcessEnv(process.env),
-      detached: process.platform !== "win32",
-    });
+    const child = process.platform === "win32"
+      // 照 Node `shell: true` 的 Windows 形态：cmd.exe /d /s /c "<command>"（verbatim）。
+      ? spawn("cmd.exe", ["/d", "/s", "/c", `"${command}"`], {
+          cwd: rootPath, windowsHide: true, windowsVerbatimArguments: true, env: pickChildProcessEnv(process.env),
+        })
+      : spawn("/bin/sh", ["-c", command], {
+          cwd: rootPath, windowsHide: true, env: pickChildProcessEnv(process.env), detached: true,
+        });
     child.stdout.setEncoding("utf8").on("data", append);
     child.stderr.setEncoding("utf8").on("data", append);
     let settled = false;
@@ -92,9 +96,11 @@ function executeCommand(command: string, rootPath: string, timeout: number, sign
       if (terminating || settled || child.pid === undefined) return;
       terminating = true;
       if (process.platform === "win32") {
-        const killer = spawn("taskkill", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
-        killer.once("error", () => child.kill());
-        killer.once("close", (code) => { if (code && !settled) child.kill(); });
+        // 只用进程内 API，不在超时/中止路径上再 spawn taskkill（与 services/process.ts 同约束）：
+        // 把动态 PID 拼进命令行参数本身就是选项注入面，且 taskkill 不支持 `--` 终止符。
+        // 代价是 Windows 上只终止直接子进程（TerminateProcess），孙进程可能残留；
+        // 整树强杀需要原生 Job Object，与项目「零原生编译」约束冲突，暂不引入。
+        child.kill();
         return;
       }
       const pid = child.pid;

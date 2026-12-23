@@ -57,6 +57,11 @@ export interface WorkbenchState {
   projects: Project[];
   sessions: Session[];
   directoryStatus: "loading" | "ready" | "error";
+  /**
+   * 冷启动目录加载与上次落位恢复是否完成。完成前不挂载工作台，
+   * 避免先闪一帧无项目/草稿页再跳到恢复的会话（开屏页面闪现）。
+   */
+  initialRestoreComplete: boolean;
   approvalInbox: ApprovalInboxSnapshot | null;
   selectedApproval: (PendingApprovalRef & { activationId?: string }) | null;
   displayedApproval: WorkbenchState["selectedApproval"];

@@ -1,6 +1,13 @@
 import logoUrl from "../assets/vela-logo.png";
 import { cn } from "../lib/cn.js";
 
+// 模块求值即预加载品牌图（远早于 Workbench 挂载）：否则首帧先画出空白侧栏，
+// 下一帧图片解码完成才补上帆船，开屏看起来像闪了一下。
+if (typeof Image !== "undefined") {
+  const preload = new Image();
+  preload.src = logoUrl;
+}
+
 /**
  * Vela 品牌标记（用户提供的蓝色几何帆船）。
  *
@@ -25,6 +32,7 @@ export function VelaLogoMark({
       alt=""
       aria-hidden="true"
       draggable={false}
+      decoding="sync"
       className={cn(
         "shrink-0 select-none object-contain",
         variant === "watermark" && "opacity-[0.11] saturate-75 dark:opacity-20",

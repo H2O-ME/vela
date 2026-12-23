@@ -1,3 +1,4 @@
+import { useRef, useState } from "react";
 import { Brain, ChevronDown } from "lucide-react";
 import { cn } from "../../lib/cn.js";
 import { t } from "../../i18n/messages.js";
@@ -7,6 +8,7 @@ import {
   isNoThoughtLevel,
 } from "../../lib/thoughtLevelOptions.js";
 import { settingsSelectClass } from "./SettingsControls.js";
+import { MenuItem, MenuPopover } from "../ui/menu-popover.js";
 
 /**
  * 推理档位控件（照 ZCode `chat-input-toolbar/ThoughtLevelCycleControl.tsx`）。
@@ -15,9 +17,8 @@ import { settingsSelectClass } from "./SettingsControls.js";
  * `showInvalidCurrentValue` 原样显示；单档位走 fixed 分支不画箭头；进度条只数
  * 非「关闭档」的档位（关闭档与未选都算 0 进度）。
  *
- * 呈现层改写：Vela 的设置页没有 Radix Select / ControlHintTooltip /
- * RollingToolbarLabel，用同页模型下拉的原生 select + Brain 图标 + 进度条承载
- * 同一组可见信息，不改判定逻辑与档位词表。
+ * 呈现层用与模型选择器一致的菜单浮层承接 Radix Select 的交互，
+ * 不再使用系统原生下拉（原生弹出层无法跟随主题）。
  */
 export function ThoughtLevelCycleControl({
   option,
@@ -32,6 +33,8 @@ export function ThoughtLevelCycleControl({
   onChange(value: string): void;
   className?: string;
 }) {
+  const [open, setOpen] = useState(false);
+  const triggerRef = useRef<HTMLButtonElement>(null);
   const entries = option.options;
   const selectedEntryIndex = entries.findIndex(
     (entry) => entry.value === option.currentValue,
@@ -68,7 +71,7 @@ export function ThoughtLevelCycleControl({
         aria-hidden="true"
       >
         <span
-          className="absolute bottom-0 left-0 w-full rounded-full bg-[var(--color-success)]"
+          className="absolute bottom-0 left-0 w-full rounded-full bg-[var(--color-success)] transition-[height] duration-300"
           style={{ height: `${progressPercent}%` }}
         />
       </span>
@@ -91,39 +94,63 @@ export function ThoughtLevelCycleControl({
     );
   }
 
+  const commit = (next: string) => {
+    setOpen(false);
+    if (next !== option.currentValue) onChange(next);
+  };
+
   return (
     <span
       className={cn("relative inline-flex min-w-0 items-center", className)}
       title={t("chat.toolbar.thoughtLevel.tooltip")}
     >
-      <Brain
-        className="pointer-events-none absolute left-2 top-1/2 size-4 -translate-y-1/2 text-[var(--color-foreground-subtle)]"
-        aria-hidden="true"
-      />
-      <select
-        value={option.currentValue}
+      <button
+        ref={triggerRef}
+        type="button"
         disabled={disabled}
+        aria-haspopup="menu"
+        aria-expanded={open}
         aria-label={t("chat.toolbar.thoughtLevel.label")}
-        onChange={(event) => onChange(event.target.value)}
-        className={cn(settingsSelectClass, "h-8 min-w-0 pl-8 pr-7")}
+        onClick={() => setOpen(!open)}
+        className={cn(
+          settingsSelectClass,
+          "flex h-8 w-auto min-w-0 items-center gap-1.5 pl-2 pr-7 text-left",
+        )}
       >
-        {shouldShowInvalidCurrentValue ? (
-          <option value={option.currentValue}>{option.currentValue}</option>
-        ) : null}
-        {option.currentValue.length === 0 ? (
-          <option value="">{t("chat.toolbar.thoughtLevel.placeholder")}</option>
-        ) : null}
-        {entries.map((entry) => (
-          <option key={entry.value} value={entry.value}>
-            {getThoughtLevelLabel(entry.value)}
-          </option>
-        ))}
-      </select>
+        {triggerContent}
+      </button>
       <ChevronDown
         className="pointer-events-none absolute right-2 top-1/2 size-3.5 -translate-y-1/2 text-[var(--color-foreground-subtle)]"
         strokeWidth={1.8}
         aria-hidden="true"
       />
+      <MenuPopover
+        open={open}
+        onClose={() => setOpen(false)}
+        anchorRef={triggerRef}
+        align="end"
+        className="w-36 rounded-xl p-1"
+      >
+        {shouldShowInvalidCurrentValue ? (
+          <MenuItem selected onSelect={() => commit(option.currentValue)}>
+            {option.currentValue}
+          </MenuItem>
+        ) : null}
+        {option.currentValue.length === 0 ? (
+          <MenuItem selected onSelect={() => setOpen(false)}>
+            {t("chat.toolbar.thoughtLevel.placeholder")}
+          </MenuItem>
+        ) : null}
+        {entries.map((entry) => (
+          <MenuItem
+            key={entry.value}
+            selected={entry.value === option.currentValue}
+            onSelect={() => commit(entry.value)}
+          >
+            {getThoughtLevelLabel(entry.value)}
+          </MenuItem>
+        ))}
+      </MenuPopover>
     </span>
   );
 }

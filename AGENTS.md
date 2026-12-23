@@ -37,7 +37,7 @@ Vela 是本地桌面 Agent 工作台。用户选定项目目录、配置模型�
 
 ## 源码中沿用的约定
 
-- **权限。** 对常规工具调用，`build` 交给审批流程，`guarded` 自动准许写入、命令执行仍走审批，`yolo` 自动准许。内置文件工具跨项目读取在三种模式下均由 Host 单独裁决。沿申请、单次或会话同意、拒绝、取消、撤销及重新订阅核查实际目标路径。手动附件使用用户提交的副本。[审批策略](packages/agent-core/src/permission.ts) · [路径策略](packages/agent-core/src/tools/path.ts)
+- **权限。** 对常规工具调用，`build` 交给审批流程，`guarded` 自动准许写入、命令执行仍走审批，`yolo` 自动准许。内置文件工具跨项目读取跟随同一模式轴：`build` 由 Host 生成一次性只读授权，`guarded`/`yolo` 自动放行。沿申请、单次或会话同意、拒绝、取消、撤销及重新订阅核查实际目标路径。手动附件使用用户提交的副本。[审批策略](packages/agent-core/src/permission.ts) · [路径策略](packages/agent-core/src/tools/path.ts)
 - **迁移。** 已应用迁移的指纹由 SQL 内容生成。发布后的结构调整、修正与数据回填都追加新迁移，保留旧 SQL 以兼容现有数据库。[迁移执行器](packages/db/src/runner.ts)
 - **日志。** 服务使用有作用域的 `createServiceLogger`。逐帧细节用开发态 debug，生命周期用 info，可恢复异常用 warn，导致操作中断的故障用 error。凭证留在 Host 的专用读取路径。传递环境给子进程时核对现有允许列表。[日志实现](packages/services/src/service-logger.ts) · [子进程环境](packages/shared/src/process-env.ts)
 

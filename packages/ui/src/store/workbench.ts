@@ -92,6 +92,7 @@ export const useWorkbench = create<WorkbenchState & WorkbenchActions>(
     projects: [],
     sessions: [],
     directoryStatus: "loading",
+    initialRestoreComplete: false,
     displayedApproval: null,
     approvalInbox: null,
     selectedApproval: null,
@@ -159,6 +160,8 @@ export const useWorkbench = create<WorkbenchState & WorkbenchActions>(
       set((state) => ({
         connected: false,
         approvalInbox: null, selectedApproval: null, directoryStatus: "loading", displayedApproval: null,
+        // 断线后无法继续冷启动恢复，放行工作台以展示断线状态而不是一直空白。
+        initialRestoreComplete: true,
         sessionLoading: false,
         sessionLoadError: state.activeSessionId
           ? t("vela.hostDisconnected")

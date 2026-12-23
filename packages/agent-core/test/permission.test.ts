@@ -234,7 +234,7 @@ test("permission modes decide whether the delegate is asked", async () => {
   );
   assert.equal(delegate.calls, 0);
 
-  // guarded：文件写入自动放行（"有风险时询问"），命令执行仍交给用户。
+  // guarded：YOLO 基础策略 + 明确危险命令单次批准，普通写入/命令自动放行。
   assert.equal(
     await broker.request({ ...request, sessionId: "ses_guarded" }, signal),
     "allow",
@@ -247,6 +247,21 @@ test("permission modes decide whether the delegate is asked", async () => {
         sessionId: "ses_guarded",
         toolName: "Bash",
         sideEffect: "execute",
+        input: { command: "npm test" },
+      },
+      signal,
+    ),
+    "allow",
+  );
+  assert.equal(delegate.calls, 0);
+  assert.equal(
+    await broker.request(
+      {
+        ...request,
+        sessionId: "ses_guarded",
+        toolName: "Bash",
+        sideEffect: "execute",
+        input: { command: "rm -rf build" },
       },
       signal,
     ),
@@ -254,10 +269,62 @@ test("permission modes decide whether the delegate is asked", async () => {
   );
   assert.equal(delegate.calls, 1);
 
+  // 项目外只读（外部路径授权）同样跟随模式：yolo/guarded 不弹审批，
+  // build 才交给 Host 生成一次性 ExternalReadScope 审批。
+  const externalRead = {
+    kind: "directory" as const,
+    path: "/outside",
+  };
+  assert.equal(
+    await broker.request(
+      { ...request, sessionId: "ses_yolo", toolName: "Read", sideEffect: "read", externalRead },
+      signal,
+    ),
+    "allow",
+  );
+  assert.equal(
+    await broker.request(
+      { ...request, sessionId: "ses_guarded", toolName: "Read", sideEffect: "read", externalRead },
+      signal,
+    ),
+    "allow",
+  );
+  assert.equal(delegate.calls, 1);
+  assert.equal(
+    await broker.request(
+      { ...request, sessionId: "ses_build", toolName: "Read", sideEffect: "read", externalRead },
+      signal,
+    ),
+    "deny",
+  );
+  assert.equal(delegate.calls, 2);
+
   // build：逐次询问。
   assert.equal(
     await broker.request({ ...request, sessionId: "ses_build" }, signal),
     "deny",
   );
-  assert.equal(delegate.calls, 2);
+  assert.equal(delegate.calls, 3);
+});
+
+test("guarded dangerous-command matcher follows ZCode rule catalog subset", async () => {
+  const { isDangerousGuardedCommand } = await import("../src/guarded-command.js");
+  assert.equal(isDangerousGuardedCommand("rm -rf build"), true);
+  assert.equal(isDangerousGuardedCommand("rm a.txt b.txt"), true);
+  assert.equal(isDangerousGuardedCommand("rm *.log"), true);
+  assert.equal(isDangerousGuardedCommand("rm file.txt"), false);
+  assert.equal(isDangerousGuardedCommand("echo rm -rf build"), false);
+  assert.equal(isDangerousGuardedCommand("git reset --hard HEAD~1"), true);
+  assert.equal(isDangerousGuardedCommand("git clean -fd"), true);
+  assert.equal(isDangerousGuardedCommand("git clean -fdn"), false);
+  assert.equal(isDangerousGuardedCommand("git push --force-with-lease origin main"), true);
+  assert.equal(isDangerousGuardedCommand("git push origin main"), false);
+  assert.equal(isDangerousGuardedCommand("git checkout -- ."), true);
+  assert.equal(isDangerousGuardedCommand("git restore --staged ."), false);
+  assert.equal(isDangerousGuardedCommand("git stash clear"), true);
+  assert.equal(isDangerousGuardedCommand("git worktree remove -f ../wt"), true);
+  assert.equal(isDangerousGuardedCommand("find . -name '*.tmp' -delete"), true);
+  assert.equal(isDangerousGuardedCommand("rsync -av --delete src/ dst/"), true);
+  assert.equal(isDangerousGuardedCommand("rsync -avn --delete src/ dst/"), false);
+  assert.equal(isDangerousGuardedCommand("npm run build"), false);
 });

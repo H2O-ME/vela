@@ -6,6 +6,7 @@ import {
   type SessionPermissionMode,
 } from "@vela/shared";
 import type { ToolSideEffect } from "./tool.js";
+import { isDangerousGuardedCommand, readBashCommand } from "./guarded-command.js";
 
 /**
  * 权限裁决端口。
@@ -36,6 +37,11 @@ export interface PermissionRequest {
   needsApproval: boolean;
   input: unknown;
   reason: string;
+  /**
+   * guarded 危险命令的「单次批准」标记：只提供允许一次/拒绝，
+   * 不生成会话或持久化允许规则（照 ZCode user-once 约束）。
+   */
+  singleApproval?: boolean;
   externalRead?: ExternalReadScope;
   /**
    * 子代理来源（逐字照 ZCode `PermissionBrokerRequest.origin`）。
@@ -118,15 +124,26 @@ export class PolicyPermissionBroker implements PermissionBroker {
     request: PermissionRequest,
     signal: AbortSignal,
   ): Promise<PermissionDecision> {
-    // Project-external reads have their own explicitly granted scopes, in every mode.
-    if (request.externalRead) return this.delegate.request(request, signal);
-    if (this.hasMatchingSessionRule(request)) return "allow";
-
     // 模式只看 session 的当前值：切换后立即生效，不需要重建 broker。
     const mode = this.resolveMode?.(request.sessionId) ?? "build";
+    if (mode === "guarded") {
+      // ZCode guarded = YOLO 基础策略 + 明确危险命令单次批准，而不是所有
+      // execute 都询问；子代理经父会话 broker 走同一模式。危险命令不能被
+      // 先前记住的会话规则绕过（ZCode user-once 约束）。
+      if (
+        request.toolName === "Bash" &&
+        request.sideEffect === "execute" &&
+        isDangerousGuardedCommand(readBashCommand(request.input))
+      ) {
+        return this.delegate.request({ ...request, singleApproval: true }, signal);
+      }
+      return "allow";
+    }
+    if (this.hasMatchingSessionRule(request)) return "allow";
     if (mode === "yolo") return "allow";
-    if (mode === "guarded" && request.sideEffect === "write") return "allow";
 
+    // 项目外只读与其他工具走同一模式轴：完全访问（yolo）/guarded 基础策略
+    // 自动放行，build 交给审批流程，由 Host 生成一次性 ExternalReadScope 选项。
     return this.delegate.request(request, signal);
   }
 

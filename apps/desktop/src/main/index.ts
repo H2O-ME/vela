@@ -8,7 +8,7 @@ import {
   screen,
   shell,
 } from "electron";
-import { isAbsolute, join, normalize } from "node:path";
+import { dirname, isAbsolute, join, normalize } from "node:path";
 import { realpath } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import type { HostProcessHandle } from "./host-process.js";
@@ -56,6 +56,12 @@ let startingHost: Promise<HostProcessHandle> | null = null;
 const devUrl = !app.isPackaged ? process.env.ELECTRON_RENDERER_URL : undefined;
 const rendererFile = join(app.getAppPath(), "out", "renderer", "index.html");
 const rendererEntry = new URL(devUrl || pathToFileURL(rendererFile).href);
+/** 窗口/任务栏图标：Windows 用多尺寸 ico（PNG 在任务栏偶发不刷新），其余平台用 512 PNG。 */
+const appIconPath = join(
+  app.getAppPath(),
+  "build",
+  process.platform === "win32" ? "icon.ico" : "icon.png",
+);
 
 function isTrustedPage(url: string): boolean {
   try {
@@ -90,6 +96,8 @@ function createMainWindow(
     minHeight: 480,
     show: false,
     backgroundColor: nativeTheme.shouldUseDarkColors ? "#262626" : "#e5e5e5",
+    // 应用图标（透明底 Vela 帆船）：dev 与打包后的窗口/任务栏都不再退回 Electron 默认图标。
+    icon: appIconPath,
     // 无边框 + 自绘标题区：与 ZCode 的桌面外观一致，也让侧边栏能延伸到窗口顶部。
     // Windows/Linux 不再使用原生 titleBarOverlay：窗控由 renderer 按 ZCode 的
     // Side Header / WorkspaceHeader 布局自绘，避免系统按钮浮在 Files 标签栏上。
@@ -185,8 +193,37 @@ if (!app.requestSingleInstanceLock()) {
   app.whenReady().then(async () => {
     if (process.platform === "win32") {
       // Keep installed and developer shortcuts separate, and retain the activator across restarts.
-      app.setAppUserModelId(app.isPackaged ? "dev.vela.agent" : "dev.vela.agent.development");
-      app.setToastActivatorCLSID(app.isPackaged ? "{44BB3CC6-8ACB-4F96-A539-A729A5BEE16C}" : "{D7A84549-80E1-47BF-BDDC-5379D831270A}");
+      const appUserModelId = app.isPackaged ? "dev.vela.agent" : "dev.vela.agent.development";
+      const toastActivatorClsid = app.isPackaged
+        ? "{44BB3CC6-8ACB-4F96-A539-A729A5BEE16C}"
+        : "{D7A84549-80E1-47BF-BDDC-5379D831270A}";
+      app.setAppUserModelId(appUserModelId);
+      app.setToastActivatorCLSID(toastActivatorClsid);
+      if (!app.isPackaged) {
+        // Electron 45 会为未打包应用的 toast 激活自动写 Start Menu\Programs\Electron.lnk，
+        // 但该快捷方式不带 icon，Windows 任务栏按 AUMID 找到它后显示 electron.exe 的默认图标。
+        // 先按 Electron 的校验字段（target/cwd/AUMID/CLSID）写好同一快捷方式并补上 Vela 图标；
+        // Electron 随后校验通过就不会覆盖它，任务栏与通知共用这个带图标的快捷方式。
+        const shortcutPath = join(
+          app.getPath("appData"),
+          "Microsoft",
+          "Windows",
+          "Start Menu",
+          "Programs",
+          "Electron.lnk",
+        );
+        const written = shell.writeShortcutLink(shortcutPath, "replace", {
+          target: process.execPath,
+          args: "",
+          cwd: dirname(process.execPath),
+          description: "Electron",
+          icon: appIconPath,
+          iconIndex: 0,
+          appUserModelId,
+          toastActivatorClsid,
+        });
+        if (!written) console.warn("[vela-main] failed to write dev Windows shortcut", shortcutPath);
+      }
     }
     registerPlatformHandlers();
     const onApproval = registerApprovalNotifications({ app, ipcMain, Notification }, () => mainWindow, trustedSender, isTrustedPage);

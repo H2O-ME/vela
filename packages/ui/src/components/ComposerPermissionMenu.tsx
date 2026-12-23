@@ -13,7 +13,6 @@ import { requestPermissionModeChange, permissionScopeKey } from "../store/yoloCo
 import { cn } from "../lib/cn.js";
 import { t, type MessageId } from "../i18n/messages.js";
 import { MenuPopover } from "./ui/menu-popover.js";
-import { ExternalReadGrants } from "./ExternalReadGrants.js";
 
 /**
  * composer 左下角的权限模式菜单。
@@ -93,7 +92,7 @@ export const ComposerPermissionMenu = memo(function ComposerPermissionMenu() {
         onMouseDown={(event) => event.preventDefault()}
         onClick={() => setOpen((value) => !value)}
         className={cn(
-          "flex h-7 min-w-0 items-center gap-1 rounded-lg px-2 text-ui-caption transition-colors hover:bg-hover aria-expanded:bg-selected disabled:pointer-events-none disabled:opacity-50",
+          "flex h-7 min-w-0 items-center gap-1 rounded-lg px-2 text-ui-base transition-colors hover:bg-hover aria-expanded:bg-selected disabled:pointer-events-none disabled:opacity-50",
           triggerTone(mode),
         )}
       >
@@ -134,8 +133,8 @@ export const ComposerPermissionMenu = memo(function ComposerPermissionMenu() {
                 );
               }}
               className={cn(
-                "relative flex min-h-13 w-full items-start gap-2.5 rounded-md py-2 pl-2 pr-8 text-left text-ui-base transition-colors duration-100",
-                active ? "bg-selected text-selected-foreground" : "text-foreground hover:bg-menu-hover",
+                "relative flex min-h-13 w-full items-start gap-3 rounded-md py-2 pl-2 pr-8 text-left text-ui-base transition-colors duration-100",
+                "text-foreground hover:bg-menu-hover focus-visible:bg-menu-hover",
               )}
             >
               <Icon className="mt-0.5 size-4.5 shrink-0" strokeWidth={1.8} />
@@ -154,7 +153,6 @@ export const ComposerPermissionMenu = memo(function ComposerPermissionMenu() {
             </button>
           );
         })}
-        {open && sessionId ? <ExternalReadGrants key={sessionId} sessionId={sessionId} /> : null}
       </MenuPopover>
     </div>
   );

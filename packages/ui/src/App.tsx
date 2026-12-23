@@ -22,9 +22,15 @@ export function App({ client }: { client: VelaClient }) {
   return (
     <StoreProvider services={client.services}>
       <AppBootstrap client={client} />
-      <Workbench />
+      <AppContent />
     </StoreProvider>
   );
+}
+
+/** 冷启动恢复完成前不挂载工作台：避免先闪一帧无项目/草稿页再跳到恢复的页面。 */
+function AppContent() {
+  const initialRestoreComplete = useWorkbench((state) => state.initialRestoreComplete);
+  return initialRestoreComplete ? <Workbench /> : null;
 }
 
 function AppBootstrap({ client }: { client: VelaClient }) {
@@ -69,20 +75,25 @@ function AppBootstrap({ client }: { client: VelaClient }) {
       state.setConnected(true);
 
       try {
-        await state.loadAppInfo();
-      } catch {
-        // app.info 失败不影响主流程：设置页「常规」会显示占位数据。
-      }
+        try {
+          await state.loadAppInfo();
+        } catch {
+          // app.info 失败不影响主流程：设置页「常规」会显示占位数据。
+        }
 
-      if (!active) return;
-      void state.loadProviders().catch((error) => {
-        if (active) state.setError(describeError(error));
-      });
-      try {
-        await state.loadProjects();
-        if (active) await state.restoreInitialSelection();
-      } catch (error) {
-        if (active) state.setError(describeError(error));
+        if (!active) return;
+        void state.loadProviders().catch((error) => {
+          if (active) state.setError(describeError(error));
+        });
+        try {
+          await state.loadProjects();
+          if (active) await state.restoreInitialSelection();
+        } catch (error) {
+          if (active) state.setError(describeError(error));
+        }
+      } finally {
+        // 只有本次启动流程仍有效才放行工作台；StrictMode 清理后的旧流程不能提前放行。
+        if (active) useWorkbench.setState({ initialRestoreComplete: true });
       }
     })();
 
@@ -91,7 +102,7 @@ function AppBootstrap({ client }: { client: VelaClient }) {
       peerClosed.dispose();
       inbox.dispose();
       disconnectNotifications();
-      useWorkbench.setState({ approvalInbox: null, selectedApproval: null, directoryStatus: "loading", displayedApproval: null });
+      useWorkbench.setState({ approvalInbox: null, selectedApproval: null, directoryStatus: "loading", initialRestoreComplete: false, displayedApproval: null });
       sessionChanges.dispose();
       projectChanges.dispose();
       providerChanges.dispose();

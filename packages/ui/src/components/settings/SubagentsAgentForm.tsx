@@ -20,13 +20,13 @@ import {
   settingsSelectClass,
 } from "./SettingsControls.js";
 import { WorkflowAgentFace } from "../workflow/WorkflowAgentFace.js";
+import { SettingsModelPicker } from "./SettingsModelPicker.js";
 import {
   COLOR_OPTIONS,
   PERMISSION_MODE_OPTIONS,
   RISKY_TOOLS,
   SUBAGENT_WORKFLOW_COLOR,
   TOOL_OPTIONS,
-  modelOptionGroups,
   parseModelValue,
   type AgentFormDraft,
 } from "./subagentsSettingsShared.js";
@@ -219,35 +219,27 @@ export function AgentFormView({
 
         <Field label={t("subagentsSettings.form.model")}>
           <div className="flex flex-col gap-2">
-            <SelectShell>
-              <select
-                value={draft.model ?? ""}
-                onChange={(event) => {
-                  // 照 ZCode `handleModelChange`：用户主动换模型时按目录补最高档；
-                  // 已有选择的恢复不走这里，不会被静默补档。
-                  const nextModel = event.target.value;
-                  const selected = parseModelValue(nextModel);
-                  const levels = selected && resolveModelThoughtOption({ providers, ...selected })?.options;
-                  onDraftChange({
-                    ...draft,
-                    model: nextModel,
-                    thoughtLevel: levels?.at(-1)?.value ?? "",
-                  });
-                }}
-                className={settingsSelectClass}
-              >
-                <option value="">{t("subagentsSettings.model.defaultMain")}</option>
-                {modelOptionGroups(providers).map((group) => (
-                  <optgroup key={group.provider} label={group.provider}>
-                    {group.options.map((option) => (
-                      <option key={option.value} value={option.value}>
-                        {option.label}
-                      </option>
-                    ))}
-                  </optgroup>
-                ))}
-              </select>
-            </SelectShell>
+            <SettingsModelPicker
+              value={draft.model ?? ""}
+              providers={providers}
+              disabled={saving}
+              inheritLabel={t("subagentsSettings.model.defaultMain")}
+              placeholderLabel={t("subagentsSettings.model.defaultMain")}
+              ariaLabel={t("subagentsSettings.form.model")}
+              triggerClassName="w-full max-w-none"
+              menuClassName="w-72"
+              onChange={(nextModel) => {
+                // 照 ZCode `handleModelChange`：用户主动换模型时按目录补最高档；
+                // 已有选择的恢复不走这里，不会被静默补档。
+                const selected = parseModelValue(nextModel);
+                const levels = selected && resolveModelThoughtOption({ providers, ...selected })?.options;
+                onDraftChange({
+                  ...draft,
+                  model: nextModel,
+                  thoughtLevel: levels?.at(-1)?.value ?? "",
+                });
+              }}
+            />
             <SubagentReasoningField
               state={thoughtLevelState}
               disabled={saving}
